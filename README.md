@@ -1,15 +1,12 @@
 # NOEMATIC-STUDIO
 
-独立于具体 Harness 的桌面 AI 工程管理系统。针对 Gemini / Antigravity 和 ChatGPT / Codex 优先实现本地用量、任务、授权及跨 Harness 委托管理，后续覆盖 Claude 和 DeepSeek。
+跨 Harness 个人工程知识与协作中枢。当前会话是 Manager，Studio 提供工程方法、显式交接、用量和选择依据。
 
-当前状态为 S0 技术验证及设计审阅，基于 AGY-Studio 0.7.0-preview.2 演进的工程和已验收 M3 源码。用户已确认新产品名称 NOEMATIC-STUDIO，早期产物中的 Studio Core / AGY-Studio 名称保留为历史版本和验证依据。
+**当前为 S2 离线开发检查点**。在 Windows 使用 Node 24 运行 `node studio/demo.mjs`。真实双宿主自然语言验收、可信执行桥接、真实历史导入与桌面联动仍待完成。
 
-- [跨会话交接](HANDOFF.md) — 新会话的工作入口。
-- [工程规范 v2](outputs/Studio-Core-Engineering-Spec.md) — 目标架构、产品原则、许可、隐私及验收保障。
-- [工程预规划 v2](outputs/Studio-Core-Engineering-Preplanning-Report.md) — 阶段路线。
-- [S0 UX 原稿](outputs/Studio-Core-S0-UX-Prototype.html) — Gemini Neon High 生成的可交互合成演示。
-- [S0 验证报告](outputs/S0-阶段验收报告.md) — 已运行的测试和未验收事项。
-- [归档索引](outputs/archive-index.md) — 冻结历史成果及本地保存范围。
+- [本地核心与复现](studio/README.md) · [交接](HANDOFF.md) · [进度与限制](outputs/S2.md)
+- [产品定义](outputs/NOEMATIC-STUDIO-v3.0-Draft.md) · [架构](outputs/NOEMATIC-STUDIO-v3-Architecture.md) · [预规划](outputs/NOEMATIC-STUDIO-v3-Preplanning.md)
+- [离线交互原型](outputs/NOEMATIC-STUDIO-S0-v3-UX.html) · [独审原文](outputs/S0-v3-independent.md) · [修复记录](outputs/S0-v3-close.md)
 
 ## 源码与复现
 

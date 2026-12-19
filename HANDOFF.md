@@ -3,12 +3,16 @@ schema: noematic-studio-handoff/v1
 project: NOEMATIC-STUDIO
 repository: https://github.com/Resonance1983/NOEMATIC-STUDIO
 branch: main
-stage: S0 技术验证与 UX 设计审阅
-status: in_progress
-next_action: S1B 本地测试通过，见 outputs/S1B.md。继续 S2 受限协作，真实导入和双宿主验证未完成。
+stage: S2 离线开发检查点
+status: pending_integration
+next_action: 核对 S1/S2 双宿主接入、可信批准与未验收项，未获授权不启动 S3。
 ---
 
-# NOEMATIC-STUDIO 跨会话交接包
+# NOEMATIC-STUDIO 交接
+
+用户已认可 v3 工程规划及 UX 方向，授权 S0 独审和分阶段推送到 S2。S0 本机探针、独审及缺陷修订见 [S0](outputs/S0-v3-close.md)。S1A、S1B、S2 的成果及限制依次见 [接续](outputs/S1A.md)、[知识](outputs/S1B.md)、[协作](outputs/S2.md)。先查看 git status、log 和远端，再读 [本地核心](studio/README.md) 与 [预规划](outputs/NOEMATIC-STUDIO-v3-Preplanning.md)。不要把合成验证当成实机验收。S0 的外部调用授权不自动延续到新调用。
+
+以下内容保留为旧版本历史。旧阶段和待办已被上述进展取代。
 
 ## v3 设计历史（下方为旧记录）
 

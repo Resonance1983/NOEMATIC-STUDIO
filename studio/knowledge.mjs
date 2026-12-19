@@ -110,8 +110,10 @@ register('usage.stats',false,(s,d)=>{
     day(d.price.effective);
     check(Number.isFinite(d.price.perMillion)&&d.price.perMillion>=0&&d.price.perMillion<=1e6);
   }
-  if(d.host)check(['AGY','Codex'].includes(d.host));
-  if(d.since)day(d.since);if(d.until)day(d.until);
+  if(Object.hasOwn(d,'host'))check(['AGY','Codex'].includes(d.host));
+  if(Object.hasOwn(d,'since'))day(d.since);
+  if(Object.hasOwn(d,'until'))day(d.until);
+  if(d.since&&d.until)check(d.since<=d.until);
   const rows=profile(s).usage.filter(x=>x.owner===s.key&&(!d.host||d.host===x.host)&&(!d.since||x.at>=Date.parse(d.since))&&(!d.until||x.at<Date.parse(d.until)+86400000));
   const sum=k=>rows.length?rows.reduce((n,x)=>n+x[k],0):null;
   return {sessions:rows.length,total:sum('total'),input:sum('input'),output:sum('output'),cached:sum('cached'),created:sum('created'),unclassified:sum('unclassified'),actualBill:null,estimate:d.price && rows.length && rows.every(r=>r.at>=Date.parse(d.price.effective)) ? {...d.price,kind:'user blended equivalent',amount:sum('total')*d.price.perMillion/1e6}:null,scope:'session-last-activity'};

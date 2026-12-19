@@ -64,7 +64,8 @@ function secure(dir,create){
   }catch{check(false,'PRIVATE_DIRECTORY_REQUIRED');}
   check(fs.realpathSync.native(dir)===dir,'UNSAFE_PATH');
   for(const name of fs.readdirSync(dir)){
-    const f=fs.lstatSync(path.join(dir,name));
+    const f=fs.lstatSync(path.join(dir,name),{throwIfNoEntry:false});
+    if(!f)continue;
     check(/^studio-v3\.sqlite(-journal)?$/.test(name)&&f.isFile()&&f.nlink===1,'UNSAFE_PATH');
   }
 }
@@ -123,7 +124,9 @@ export function handle(q,dir=process.cwd()){
         if(p)state.personal=JSON.parse(p.body);
       }
     }
-    const result=bind?{projectKey:state.key}:handlers.has(q.method)?handlers.get(q.method)(state,q.data,root):handoff(state,q.method,q.data,root);
+    const result=bind ? {projectKey:state.key}
+      : handlers.has(q.method) ? handlers.get(q.method)(state,q.data,root)
+      : handoff(state,q.method,q.data,root);
     if(write){
       if(state.personal){
         db.prepare('INSERT OR REPLACE INTO personal VALUES(1,?)').run(JSON.stringify(state.personal));

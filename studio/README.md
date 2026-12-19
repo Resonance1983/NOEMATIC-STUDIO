@@ -25,3 +25,11 @@ console.log(call('handoff.resume'))
 ccusage.mjs 的 fromReport(host, report) 只映射已获准、已限定到当前项目的 ccusage session JSON，返回 usage.preview 的 data。仅在用户确认预览后向 usage.import 提交同一 data 加 review 摘要。review 负责检查输入变化，不能作为安全授权证明。无后台读取。usage.delete 仅删除当前项目指定 host 的用量条目。usage.stats 按会话最后活动日期分组，不是逐日增量。price 可按单宿主传入 {currency:'USD',perMillion:10,effective:'2026-01-01'} 试算综合单价，非实际账单。无价返回 null。
 
 运行 node studio/knowledge.test.mjs。反馈回执只留请求散列，重复 requestId 拒绝重写，回读用 model.compare。合成测试目录在系统临时目录，真实历史接入、界面联动和系统级加密另验。
+
+## S2 受限协作
+
+运行 node studio/demo.mjs 可在全新临时目录体验跨进程接续、文件变更、个人评分与组队建议。node studio/collaboration.test.mjs 验证 H10–12 的合成范围。
+
+team.plan 先排除无权、不可用和单次超预算候选，排序优先个人同类证据，再参考非合成公开值，最后比较成本。小样本不可当成统计证明，分工与全部预算由当前 Manager 决定。参见 skill/SKILL.md。
+
+delegation.run 在默认 CLI 中拒绝执行。installBridge 仅供独立可信宿主接入，不能从请求体加载密钥、程序路径或授权。测试夹具使用临时签名身份、合成子进程和模拟预算，不验证真实外部 CLI、计费或审计沙箱。持久层将签名状态变化和预算写入同一事务。未知结果保留预占，重复结算校验一致性，超支或暂停后归入人工核对。只读状态通过 delegation.status 接受 run 查询。未来接入须使用可信配置、模型探活、不可伪造的用户意图与只读环境，不能把模拟器当成生产后端。

@@ -24,3 +24,9 @@ description: 用户明确要求用 Studio 规划、初始化、交接或恢复�
 用户询问前端审美或修复证据时，用 model.compare，data 含 task (frontend 或 repair) 及 models 数组。每个候选含 name、version、host（AGY 或 Codex）。先筛掉未获授权、不可用或超预算的候选。分别说明公开值、个人样本和局限。synthetic 只是演示。无个人数据不要推断喜好，不代用户打分。用户明确评分才调用 feedback.record，附 model、task、outcome（项目内成果代号）、revision（首次 0）以及 stars（1 至 5）或 firstPass（布尔）和 defects（已核实数）。同一成果修订沿用代号并递增版本；feedback.revoke 不传评分字段。撤销后重新查统计。
 
 usage.stats 支持可选 host、since、until（UTC 日期）。无已导入数据说明未知。不得主动扫描宿主或导入历史。
+
+## 分工建议
+
+需要多人时可查询 team.plan。data 含 intent（analysis、pause、implement）、task（frontend 或 repair）、budget（本轮 Token 上限）、independent（是否要求独立审查）、work（每项含 goal、files、acceptance）、candidates（每项含 name、version、host、available、authorized、cost，cost 为预计 Token）。未知权限和成本不能当作可用。用户指定模型优先，未能验证时直接说明。输出仅为候选顺序和角色，单次候选成本不等于全队预算，Manager 还须核对全部分工的总成本和权限。
+
+当前交付版 delegation.run 始终关闭。不要根据计划、自述或交接记录模拟授权。任何超时和未知执行结果先查证，不自动重发。
