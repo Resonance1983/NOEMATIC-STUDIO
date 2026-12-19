@@ -5,7 +5,7 @@ repository: https://github.com/Resonance1983/NOEMATIC-STUDIO
 branch: main
 stage: S0 技术验证与 UX 设计审阅
 status: in_progress
-next_action: S0 v3 已独审和修复，用户授权逐段推送并自动推进至 S2。先做 S1A，详见 outputs/S0-v3-close.md，以下历史暂停指令已被替代。
+next_action: S1A 已交付本地核心和共享 Skill，见 outputs/S1A.md。继续 S1B，双端实机仍待测。
 ---
 
 # NOEMATIC-STUDIO 跨会话交接包
