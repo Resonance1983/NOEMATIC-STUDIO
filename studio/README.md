@@ -17,3 +17,11 @@ console.log(call('handoff.resume'))
 ~~~
 
 新私有目录与旧 M3 数据隔离。移动、换工作树或目录被替换时不自动继承旧绑定。恢复比较 Git 状态和最多 16 个明确列出的常规文件内容，不保证感知未列文件的所有变化。每次提交是短 SQLite 事务，重复请求返回原回执。只有当前系统用户可访问私有目录，同用户恶意进程不在隔离保证内。暂停服务并核对无写入后备份整个目录，回退时切回旧目录，勿直接同步运行中的库。
+
+## S1B 个人知识
+
+知识库在同一私有目录内。按模型、版本、宿主、任务聚合个人评价，返回汇总不返回其他项目明细。reference.record 接受 model、task、date、source、value、synthetic。来源仅支持 Arena-WebDev-Frontend 的名次或 SWE-bench-Verified-mini 解决率百分比。手动快照未核验时不得当作官方数据。评分数据和公开快照不混算。
+
+ccusage.mjs 的 fromReport(host, report) 只映射已获准、已限定到当前项目的 ccusage session JSON，返回 usage.preview 的 data。仅在用户确认预览后向 usage.import 提交同一 data 加 review 摘要。review 负责检查输入变化，不能作为安全授权证明。无后台读取。usage.delete 仅删除当前项目指定 host 的用量条目。usage.stats 按会话最后活动日期分组，不是逐日增量。price 可按单宿主传入 {currency:'USD',perMillion:10,effective:'2026-01-01'} 试算综合单价，非实际账单。无价返回 null。
+
+运行 node studio/knowledge.test.mjs。反馈回执只留请求散列，重复 requestId 拒绝重写，回读用 model.compare。合成测试目录在系统临时目录，真实历史接入、界面联动和系统级加密另验。

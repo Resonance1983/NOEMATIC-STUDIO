@@ -114,12 +114,23 @@ export function handle(q,dir=process.cwd()){
     const hash=contentHash(q);
     if(write){
       const r=db.prepare('SELECT hash,result FROM receipts WHERE project=? AND request=?').get(projectId,q.requestId);
-      if(r){check(r.hash===hash,'REQUEST_CONFLICT');return JSON.parse(r.result);}
+      if(r){check(r.hash===hash,'REQUEST_CONFLICT');check(r.result!=='null','RETIRED_RECEIPT');return JSON.parse(r.result);}
+    }
+    if(handlers.has(q.method)){
+      if(write)db.exec('CREATE TABLE IF NOT EXISTS personal(id INTEGER PRIMARY KEY,body TEXT NOT NULL)');
+      if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='personal'").get()){
+        const p=db.prepare('SELECT body FROM personal WHERE id=1').get();
+        if(p)state.personal=JSON.parse(p.body);
+      }
     }
     const result=bind?{projectKey:state.key}:handlers.has(q.method)?handlers.get(q.method)(state,q.data,root):handoff(state,q.method,q.data,root);
     if(write){
+      if(state.personal){
+        db.prepare('INSERT OR REPLACE INTO personal VALUES(1,?)').run(JSON.stringify(state.personal));
+        delete state.personal;
+      }
       db.prepare('INSERT OR REPLACE INTO projects VALUES(?,?)').run(projectId,JSON.stringify(state));
-      db.prepare('INSERT INTO receipts VALUES(?,?,?,?)').run(projectId,q.requestId,hash,JSON.stringify(result));
+      db.prepare('INSERT INTO receipts VALUES(?,?,?,?)').run(projectId,q.requestId,hash,q.method.startsWith('feedback.')?'null':JSON.stringify(result));
     }
     db.exec('COMMIT');
     return result;

@@ -1,3 +1,4 @@
+import './knowledge.mjs';
 import {handle,check} from './core.mjs';
 import {LIMIT} from '../work/s0-baseline/m3/core/protocol.mjs';
 try{

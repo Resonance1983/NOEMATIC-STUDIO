@@ -18,3 +18,9 @@ description: 用户明确要求用 Studio 规划、初始化、交接或恢复�
     {"schemaVersion":1,"requestId":"example-1","method":"handoff.save","data":{"parent":0,"goal":"离线搜索","architecture":"本地索引","reason":"隐私","phase":"规划","plan":"索引后集成","task":"选型","done":"范围已定","open":"索引方案","pause":"待选择","next":"对比方案","files":["README.md"]}}
 
 只在返回 ok 为真时汇报已保存，附版本号。不要自行启动付费工具、读取历史或进行跨项目搜索。
+
+## 个人评价与用量
+
+用户询问前端审美或修复证据时，用 model.compare，data 含 task (frontend 或 repair) 及 models 数组。每个候选含 name、version、host（AGY 或 Codex）。先筛掉未获授权、不可用或超预算的候选。分别说明公开值、个人样本和局限。synthetic 只是演示。无个人数据不要推断喜好，不代用户打分。用户明确评分才调用 feedback.record，附 model、task、outcome（项目内成果代号）、revision（首次 0）以及 stars（1 至 5）或 firstPass（布尔）和 defects（已核实数）。同一成果修订沿用代号并递增版本；feedback.revoke 不传评分字段。撤销后重新查统计。
+
+usage.stats 支持可选 host、since、until（UTC 日期）。无已导入数据说明未知。不得主动扫描宿主或导入历史。
