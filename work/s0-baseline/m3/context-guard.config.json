@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 4,
+  "contextBudget": {
+    "enabled": true,
+    "preset": "B",
+    "presets": {
+      "A": {
+        "label": "省钱档",
+        "softWarnTokens": 120000,
+        "hardWarnTokens": 160000
+      },
+      "B": {
+        "label": "均衡档（默认推荐）",
+        "softWarnTokens": 150000,
+        "hardWarnTokens": 220000
+      },
+      "C": {
+        "label": "宽松档",
+        "softWarnTokens": 200000,
+        "hardWarnTokens": 280000
+      }
+    },
+    "custom": {
+      "softWarnTokens": null,
+      "hardWarnTokens": null
+    },
+    "warnOnInlineImage": true
+  },
+  "imageGuard": {
+    "enabled": true,
+    "inboxRelativeDir": ".agents/agy-studio/images",
+    "autoIgnoreInGitExclude": true,
+    "autoCleanupInbox": false,
+    "blockMainSessionReadAboveTokens": 0
+  },
+  "handoff": {
+    "enabled": true,
+    "relativePath": ".agents/agy-studio/handoff.md",
+    "historyRelativeDir": ".agents/agy-studio/history",
+    "autoIgnoreInGitExclude": true,
+    "sniffOnSessionStart": true,
+    "suggestOnHardOrInlineImage": true
+  },
+  "autoAccelerate": {
+    "enabled": true,
+    "codegraphAutoInit": false,
+    "codegraphMinSourceFiles": 5,
+    "ponytailAutoInject": true,
+    "ponytailInjectMode": "compact",
+    "ponytailTargetTypes": [
+      "agy-studio-executor",
+      "agy-studio-architect",
+      "agy-studio-tester"
+    ],
+    "codegraphHintAutoInject": true,
+    "contractAutoInject": true
+  },
+  "contractGuard": {
+    "enabled": true,
+    "laneGuardEnabled": true,
+    "forbiddenRootsEnabled": true,
+    "rootArtifactHygieneEnabled": true
+  },
+  "shellGuard": {
+    "enabled": true,
+    "blockCliStdinPipe": true,
+    "blockClaudePlanHang": true,
+    "guardGitPush": true,
+    "guardDestructiveGit": true
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "source": "synthetic-preview.2",
+  "hooks": [
+    {
+      "input": {
+        "toolCall": {
+          "name": "run_command",
+          "args": {
+            "CommandLine": "git status"
+          }
+        }
+      },
+      "decision": "allow"
+    },
+    {
+      "input": {
+        "toolCall": {
+          "name": "run_command",
+          "args": {
+            "CommandLine": "git clean -df"
+          }
+        }
+      },
+      "decision": "force_ask"
+    },
+    {
+      "input": {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "git clean -df"
+        }
+      },
+      "decision": "ask"
+    }
+  ],
+  "stage": {
+    "id": "demo",
+    "checks": [
+      {
+        "id": "required",
+        "required": true
+      }
+    ]
+  },
+  "report": {
+    "stage": "demo",
+    "revision": "fixture",
+    "authors": [
+      "dev"
+    ],
+    "auditor": "review",
+    "checks": [
+      {
+        "id": "required",
+        "required": true,
+        "status": "pass",
+        "evidence": "synthetic"
+      }
+    ],
+    "findings": []
+  },
+  "handoff": "---\nstage: fixture\nstatus: paused\n---\n# offline\n",
+  "transcript": "{\"type\":\"USER_INPUT\"}\n",
+  "child": "{\"text\":\"[Message] timestamp=1 sender=fixture\"}\n"
+}

@@ -1,0 +1,14 @@
+{
+  "productName": "Studio Core S0 technical probe",
+  "version": "0.1.0",
+  "identifier": "org.studiocore.s0probe",
+  "build": { "frontendDist": "web" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": { "active": false }
+}

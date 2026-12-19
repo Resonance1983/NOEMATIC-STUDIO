@@ -1,0 +1,3 @@
+# Freeze the verified migration baseline and Gemini's untouched design artifact.
+work/s0-baseline/m3/** -text
+outputs/Studio-Core-S0-UX-Prototype.html -text

@@ -1,0 +1,16 @@
+{
+  "id": "billing-export",
+  "maxRounds": 2,
+  "checks": [
+    {
+      "id": "AC-1",
+      "required": true,
+      "description": "日期区间过滤覆盖开始与结束日期"
+    },
+    {
+      "id": "AC-2",
+      "required": false,
+      "description": "为导出性能补充一项项目现有基准"
+    }
+  ]
+}

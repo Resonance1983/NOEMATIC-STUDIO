@@ -1,0 +1,18 @@
+{
+  "refreshHours": 24,
+  "codegraph": {
+    "repository": "https://github.com/colbymchenry/codegraph",
+    "package": "@colbymchenry/codegraph",
+    "baseline": "1.6.7"
+  },
+  "ponytail": {
+    "repository": "https://github.com/DietrichGebert/ponytail",
+    "baseline": "14f133a35df6c6e629faaec19135c0aa79d05665",
+    "files": ["skills/ponytail/SKILL.md"]
+  },
+  "agy-fast": {
+    "repository": "https://github.com/INK-Q/agy-fast",
+    "plugin": "agy-fast",
+    "server": "fast"
+  }
+}

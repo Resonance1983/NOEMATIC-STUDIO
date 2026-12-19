@@ -1,0 +1,120 @@
+Windows offline, clean ZIP extraction. Local paths abbreviated.
+Hash : 4DBDAB43D0AC9663265684D10EED63A29540839F85C23759701F65615819252F
+
+01
+Node v24.22.3  <runtime>\node.exe
+PASS installed. Open this folder in AGY:
+<isolated>\AGY-M313-Lab
+06
+Node v24.22.3  <runtime>\node.exe
+Verified agy-studio-m3 0.7.0-preview.3-m3.3 in <isolated>\AGY-M313-Lab
+{
+  "status": "OFF"
+}
+08
+Node v24.22.3  <runtime>\node.exe
+Verified agy-studio-m3 0.7.0-preview.3-m3.3 in <isolated>\AGY-M313-Lab
+OFFLINE CHECK - synthetic only. Allow 60 seconds.
+TAP version 13
+# PASS simulated missing PowerShell: NO_HOOK with NO_PWSH
+# PASS simulated entry failure: NODE_EXIT_ERROR
+# PASS uppercase launch and lowercase drive metering
+# PASS synthetic entry markers CMD LOWER_DRIVE NODE_SELECTED NODE_ENTER PLUGIN_CWD CORE PROBE AUTHORIZED WAIT_STDIN INPUT_DONE COMMITTED
+# Subtest: M313 isolated native cmd launch, one fresh root, incremental report, duplicate, conflict, rejection, expiry and OFF
+ok 1 - M313 isolated native cmd launch, one fresh root, incremental report, duplicate, conflict, rejection, expiry and OFF
+  ---
+  duration_ms: 19767.4101
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 19881.372
+PASS OFFLINE ONLY - synthetic CMD, Node, PowerShell, consent, metering and OFF. No AGY invocation.
+02
+Node v24.22.3  <runtime>\node.exe
+Verified agy-studio-m3 0.7.0-preview.3-m3.3 in <isolated>\AGY-M313-Lab
+PASS plugin manifest and doctor
+Testing synthetic hooks and M3 workflow in temporary folders. Allow 1-2 minutes.
+TAP version 13
+# Testing... 8 s
+# Testing... 16 s
+# Testing... 24 s
+# Testing... 32 s
+# Testing... 40 s
+# Subtest: M3 R11 cumulative generation, late samples, regression, context, invalid schema and missing time
+ok 1 - M3 R11 cumulative generation, late samples, regression, context, invalid schema and missing time
+  ---
+  duration_ms: 2.5068
+  type: 'test'
+  ...
+# Subtest: M3 R11 byte cursor, incomplete UTF-8, oversized, rotation, truncation and new-only stop
+ok 2 - M3 R11 byte cursor, incomplete UTF-8, oversized, rotation, truncation and new-only stop
+  ---
+  duration_ms: 11.5632
+  type: 'test'
+  ...
+# Subtest: M3 R12/R20 owner consent, dedup, conflicting steps, rollback, priority, revoke and redaction
+ok 3 - M3 R12/R20 owner consent, dedup, conflicting steps, rollback, priority, revoke and redaction
+  ---
+  duration_ms: 3578.5326
+  type: 'test'
+  ...
+# Subtest: M3 signed budget gates M2, local change to review, settlement, handoff, late reconciliation
+ok 4 - M3 signed budget gates M2, local change to review, settlement, handoff, late reconciliation
+  ---
+  duration_ms: 18405.4199
+  type: 'test'
+  ...
+# Subtest: M3 failure retains hold until owner attests actual use, overage preserved
+ok 5 - M3 failure retains hold until owner attests actual use, overage preserved
+  ---
+  duration_ms: 9307.7558
+  type: 'test'
+  ...
+# Subtest: M3 cancelled stage cannot release unverified spending, explicit zero receipt required
+ok 6 - M3 cancelled stage cannot release unverified spending, explicit zero receipt required
+  ---
+  duration_ms: 9917.9807
+  type: 'test'
+  ...
+# PASS simulated missing PowerShell: NO_HOOK with NO_PWSH
+# PASS simulated entry failure: NODE_EXIT_ERROR
+# PASS uppercase launch and lowercase drive metering
+# PASS synthetic entry markers CMD LOWER_DRIVE NODE_SELECTED NODE_ENTER PLUGIN_CWD CORE PROBE AUTHORIZED WAIT_STDIN INPUT_DONE COMMITTED
+# Subtest: M313 isolated native cmd launch, one fresh root, incremental report, duplicate, conflict, rejection, expiry and OFF
+ok 7 - M313 isolated native cmd launch, one fresh root, incremental report, duplicate, conflict, rejection, expiry and OFF
+  ---
+  duration_ms: 20691.1567
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 41346.8635
+07
+Node v24.22.3  <runtime>\node.exe
+OFF
+06
+Node v24.22.3  <runtime>\node.exe
+Verified agy-studio-m3 0.7.0-preview.3-m3.3 in <isolated>\AGY-M313-Lab
+{
+  "status": "OFF"
+}
+03
+Node v24.22.3  <runtime>\node.exe
+OFF
+PASS rollback: lab plugin archived. Reopen workspace.
+04
+Node v24.22.3  <runtime>\node.exe
+Not installed

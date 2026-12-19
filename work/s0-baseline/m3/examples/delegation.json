@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "paths": [
+    "src/combat"
+  ],
+  "kinds": [
+    "fix"
+  ],
+  "maxRisk": "medium",
+  "maxTokens": 50000,
+  "pool": [
+    {
+      "id": "current",
+      "mode": "host",
+      "model": "current",
+      "roles": [
+        "manager"
+      ]
+    },
+    {
+      "id": "fast",
+      "mode": "subagent",
+      "model": "fast",
+      "roles": [
+        "executor",
+        "tester"
+      ]
+    },
+    {
+      "id": "review",
+      "mode": "subagent",
+      "model": "review",
+      "roles": [
+        "auditor"
+      ]
+    }
+  ]
+}

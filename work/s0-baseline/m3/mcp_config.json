@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "codegraph": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/scripts/upstreams.mjs", "graph", "serve"],
+      "env": {
+        "CODEGRAPH_TELEMETRY": "0"
+      }
+    }
+  }
+}

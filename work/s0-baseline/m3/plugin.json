@@ -1,0 +1,14 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-studio",
+  "displayName": "AGY-Studio",
+  "version": "0.7.0-preview.2",
+  "logo": "assets/logo.png",
+  "description": "面向个人开发者的工程助手。按任务和本机授权选择团队，执行、验证并交接。",
+  "suggestedPrompts": [
+    "/agy-studio 修复切换角色后技能冷却重复结算的问题，补上回归测试",
+    "/agy-studio-init 接入当前项目并建议授权范围",
+    "/agy-studio-handoff 恢复上次进度",
+    "/agy-studio-custom 查看授权、上下文和守卫设置"
+  ]
+}

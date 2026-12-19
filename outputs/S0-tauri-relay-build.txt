@@ -1,0 +1,450 @@
+Temporary loopback registry is ready; upstream TLS verification enabled.
+warn: could not canonicalize path <user-home>
+    Updating `s0-tls-relay` index
+     Locking 377 packages to highest compatible versions
+      Adding target-lexicon v0.13.5 (available: v0.13.6)
+ Downloading crates ...
+  Downloaded adler2 v2.0.1 (registry `s0-tls-relay`)
+  Downloaded static_vcruntime v3.0.0 (registry `s0-tls-relay`)
+  Downloaded string_cache v0.11.0 (registry `s0-tls-relay`)
+  Downloaded syn v2.0.119 (registry `s0-tls-relay`)
+  Downloaded tao v0.38.0 (registry `s0-tls-relay`)
+  Downloaded tauri-codegen v2.8.1 (registry `s0-tls-relay`)
+  Downloaded tauri-runtime-wry v2.14.0 (registry `s0-tls-relay`)
+  Downloaded tendril v0.5.1 (registry `s0-tls-relay`)
+  Downloaded time v0.3.55 (registry `s0-tls-relay`)
+  Downloaded tinystr v0.8.5 (registry `s0-tls-relay`)
+  Downloaded toml_datetime v1.1.3+spec-1.1.0 (registry `s0-tls-relay`)
+  Downloaded tray-icon v0.27.0 (registry `s0-tls-relay`)
+  Downloaded unicode-ident v1.0.27 (registry `s0-tls-relay`)
+  Downloaded urlpattern v0.6.0 (registry `s0-tls-relay`)
+  Downloaded uuid v1.29.3 (registry `s0-tls-relay`)
+  Downloaded vswhom-sys v0.1.3 (registry `s0-tls-relay`)
+  Downloaded web_atoms v0.3.0 (registry `s0-tls-relay`)
+  Downloaded webview2-com-sys v0.39.1 (registry `s0-tls-relay`)
+  Downloaded windows-future v0.3.2 (registry `s0-tls-relay`)
+  Downloaded windows v0.62.2 (registry `s0-tls-relay`)
+  Downloaded windows-link v0.2.1 (registry `s0-tls-relay`)
+  Downloaded windows-result v0.4.1 (registry `s0-tls-relay`)
+  Downloaded windows-sys v0.101.0 (registry `s0-tls-relay`)
+  Downloaded winnow v1.0.5 (registry `s0-tls-relay`)
+  Downloaded wry v0.58.2 (registry `s0-tls-relay`)
+  Downloaded zerofrom v0.1.8 (registry `s0-tls-relay`)
+  Downloaded zerovec v0.11.9 (registry `s0-tls-relay`)
+  Downloaded zmij v1.0.23 (registry `s0-tls-relay`)
+  Downloaded alloc-stdlib v0.3.0 (registry `s0-tls-relay`)
+  Downloaded bit-set v0.11.1 (registry `s0-tls-relay`)
+  Downloaded block-buffer v0.12.3 (registry `s0-tls-relay`)
+  Downloaded byteorder v1.5.1 (registry `s0-tls-relay`)
+  Downloaded cc v1.15.0 (registry `s0-tls-relay`)
+  Downloaded cargo-platform v0.3.3 (registry `s0-tls-relay`)
+  Downloaded const-oid v0.10.3 (registry `s0-tls-relay`)
+  Downloaded crc32fast v1.5.6 (registry `s0-tls-relay`)
+  Downloaded crypto-common v0.2.2 (registry `s0-tls-relay`)
+  Downloaded ctor v1.0.15 (registry `s0-tls-relay`)
+  Downloaded darling_macro v0.24.1 (registry `s0-tls-relay`)
+  Downloaded derive_more-impl v2.1.1 (registry `s0-tls-relay`)
+  Downloaded dirs-sys v0.5.0 (registry `s0-tls-relay`)
+  Downloaded dpi v0.1.2 (registry `s0-tls-relay`)
+  Downloaded dunce v1.0.5 (registry `s0-tls-relay`)
+  Downloaded equivalent v1.0.3 (registry `s0-tls-relay`)
+  Downloaded fdeflate v0.3.7 (registry `s0-tls-relay`)
+  Downloaded fnv v1.0.7 (registry `s0-tls-relay`)
+  Downloaded getrandom v0.3.4 (registry `s0-tls-relay`)
+  Downloaded hashbrown v0.17.2 (registry `s0-tls-relay`)
+  Downloaded http v1.6.0 (registry `s0-tls-relay`)
+  Downloaded icu_collections v2.4.0 (registry `s0-tls-relay`)
+  Downloaded icu_normalizer_data v2.4.0 (registry `s0-tls-relay`)
+  Downloaded icu_provider v2.4.0 (registry `s0-tls-relay`)
+  Downloaded idna_adapter v1.2.2 (registry `s0-tls-relay`)
+  Downloaded itoa v1.0.19 (registry `s0-tls-relay`)
+  Downloaded keyboard-types v0.8.3 (registry `s0-tls-relay`)
+  Downloaded lock_api v0.4.14 (registry `s0-tls-relay`)
+  Downloaded memchr v2.8.4 (registry `s0-tls-relay`)
+  Downloaded miniz_oxide v0.9.1 (registry `s0-tls-relay`)
+  Downloaded new_debug_unreachable v1.0.6 (registry `s0-tls-relay`)
+  Downloaded parking_lot v0.12.5 (registry `s0-tls-relay`)
+  Downloaded phf v0.14.0 (registry `s0-tls-relay`)
+  Downloaded phf_macros v0.14.0 (registry `s0-tls-relay`)
+  Downloaded plist v1.10.5 (registry `s0-tls-relay`)
+  Downloaded powerfmt v0.2.1 (registry `s0-tls-relay`)
+  Downloaded quick-xml v0.42.0 (registry `s0-tls-relay`)
+  Downloaded regex v1.13.2 (registry `s0-tls-relay`)
+  Downloaded rustc-hash v2.1.5 (registry `s0-tls-relay`)
+  Downloaded schemars v0.8.22 (registry `s0-tls-relay`)
+  Downloaded selectors v0.41.0 (registry `s0-tls-relay`)
+  Downloaded serde-untagged v0.1.9 (registry `s0-tls-relay`)
+  Downloaded serde_derive_internals v0.29.1 (registry `s0-tls-relay`)
+  Downloaded serde_spanned v1.1.3 (registry `s0-tls-relay`)
+  Downloaded serialize-to-javascript v0.1.2 (registry `s0-tls-relay`)
+  Downloaded sha2 v0.11.3 (registry `s0-tls-relay`)
+  Downloaded siphasher v1.0.5 (registry `s0-tls-relay`)
+  Downloaded stable_deref_trait v1.2.1 (registry `s0-tls-relay`)
+  Downloaded syn v3.0.10 (registry `s0-tls-relay`)
+  Downloaded tauri-build v2.8.1 (registry `s0-tls-relay`)
+  Downloaded tauri-utils v2.11.1 (registry `s0-tls-relay`)
+  Downloaded thiserror-impl v2.0.21 (registry `s0-tls-relay`)
+  Downloaded tokio v1.54.2 (registry `s0-tls-relay`)
+  Downloaded toml_writer v1.2.0+spec-1.1.0 (registry `s0-tls-relay`)
+  Downloaded unicode-segmentation v1.14.0 (registry `s0-tls-relay`)
+  Downloaded utf_types v1.0.0 (registry `s0-tls-relay`)
+  Downloaded walkdir v2.5.1 (registry `s0-tls-relay`)
+  Downloaded webview2-com-macros v0.8.1 (registry `s0-tls-relay`)
+  Downloaded windows-collections v0.3.2 (registry `s0-tls-relay`)
+  Downloaded windows-interface v0.59.3 (registry `s0-tls-relay`)
+  Downloaded windows-strings v0.5.1 (registry `s0-tls-relay`)
+  Downloaded windows-version v0.1.7 (registry `s0-tls-relay`)
+  Downloaded yoke v0.8.4 (registry `s0-tls-relay`)
+  Downloaded zerotrie v0.2.5 (registry `s0-tls-relay`)
+  Downloaded aho-corasick v1.1.5 (registry `s0-tls-relay`)
+  Downloaded base64 v0.23.1 (registry `s0-tls-relay`)
+  Downloaded brotli v9.1.6 (registry `s0-tls-relay`)
+  Downloaded camino v1.2.6 (registry `s0-tls-relay`)
+  Downloaded cfb v0.14.0 (registry `s0-tls-relay`)
+  Downloaded cpufeatures v0.3.2 (registry `s0-tls-relay`)
+  Downloaded cssparser v0.38.0 (registry `s0-tls-relay`)
+  Downloaded darling_core v0.24.1 (registry `s0-tls-relay`)
+  Downloaded digest v0.11.3 (registry `s0-tls-relay`)
+  Downloaded dom_query v0.30.0 (registry `s0-tls-relay`)
+  Downloaded dyn-clone v1.0.20 (registry `s0-tls-relay`)
+  Downloaded fastrand v2.5.0 (registry `s0-tls-relay`)
+  Downloaded foldhash v0.2.0 (registry `s0-tls-relay`)
+  Downloaded glob v0.3.4 (registry `s0-tls-relay`)
+  Downloaded hybrid-array v0.4.16 (registry `s0-tls-relay`)
+  Downloaded icu_normalizer v2.4.0 (registry `s0-tls-relay`)
+  Downloaded ident_case v1.0.1 (registry `s0-tls-relay`)
+  Downloaded infer v0.22.0 (registry `s0-tls-relay`)
+  Downloaded markup5ever v0.40.0 (registry `s0-tls-relay`)
+  Downloaded libc v0.2.191 (registry `s0-tls-relay`)
+  Downloaded option-ext v0.2.0 (registry `s0-tls-relay`)
+  Downloaded mio v1.2.6 (registry `s0-tls-relay`)
+  Downloaded phf_codegen v0.14.0 (registry `s0-tls-relay`)
+  Downloaded pin-project-lite v0.2.19 (registry `s0-tls-relay`)
+  Downloaded precomputed-hash v0.1.1 (registry `s0-tls-relay`)
+  Downloaded raw-window-handle v0.6.2 (registry `s0-tls-relay`)
+  Downloaded rustc_version v0.4.1 (registry `s0-tls-relay`)
+  Downloaded scopeguard v1.2.0 (registry `s0-tls-relay`)
+  Downloaded serde_core v1.0.230 (registry `s0-tls-relay`)
+  Downloaded serde_repr v0.1.21 (registry `s0-tls-relay`)
+  Downloaded serialize-to-javascript-impl v0.1.2 (registry `s0-tls-relay`)
+  Downloaded simd-adler32 v0.3.10 (registry `s0-tls-relay`)
+  Downloaded string_cache_codegen v0.11.2 (registry `s0-tls-relay`)
+  Downloaded tauri v2.13.1 (registry `s0-tls-relay`)
+  Downloaded tauri-winres v0.3.7 (registry `s0-tls-relay`)
+  Downloaded time-macros v0.2.32 (registry `s0-tls-relay`)
+  Downloaded typeid v1.0.3 (registry `s0-tls-relay`)
+  Downloaded utf8_iter v1.1.0 (registry `s0-tls-relay`)
+  Downloaded web-time v1.1.0 (registry `s0-tls-relay`)
+  Downloaded window-vibrancy v0.8.1 (registry `s0-tls-relay`)
+  Downloaded windows-link v0.101.0 (registry `s0-tls-relay`)
+  Downloaded windows-threading v0.2.1 (registry `s0-tls-relay`)
+  Downloaded yoke-derive v0.8.4 (registry `s0-tls-relay`)
+  Downloaded zlib-rs v0.6.10 (registry `s0-tls-relay`)
+  Downloaded bit-vec v0.10.2 (registry `s0-tls-relay`)
+  Downloaded bytes v1.12.2 (registry `s0-tls-relay`)
+  Downloaded cfg-if v1.0.5 (registry `s0-tls-relay`)
+  Downloaded crossbeam-utils v0.8.23 (registry `s0-tls-relay`)
+  Downloaded deranged v0.5.9 (registry `s0-tls-relay`)
+  Downloaded displaydoc v0.2.7 (registry `s0-tls-relay`)
+  Downloaded embed-resource v3.0.12 (registry `s0-tls-relay`)
+  Downloaded flate2 v1.1.11 (registry `s0-tls-relay`)
+  Downloaded heck v0.5.0 (registry `s0-tls-relay`)
+  Downloaded icu_locale_core v2.4.0 (registry `s0-tls-relay`)
+  Downloaded idna v1.1.0 (registry `s0-tls-relay`)
+  Downloaded jsonptr v0.8.2 (registry `s0-tls-relay`)
+  Downloaded mime v0.3.18 (registry `s0-tls-relay`)
+  Downloaded num-conv v0.2.2 (registry `s0-tls-relay`)
+  Downloaded phf_generator v0.14.0 (registry `s0-tls-relay`)
+  Downloaded potential_utf v0.1.6 (registry `s0-tls-relay`)
+  Downloaded regex-automata v0.4.19 (registry `s0-tls-relay`)
+  Downloaded schemars_derive v0.8.22 (registry `s0-tls-relay`)
+  Downloaded serde_derive v1.0.230 (registry `s0-tls-relay`)
+  Downloaded serde_with_macros v3.25.0 (registry `s0-tls-relay`)
+  Downloaded smallvec v1.16.7 (registry `s0-tls-relay`)
+  Downloaded synstructure v0.14.0 (registry `s0-tls-relay`)
+  Downloaded thiserror v2.0.21 (registry `s0-tls-relay`)
+  Downloaded toml_parser v1.1.7+spec-1.1.0 (registry `s0-tls-relay`)
+  Downloaded version_check v0.9.5 (registry `s0-tls-relay`)
+  Downloaded winapi-util v0.1.11 (registry `s0-tls-relay`)
+  Downloaded windows-numerics v0.3.1 (registry `s0-tls-relay`)
+  Downloaded writeable v0.6.4 (registry `s0-tls-relay`)
+  Downloaded alloc-no-stdlib v3.0.0 (registry `s0-tls-relay`)
+  Downloaded brotli-decompressor v6.4.2 (registry `s0-tls-relay`)
+  Downloaded cookie v0.18.4 (registry `s0-tls-relay`)
+  Downloaded darling v0.24.1 (registry `s0-tls-relay`)
+  Downloaded dtoa v1.0.11 (registry `s0-tls-relay`)
+  Downloaded find-msvc-tools v0.1.18 (registry `s0-tls-relay`)
+  Downloaded html5ever v0.40.1 (registry `s0-tls-relay`)
+  Downloaded icu_properties_data v2.4.0 (registry `s0-tls-relay`)
+  Downloaded litemap v0.8.3 (registry `s0-tls-relay`)
+  Downloaded muda v0.22.3 (registry `s0-tls-relay`)
+  Downloaded phf_shared v0.14.0 (registry `s0-tls-relay`)
+  Downloaded quote v1.0.47 (registry `s0-tls-relay`)
+  Downloaded semver v1.0.28 (registry `s0-tls-relay`)
+  Downloaded serde_with v3.25.0 (registry `s0-tls-relay`)
+  Downloaded socket2 v0.6.7 (registry `s0-tls-relay`)
+  Downloaded tauri-runtime v2.13.1 (registry `s0-tls-relay`)
+  Downloaded typenum v1.20.1 (registry `s0-tls-relay`)
+  Downloaded webview2-com v0.39.1 (registry `s0-tls-relay`)
+  Downloaded windows-sys v0.61.2 (registry `s0-tls-relay`)
+  Downloaded zerovec-derive v0.11.7 (registry `s0-tls-relay`)
+  Downloaded cargo_metadata v0.23.1 (registry `s0-tls-relay`)
+  Downloaded cssparser-macros v0.7.1 (registry `s0-tls-relay`)
+  Downloaded dtoa-short v0.3.5 (registry `s0-tls-relay`)
+  Downloaded getrandom v0.4.4 (registry `s0-tls-relay`)
+  Downloaded indexmap v2.15.0 (registry `s0-tls-relay`)
+  Downloaded miniz_oxide v0.8.9 (registry `s0-tls-relay`)
+  Downloaded png v0.18.1 (registry `s0-tls-relay`)
+  Downloaded same-file v1.0.6 (registry `s0-tls-relay`)
+  Downloaded servo_arc v0.5.0 (registry `s0-tls-relay`)
+  Downloaded tauri-macros v2.8.1 (registry `s0-tls-relay`)
+  Downloaded url v2.5.9 (registry `s0-tls-relay`)
+  Downloaded windows-implement v0.60.2 (registry `s0-tls-relay`)
+  Downloaded anyhow v1.0.105 (registry `s0-tls-relay`)
+  Downloaded crossbeam-channel v0.5.17 (registry `s0-tls-relay`)
+  Downloaded erased-serde v0.4.12 (registry `s0-tls-relay`)
+  Downloaded icu_properties v2.4.0 (registry `s0-tls-relay`)
+  Downloaded parking_lot_core v0.9.12 (registry `s0-tls-relay`)
+  Downloaded regex-syntax v0.8.12 (registry `s0-tls-relay`)
+  Downloaded shlex v2.0.1 (registry `s0-tls-relay`)
+  Downloaded toml v1.2.3+spec-1.1.0 (registry `s0-tls-relay`)
+  Downloaded winreg v0.56.0 (registry `s0-tls-relay`)
+  Downloaded cargo_toml v1.0.1 (registry `s0-tls-relay`)
+  Downloaded form_urlencoded v1.2.3 (registry `s0-tls-relay`)
+  Downloaded log v0.4.35 (registry `s0-tls-relay`)
+  Downloaded serde v1.0.230 (registry `s0-tls-relay`)
+  Downloaded time-core v0.1.9 (registry `s0-tls-relay`)
+  Downloaded zerofrom-derive v0.1.8 (registry `s0-tls-relay`)
+  Downloaded dirs v7.0.0 (registry `s0-tls-relay`)
+  Downloaded percent-encoding v2.3.2 (registry `s0-tls-relay`)
+  Downloaded strsim v0.11.1 (registry `s0-tls-relay`)
+  Downloaded bitflags v2.13.2 (registry `s0-tls-relay`)
+  Downloaded json-patch v5.0.0 (registry `s0-tls-relay`)
+  Downloaded vswhom v0.1.0 (registry `s0-tls-relay`)
+  Downloaded ico v0.6.0 (registry `s0-tls-relay`)
+  Downloaded windows-core v0.62.2 (registry `s0-tls-relay`)
+  Downloaded serde_json v1.0.157 (registry `s0-tls-relay`)
+  Downloaded derive_more v2.1.1 (registry `s0-tls-relay`)
+  Downloaded proc-macro2 v1.0.107 (registry `s0-tls-relay`)
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling windows-link v0.2.1
+   Compiling serde_core v1.0.230
+   Compiling smallvec v1.16.7
+   Compiling cfg-if v1.0.5
+   Compiling memchr v2.8.4
+   Compiling litemap v0.8.3
+   Compiling writeable v0.6.4
+   Compiling siphasher v1.0.5
+   Compiling utf_types v1.0.0
+   Compiling stable_deref_trait v1.2.1
+   Compiling fastrand v2.5.0
+   Compiling itoa v1.0.19
+   Compiling icu_properties_data v2.4.0
+   Compiling icu_normalizer_data v2.4.0
+   Compiling thiserror v2.0.21
+   Compiling phf_shared v0.14.0
+   Compiling zmij v1.0.23
+   Compiling num-conv v0.2.2
+   Compiling parking_lot_core v0.9.12
+   Compiling time-core v0.1.9
+   Compiling utf8_iter v1.1.0
+   Compiling serde v1.0.230
+   Compiling phf_generator v0.14.0
+   Compiling deranged v0.5.9
+   Compiling scopeguard v1.2.0
+   Compiling strsim v0.11.1
+   Compiling winnow v1.0.5
+   Compiling typeid v1.0.3
+   Compiling ident_case v1.0.1
+   Compiling powerfmt v0.2.1
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling lock_api v0.4.14
+   Compiling erased-serde v0.4.12
+   Compiling log v0.4.35
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling aho-corasick v1.1.5
+   Compiling regex-syntax v0.8.12
+   Compiling new_debug_unreachable v1.0.6
+   Compiling fnv v1.0.7
+   Compiling web-time v1.1.0
+   Compiling regex-automata v0.4.19
+   Compiling phf_codegen v0.14.0
+   Compiling windows-sys v0.61.2
+   Compiling serde_json v1.0.157
+   Compiling bytes v1.12.2
+   Compiling getrandom v0.4.4
+   Compiling alloc-no-stdlib v3.0.0
+   Compiling precomputed-hash v0.1.1
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling alloc-stdlib v0.3.0
+   Compiling quick-xml v0.42.0
+   Compiling base64 v0.23.1
+   Compiling dunce v1.0.5
+   Compiling parking_lot v0.12.5
+   Compiling anyhow v1.0.105
+   Compiling brotli-decompressor v6.4.2
+   Compiling bitflags v2.13.2
+   Compiling string_cache v0.11.0
+   Compiling indexmap v2.15.0
+   Compiling http v1.6.0
+   Compiling dtoa v1.0.11
+   Compiling percent-encoding v2.3.2
+   Compiling tendril v0.5.1
+   Compiling windows-result v0.4.1
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling string_cache_codegen v0.11.2
+   Compiling form_urlencoded v1.2.3
+   Compiling dtoa-short v0.3.5
+   Compiling windows-strings v0.5.1
+   Compiling ctor v1.0.15
+   Compiling glob v0.3.4
+   Compiling libc v0.2.191
+   Compiling camino v1.2.6
+   Compiling brotli v9.1.6
+   Compiling servo_arc v0.5.0
+   Compiling web_atoms v0.3.0
+   Compiling bit-vec v0.10.2
+   Compiling rustc-hash v2.1.5
+   Compiling schemars v0.8.22
+   Compiling semver v1.0.28
+   Compiling regex v1.13.2
+   Compiling serde_spanned v1.1.3
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling uuid v1.29.3
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling bit-set v0.11.1
+   Compiling cfb v0.14.0
+   Compiling cargo-platform v0.3.3
+   Compiling time v0.3.55
+   Compiling winapi-util v0.1.11
+   Compiling shlex v2.0.1
+   Compiling dyn-clone v1.0.20
+   Compiling tauri-utils v2.11.1
+   Compiling same-file v1.0.6
+   Compiling foldhash v0.2.0
+   Compiling find-msvc-tools v0.1.18
+   Compiling serde-untagged v0.1.9
+   Compiling walkdir v2.5.1
+   Compiling windows-threading v0.2.1
+   Compiling infer v0.22.0
+   Compiling simd-adler32 v0.3.10
+   Compiling time-macros v0.2.32
+   Compiling serde_derive_internals v0.29.1
+   Compiling cc v1.15.0
+   Compiling synstructure v0.14.0
+   Compiling darling_core v0.24.1
+   Compiling crc32fast v1.5.6
+   Compiling typenum v1.20.1
+   Compiling adler2 v2.0.1
+   Compiling crossbeam-utils v0.8.23
+   Compiling windows-link v0.101.0
+   Compiling version_check v0.9.5
+   Compiling windows-sys v0.101.0
+   Compiling miniz_oxide v0.9.1
+   Compiling hybrid-array v0.4.16
+   Compiling cookie v0.18.4
+   Compiling phf_macros v0.14.0
+   Compiling derive_more-impl v2.1.1
+   Compiling windows-interface v0.59.3
+   Compiling windows-implement v0.60.2
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerovec-derive v0.11.7
+   Compiling displaydoc v0.2.7
+   Compiling serde_derive v1.0.230
+   Compiling thiserror-impl v2.0.21
+   Compiling phf v0.14.0
+   Compiling cssparser-macros v0.7.1
+   Compiling windows-core v0.62.2
+   Compiling schemars_derive v0.8.22
+   Compiling derive_more v2.1.1
+   Compiling vswhom-sys v0.1.3
+   Compiling raw-window-handle v0.6.2
+   Compiling cssparser v0.38.0
+   Compiling option-ext v0.2.0
+   Compiling windows-future v0.3.2
+   Compiling windows-collections v0.3.2
+   Compiling windows-numerics v0.3.1
+   Compiling cpufeatures v0.3.2
+   Compiling zerofrom v0.1.8
+   Compiling darling_macro v0.24.1
+   Compiling dirs-sys v0.5.0
+   Compiling block-buffer v0.12.3
+   Compiling crypto-common v0.2.2
+   Compiling selectors v0.41.0
+   Compiling windows v0.62.2
+   Compiling crossbeam-channel v0.5.17
+   Compiling flate2 v1.1.11
+   Compiling yoke v0.8.4
+   Compiling webview2-com-sys v0.39.1
+   Compiling darling v0.24.1
+   Compiling webview2-com-macros v0.8.1
+   Compiling miniz_oxide v0.8.9
+   Compiling fdeflate v0.3.7
+   Compiling zerovec v0.11.9
+   Compiling zerotrie v0.2.5
+   Compiling winreg v0.56.0
+   Compiling serde_with_macros v3.25.0
+   Compiling rustc_version v0.4.1
+   Compiling windows-version v0.1.7
+   Compiling tinystr v0.8.5
+   Compiling potential_utf v0.1.6
+   Compiling vswhom v0.1.0
+   Compiling icu_locale_core v2.4.0
+   Compiling icu_collections v2.4.0
+   Compiling const-oid v0.10.3
+   Compiling heck v0.5.0
+   Compiling embed-resource v3.0.12
+   Compiling digest v0.11.3
+   Compiling jsonptr v0.8.2
+   Compiling cargo_metadata v0.23.1
+   Compiling plist v1.10.5
+   Compiling dpi v0.1.2
+   Compiling png v0.18.1
+   Compiling icu_provider v2.4.0
+   Compiling serde_with v3.25.0
+   Compiling markup5ever v0.40.0
+   Compiling icu_normalizer v2.4.0
+   Compiling icu_properties v2.4.0
+   Compiling html5ever v0.40.1
+   Compiling json-patch v5.0.0
+   Compiling dirs v7.0.0
+   Compiling byteorder v1.5.1
+   Compiling tauri-runtime v2.13.1
+   Compiling dom_query v0.30.0
+   Compiling wry v0.58.2
+   Compiling muda v0.22.3
+   Compiling sha2 v0.11.3
+   Compiling ico v0.6.0
+   Compiling keyboard-types v0.8.3
+   Compiling cargo_toml v1.0.1
+   Compiling tauri-winres v0.3.7
+   Compiling static_vcruntime v3.0.0
+   Compiling tauri-runtime-wry v2.14.0
+   Compiling idna_adapter v1.2.2
+   Compiling tray-icon v0.27.0
+   Compiling unicode-segmentation v1.14.0
+   Compiling getrandom v0.3.4
+   Compiling serialize-to-javascript-impl v0.1.2
+   Compiling pin-project-lite v0.2.19
+   Compiling window-vibrancy v0.8.1
+   Compiling serde_repr v0.1.21
+   Compiling mime v0.3.18
+   Compiling idna v1.1.0
+   Compiling tokio v1.54.2
+   Compiling serialize-to-javascript v0.1.2
+   Compiling url v2.5.9
+   Compiling urlpattern v0.6.0
+   Compiling tauri-build v2.8.1
+   Compiling tauri-codegen v2.8.1
+   Compiling tauri v2.13.1
+   Compiling tauri-macros v2.8.1
+   Compiling studio-s0-desktop-probe v0.1.0 (<workspace>\work\s0-desktop)
+   Compiling tao v0.38.0
+   Compiling webview2-com v0.39.1
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 47s
+

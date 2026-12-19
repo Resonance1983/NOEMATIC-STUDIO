@@ -1,0 +1,4 @@
+warn: could not canonicalize path <user-home>
+   Compiling studio-s0-desktop-probe v0.1.0 (<workspace>\work\s0-desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.34s
+

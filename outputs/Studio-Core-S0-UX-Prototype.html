@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; font-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Studio Core — AI 工程跨框架控制台（原型）</title>
+<style>
+:root{
+  --bg:#f3f5f8;--nav:#eaedf2;--surf:#fff;--sub:#f8fafc;--bd:#d6dde6;--bd2:#e5eaf0;
+  --ink:#141b24;--ink2:#455364;--mut:#687788;--acc:#1b539c;--acc-bg:#e8f0fa;
+  --ok:#16653e;--ok-bg:#e5f4ec;--warn:#8c4b00;--warn-bg:#fef3de;
+  --unk:#5a3799;--unk-bg:#f2ecfb;--err:#a12626;--err-bg:#fdecec;
+  --off:#505e6d;--off-bg:#edf1f5;--r:6px;
+  --sans:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  --mono:"Cascadia Mono",Consolas,"Courier New",monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 var(--sans);-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.app{display:grid;grid-template-columns:216px 1fr;grid-template-rows:48px 1fr;height:100vh;min-width:1000px;max-width:1680px;margin:0 auto;background:var(--bg)}
+.top{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 16px;background:var(--surf);border-bottom:1px solid var(--bd)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;white-space:nowrap}
+.logo{width:24px;height:24px;border-radius:5px;background:var(--acc);color:#fff;display:grid;place-items:center;font:700 12px var(--mono)}
+.demo-pill{padding:2px 8px;border-radius:99px;background:var(--warn-bg);color:var(--warn);border:1px solid #ecc98e;font-size:11px;font-weight:600}
+.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ctl{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2)}
+select,input[type=number],input[type=text]{height:28px;padding:0 8px;border:1px solid var(--bd);border-radius:var(--r);background:var(--surf)}
+.nav{background:var(--nav);border-right:1px solid var(--bd);padding:12px 10px;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
+.nav-btn{display:flex;align-items:center;justify-content:space-between;width:100%;padding:8px 10px;border:1px solid transparent;border-radius:var(--r);background:transparent;text-align:left;cursor:pointer;color:var(--ink2);font-weight:500}
+.nav-btn:hover{background:#dfe5ed;color:var(--ink)}
+.nav-btn[aria-current="page"]{background:var(--surf);border-color:var(--bd);color:var(--acc);font-weight:600}
+.nav-sec{margin:14px 6px 4px;font-size:11px;font-weight:600;color:var(--mut);letter-spacing:.03em}
+.plat-mini{padding:7px 8px;border-radius:var(--r);background:var(--surf);border:1px solid var(--bd2);margin-bottom:6px;font-size:12px}
+.plat-mini.unavail{background:var(--off-bg);border-style:dashed;color:var(--off)}
+.plat-row{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.nav-foot{margin-top:auto;padding:10px;border-radius:var(--r);background:var(--surf);border:1px solid var(--bd2);font-size:11px;color:var(--ink2)}
+.main{overflow-y:auto;padding:16px 20px 24px}
+.view{display:none;flex-direction:column;gap:14px}
+.view.active{display:flex}
+.vhdr{display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
+.vhdr h1{margin:0;font-size:18px;font-weight:600;letter-spacing:-.01em}
+.sub{color:var(--ink2);font-size:12px}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.card{background:var(--surf);border:1px solid var(--bd);border-radius:var(--r);padding:12px 14px}
+.kpi-lbl{font-size:11px;color:var(--mut);display:flex;justify-content:space-between;align-items:center}
+.kpi-val{font-size:21px;font-weight:600;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.kpi-note{font-size:11px;color:var(--ink2)}
+.grid2{display:grid;grid-template-columns:1.35fr 1fr;gap:12px;align-items:start}
+.grid-detail{display:grid;grid-template-columns:1.2fr 1fr;gap:12px;align-items:start}
+.card h2{margin:0 0 8px;font-size:13px;font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.badge{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:99px;font-size:11px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+.b-ok{background:var(--ok-bg);color:var(--ok);border-color:#b8dfc9}
+.b-warn{background:var(--warn-bg);color:var(--warn);border-color:#ecd09a}
+.b-unk{background:var(--unk-bg);color:var(--unk);border-color:#d4c3f2}
+.b-off{background:var(--off-bg);color:var(--off);border:1px dashed #b4c0cd}
+.b-est{background:var(--acc-bg);color:var(--acc);border-color:#bed3ef}
+.b-err{background:var(--err-bg);color:var(--err);border-color:#eabdbd}
+table{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+th{text-align:left;font-weight:600;color:var(--mut);padding:6px 8px;border-bottom:1px solid var(--bd);background:var(--sub)}
+td{padding:7px 8px;border-bottom:1px solid var(--bd2);vertical-align:middle}
+tr.row-btn{cursor:pointer}
+tr.row-btn:hover td{background:#f5f8fc}
+tr.row-btn.sel td{background:var(--acc-bg)}
+.btn{height:28px;padding:0 10px;border-radius:var(--r);border:1px solid var(--bd);background:var(--surf);cursor:pointer;font-size:12px;font-weight:500}
+.btn:hover:not(:disabled){background:#f0f4f8}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.pri:hover:not(:disabled){background:#164582}
+.btn.dan{border-color:#dfaaaa;color:var(--err);background:var(--err-bg)}
+.btn:disabled{opacity:.48;cursor:not-allowed}
+.attn-list{display:flex;flex-direction:column;gap:8px}
+.attn{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--bd2);border-left:3px solid var(--warn);border-radius:var(--r);background:var(--sub)}
+.attn.unk{border-left-color:var(--unk)}
+.attn.off{border-left-color:var(--off)}
+.bar-wrap{height:7px;background:#e5ebf2;border-radius:99px;overflow:hidden;margin-top:4px}
+.bar{height:100%;background:var(--acc);border-radius:99px}
+.bar.warn{background:#c27803}
+.bar.off{background:#9aa8b8}
+.tree{border-left:2px solid var(--bd);margin:8px 0 8px 8px;padding-left:12px;display:flex;flex-direction:column;gap:8px}
+.node{padding:8px 10px;border:1px solid var(--bd2);border-radius:var(--r);background:var(--sub);font-size:12px}
+.node.child{margin-left:14px;border-left:3px solid var(--acc)}
+.node.unc{border-left:3px dashed var(--unk);background:#faf8fe}
+.kv{display:grid;grid-template-columns:108px 1fr;gap:4px 8px;font-size:12px;margin-top:6px}
+.kv dt{color:var(--mut)}.kv dd{margin:0}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.mode{padding:11px;border:1px solid var(--bd);border-radius:var(--r);background:var(--sub);cursor:pointer;display:flex;flex-direction:column;gap:6px}
+.mode.sel{border-color:var(--acc);background:var(--acc-bg)}
+.mode input{margin-right:6px}
+.perm-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--bd2)}
+.perm-row:last-child{border-bottom:none}
+.gate{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;border-radius:var(--r);background:var(--sub);border:1px solid var(--bd)}
+.mono{font-family:var(--mono);font-size:11.5px}
+.toast{position:fixed;right:18px;bottom:14px;padding:8px 12px;border-radius:var(--r);background:#1b2430;color:#fff;font-size:12px;opacity:0;pointer-events:none;transition:opacity .15s}
+.toast.show{opacity:1}
+.chart-row{display:grid;grid-template-columns:132px 1fr 124px;align-items:center;gap:8px;margin:7px 0;font-size:12px;font-variant-numeric:tabular-nums}
+.stack{height:14px;background:#e9eef4;border-radius:3px;display:flex;overflow:hidden}
+.seg-a{background:#1b539c}.seg-c{background:#2d8a68}.seg-u{background:#7c56bd}.seg-d{background:repeating-linear-gradient(45deg,#cbd5e1,#cbd5e1 4px,#e2e8f0 4px,#e2e8f0 8px)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--ink2);margin-top:6px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+@media(max-width:1180px){
+  .app{grid-template-columns:196px 1fr}
+  .kpis{grid-template-columns:repeat(2,1fr)}
+  .grid2,.grid-detail,.modes{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">SC</span>
+      <span>Studio Core</span>
+      <span class="demo-pill" title="静态本地交互原型，所有运行、费用与审计均为合成演示">原型 · 合成演示数据 · 无真实模型请求</span>
+    </div>
+    <div class="controls">
+      <label class="ctl">时间范围
+        <select id="fTime">
+          <option value="today">今日</option>
+          <option value="7d" selected>近 7 天</option>
+          <option value="30d">近 30 天</option>
+        </select>
+      </label>
+      <label class="ctl">来源平台
+        <select id="fSrc">
+          <option value="all" selected>全部来源</option>
+          <option value="antigravity">Google Antigravity / Gemini</option>
+          <option value="codex">ChatGPT / Codex CLI</option>
+          <option value="unknown">来源未知 / 归属存疑</option>
+        </select>
+      </label>
+      <span id="topModeBadge" class="badge b-est">模式：受控解析</span>
+      <span class="badge b-off" title="本地存储，默认零遥测，当前阶段不提供云同步">本地数据 · 无遥测 · 云端关闭</span>
+    </div>
+  </header>
+
+  <aside class="nav" aria-label="主导航">
+    <button class="nav-btn" data-view="overview" aria-current="page"><span>总览工作台</span><span id="nbAttn" class="badge b-warn">2</span></button>
+    <button class="nav-btn" data-view="tasks"><span>任务与委派追踪</span><span id="nbTasks" class="sub">5</span></button>
+    <button class="nav-btn" data-view="usage"><span>用量、额度与费用</span><span class="badge b-est">~</span></button>
+    <button class="nav-btn" data-view="privacy"><span>隐私与数据控制</span><span id="nbGate" class="badge b-warn">门禁</span></button>
+
+    <div class="nav-sec">运行框架状态</div>
+    <div class="plat-mini">
+      <div class="plat-row"><strong>Antigravity / Gemini</strong><span class="badge b-ok">在线</span></div>
+      <div class="sub">主调度 · 支持委派捕获</div>
+    </div>
+    <div class="plat-mini">
+      <div class="plat-row"><strong>ChatGPT / Codex CLI</strong><span id="codexState" class="badge b-warn">待审批</span></div>
+      <div class="sub">CLI 代理 · 付费前拦截</div>
+    </div>
+    <div class="plat-mini unavail">
+      <div class="plat-row"><strong>Claude</strong><span class="badge b-off">能力不可用</span></div>
+      <div class="sub">后续规划 · 当前未接入</div>
+    </div>
+    <div class="plat-mini unavail">
+      <div class="plat-row"><strong>DeepSeek</strong><span class="badge b-off">能力不可用</span></div>
+      <div class="sub">后续规划 · 当前未接入</div>
+    </div>
+
+    <div class="nav-foot">
+      <div><strong>阶段门禁（模拟）</strong></div>
+      <div id="navGateText" class="sub" style="margin-top:3px">待完成独立审计与用户验收</div>
+    </div>
+  </aside>
+
+  <main class="main" id="main">
+    <!-- 1. 总览 -->
+    <section id="v-overview" class="view active" aria-label="总览工作台">
+      <div class="vhdr">
+        <div>
+          <h1>控制台总览</h1>
+          <div class="sub">优先呈现需人工确认的授权、跨框架委派异常、活跃项目与去重后资源消耗（演示数据）</div>
+        </div>
+        <div id="ovGatePill" class="badge b-warn">下一阶段门禁：已锁定（模拟）</div>
+      </div>
+
+      <div class="kpis" id="ovKpis"></div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2><span>需关注与待审批</span><span class="sub">先确认再执行，禁止未授权外发或历史读取</span></h2>
+          <div class="attn-list" id="ovAttn"></div>
+        </div>
+        <div class="card">
+          <h2><span>平台状态与配额概览</span><span class="badge b-est">合成配额样例</span></h2>
+          <div id="ovQuotas"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span>当前项目与近期任务（点击进入调用链详情）</span><span id="ovFilterInfo" class="sub"></span></h2>
+        <table>
+          <thead><tr><th>任务 / 项目</th><th>来源框架</th><th>状态</th><th>归属与委派</th><th>净 Token / 耗时</th><th>估算费用</th></tr></thead>
+          <tbody id="ovRows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 2. 任务与委派追踪 -->
+    <section id="v-tasks" class="view" aria-label="任务与委派追踪">
+      <div class="vhdr">
+        <div>
+          <h1>任务与跨框架委派追踪</h1>
+          <div class="sub">展示父级 Antigravity 调用子级 Codex CLI 的证据链、归属存疑项及去重口径</div>
+        </div>
+        <div class="controls">
+          <label class="ctl">状态筛选
+            <select id="fStatus">
+              <option value="all">全部状态</option>
+              <option value="awaiting">待审批</option>
+              <option value="running">运行中</option>
+              <option value="completed">已完成</option>
+              <option value="uncertain">归属存疑</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="grid-detail">
+        <div class="card">
+          <h2><span>任务列表</span><span id="tCount" class="sub"></span></h2>
+          <table>
+            <thead><tr><th>编号与项目</th><th>来源</th><th>状态</th><th>净 Token</th><th>去重说明</th></tr></thead>
+            <tbody id="tRows"></tbody>
+          </table>
+        </div>
+        <div class="card" id="tDetail" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- 3. 用量与费用 -->
+    <section id="v-usage" class="view" aria-label="用量、额度与费用">
+      <div class="vhdr">
+        <div>
+          <h1>用量、配额与估算费用</h1>
+          <div class="sub">严格区分净消耗与委派重叠计数；费用明确标注“估算 / 未知 / 用户修正”，不伪装精确账单</div>
+        </div>
+        <span class="badge b-est">非官方对账单 · 仅估算口径</span>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2><span>按平台净 Token 分布（避免父子重复计数）</span><span id="uDedupTag" class="badge b-ok"></span></h2>
+          <div id="uChart"></div>
+          <div class="legend">
+            <span><i class="dot seg-a"></i>Antigravity 直接</span>
+            <span><i class="dot seg-c"></i>Codex CLI 独立/委派净值</span>
+            <span><i class="dot seg-u"></i>来源未知 / 存疑</span>
+            <span><i class="dot seg-d"></i>已剔除的父级重叠计数</span>
+          </div>
+          <svg id="uSvg" viewBox="0 0 460 88" width="100%" height="88" role="img" aria-label="近阶段每日净用量趋势示意图" style="margin-top:12px;border-top:1px solid var(--bd2);padding-top:8px"></svg>
+        </div>
+
+        <div class="card">
+          <h2><span>估算费用与用户修正</span><span id="uCostState" class="badge b-est">估算值</span></h2>
+          <dl class="kv" id="uCostKv"></dl>
+          <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--bd2);display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <label for="costInput" class="sub">修正总额 (USD)：</label>
+            <input id="costInput" type="number" step="0.01" min="0" placeholder="如 0.85" style="width:96px">
+            <button class="btn pri" id="btnSetCost">应用修正</button>
+            <button class="btn" id="btnUnkCost">标为未知</button>
+            <button class="btn" id="btnResetCost">恢复估算</button>
+          </div>
+          <div class="sub" style="margin-top:6px">提示：套餐订阅或本地代理往往无法获知精确账单，建议以供应商后台发票为准。</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span>模型与供应商配额状态</span><span class="sub">Claude 与 DeepSeek 当前为“能力不可用”</span></h2>
+        <div id="uQuotas"></div>
+      </div>
+    </section>
+
+    <!-- 4. 隐私与数据控制 -->
+    <section id="v-privacy" class="view" aria-label="隐私与数据控制">
+      <div class="vhdr">
+        <div>
+          <h1>隐私、模式与数据控制</h1>
+          <div class="sub">默认本地存储且无遥测；原始对话与凭据绝不上传；云端功能当前阶段全部关闭</div>
+        </div>
+        <span class="badge b-ok">原始对话 / 凭据：零上传</span>
+      </div>
+
+      <div class="card">
+        <h2><span>数据处理模式（单选）</span><span class="sub">切换立即生效（本地原型状态）</span></h2>
+        <div class="modes" id="modeCards">
+          <label class="mode" data-mode="offline">
+            <div><input type="radio" name="pmode" value="offline"><strong>本地离线</strong> <span class="badge b-off">零外发</span></div>
+            <div class="sub">仅在本地运行脚本关键词提取；禁止一切外发解析请求；不依赖任何云端模型。</div>
+          </label>
+          <label class="mode sel" data-mode="controlled">
+            <div><input type="radio" name="pmode" value="controlled" checked><strong>受控解析</strong> <span class="badge b-est">默认推荐</span></div>
+            <div class="sub">仅调用单一明确选定的解析 API，且仅存储脱敏后的结构化记录；原始正文与凭据永不上传。</div>
+          </label>
+          <label class="mode" data-mode="kb">
+            <div><input type="radio" name="pmode" value="kb"><strong>个人知识库</strong> <span class="badge b-unk">多路由</span></div>
+            <div class="sub">允许配置多条已批准解析路由并生成脱敏摘要。可选用户自有加密云备份为后续能力（当前已禁用）。</div>
+          </label>
+        </div>
+        <div class="gate" style="margin-top:10px">
+          <div><strong>可选用户自有加密云备份</strong> <span class="badge b-off">能力不可用 · 当前阶段已关闭</span><div class="sub">本阶段严格保持纯本地数据，未启用任何云端同步通道。</div></div>
+          <button class="btn" disabled>云端已禁用</button>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card">
+          <h2><span>分项权限隔离</span><span class="sub">历史 / 外发 / 付费 / 审计独立授权</span></h2>
+          <div id="permList"></div>
+        </div>
+
+        <div class="card">
+          <h2><span>历史冷启动导入（默认关闭 · 可预览 / 中止 / 删除）</span><span id="impBadge" class="badge b-off">未启用</span></h2>
+          <div class="sub" style="margin-bottom:8px">未获显式授权绝不扫描历史会话。导入仅提取脱敏结构化摘要。</div>
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <label class="ctl"><input type="checkbox" id="impOptIn"> 启用历史冷启动导入（显式授权）</label>
+            <label class="ctl">导入范围
+              <select id="impScope" disabled>
+                <option value="ag7">仅 Antigravity 近 7 天脱敏元数据（模拟 14 条）</option>
+                <option value="all30">Antigravity + Codex 近 30 天脱敏元数据（模拟 31 条）</option>
+              </select>
+            </label>
+            <div id="impBox" class="node">状态：未开启历史访问权限，未读取任何历史记录。</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn" id="btnImpPrev" disabled>1. 预览导入清单</button>
+              <button class="btn pri" id="btnImpRun" disabled>2. 开始模拟导入</button>
+              <button class="btn" id="btnImpStop" disabled>中止导入</button>
+              <button class="btn dan" id="btnImpDel" disabled>彻底删除导入数据</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span>独立审计与用户验收门禁（原型模拟）</span><span id="gateOverall" class="badge b-warn">未满足 · 禁止进入下一阶段</span></h2>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="gate">
+            <div><strong>独立安全与隐私审计</strong><div class="sub" id="gAuditDesc">待模拟：核验零原始正文外发与去重计费逻辑</div></div>
+            <button class="btn" id="btnGateAudit">模拟审计通过</button>
+          </div>
+          <div class="gate">
+            <div><strong>用户验收签核（UAT）</strong><div class="sub" id="gUatDesc">待模拟：确认审批流、权限边界与费用修正体验</div></div>
+            <button class="btn" id="btnGateUat">模拟用户签核</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(()=>{
+const TASKS=[
+  {id:'T-401',proj:'Kestrel 路由核心',title:'重构路由策略并分派单测验证',src:'antigravity',model:'Gemini 2.5 Pro',time:'today',status:'running',attr:'confirmed',directTok:18400,rawTok:27600,directMin:8,rawMin:14,estUsd:0.11,childId:'T-402',
+   ev:'主会话创建子任务并记录委派句柄；原始报告 27.6k Token 中含子进程 9.2k，已自动去重。',
+   note:'父任务运行中，等待子级 Codex CLI 审批后继续聚合结果。'},
+  {id:'T-402',proj:'Kestrel 路由核心',title:'Codex CLI 生成边界单测补丁（待审批）',src:'codex',model:'Codex CLI · o4-mini',time:'today',status:'awaiting',attr:'delegated',parentId:'T-401',directTok:9200,rawTok:9200,directMin:6,rawMin:6,estUsd:0.18,
+   ev:'进程父子链匹配 + 3秒启动窗 + 会话标签一致（跨框架委派已证实）。',
+   note:'申请执行付费任务并外发脱敏测试接口定义，需人工审批。'},
+  {id:'T-403',proj:'Boreal 文档索引',title:'索引分词基准校验（来源归属存疑）',src:'codex',model:'Codex CLI · 订阅额度',time:'today',status:'completed',attr:'uncertain',directTok:11500,rawTok:11500,directMin:9,rawMin:9,estUsd:null,
+   ev:'时间窗邻近 Antigravity 活动，但缺少父级调用签名，标为“来源未知/归属存疑”，不自动合并。',
+   note:'走套餐订阅通道，单次费用无法确定（标为未知）。'},
+  {id:'T-404',proj:'Lumen 构件校验',title:'校验脱敏 Schema 与输出约束',src:'antigravity',model:'Gemini 2.5 Flash',time:'7d',status:'completed',attr:'confirmed',directTok:42800,rawTok:42800,directMin:24,rawMin:24,estUsd:0.24,
+   ev:'独立 Antigravity 本地受控会话，无跨框架子调用。',
+   note:'已完成并生成脱敏结构化摘要。'},
+  {id:'T-405',proj:'Boreal 文档索引',title:'跨版本索引差异核对（待审批）',src:'codex',model:'Codex CLI · o4-mini',time:'7d',status:'awaiting',attr:'confirmed',directTok:6400,rawTok:6400,directMin:5,rawMin:5,estUsd:0.09,
+   ev:'用户主动发起的 Codex CLI 任务，涉及外发脱敏摘要比对。',
+   note:'因开启“付费任务需逐项审批”，当前处于挂起等待状态。'},
+  {id:'T-406',proj:'Kestrel 路由核心',title:'基线路由压测日志归档',src:'antigravity',model:'Gemini 2.5 Pro',time:'30d',status:'completed',attr:'confirmed',directTok:64000,rawTok:64000,directMin:38,rawMin:38,estUsd:0.36,
+   ev:'独立 Antigravity 会话，本地留存结构化指标。',
+   note:'已完成历史任务（合成样例）。'}
+];
+const QUOTAS=[
+  {name:'Google Antigravity / Gemini',sub:'Gemini 2.5 Pro / Flash 混合配额',pct:42,txt:'42% 已用（估算窗口）',state:'ok',st:'在线 · 受控'},
+  {name:'ChatGPT / Codex CLI',sub:'Codex CLI 并发与付费额度',pct:68,txt:'68% 已用（含待审批预留）',state:'warn',st:'待审拦截'},
+  {name:'Claude',sub:'Anthropic Harness 适配层',pct:0,txt:'能力不可用 · 后续版本规划',state:'off',st:'能力不可用'},
+  {name:'DeepSeek',sub:'DeepSeek Harness 适配层',pct:0,txt:'能力不可用 · 后续版本规划',state:'off',st:'能力不可用'}
+];
+const PERMS=[
+  {id:'history',name:'历史记录访问',desc:'允许按范围读取本地历史会话元数据（冷启动前需再次确认）',on:false},
+  {id:'outbound',name:'外发脱敏解析',desc:'允许在受控解析/知识库模式下发送脱敏结构化片段',on:true},
+  {id:'paid',name:'付费任务自动放行',desc:'关闭时所有涉及付费额度的任务均须人工审批',on:false},
+  {id:'audit',name:'本地独立审计日志',desc:'仅在本地记录审批、模式变更与导入删除动作（无遥测）',on:true}
+];
+const S={
+  view:'overview',time:'7d',src:'all',status:'all',selId:'T-401',
+  mode:'controlled',costOverride:null,costUnknown:false,
+  imp:{optIn:false,scope:'ag7',phase:'idle',count:0},
+  gates:{audit:false,uat:false}
+};
+const $=id=>document.getElementById(id);
+const fmt=n=>n.toLocaleString('zh-CN');
+const toast=msg=>{const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._tm);t._tm=setTimeout(()=>t.classList.remove('show'),2400)};
+const inTime=t=>S.time==='30d'||(S.time==='7d'&&t.time!=='30d')||(S.time==='today'&&t.time==='today');
+const inSrc=t=>S.src==='all'||(S.src==='unknown'?t.attr==='uncertain':t.src===S.src);
+const filtered=()=>TASKS.filter(t=>inTime(t)&&inSrc(t));
+const srcLabel=t=>t.attr==='uncertain'?'Codex CLI · 来源存疑':(t.src==='antigravity'?'Antigravity / Gemini':'ChatGPT / Codex CLI');
+const stBadge=s=>({
+  running:'<span class="badge b-est">运行中</span>',
+  awaiting:'<span class="badge b-warn">待审批</span>',
+  completed:'<span class="badge b-ok">已完成</span>',
+  rejected:'<span class="badge b-err">已拒绝（模拟）</span>'
+}[s]||s);
+const attrBadge=t=>{
+  if(t.childId)return '<span class="badge b-est">父委派 → '+t.childId+'</span>';
+  if(t.parentId)return '<span class="badge b-ok">来自 '+t.parentId+'（已证实）</span>';
+  if(t.attr==='uncertain')return '<span class="badge b-unk">来源未知 / 存疑</span>';
+  return '<span class="sub">独立运行</span>';
+};
+function calcStats(list){
+  const ids=new Set(list.map(t=>t.id));
+  let netTok=0,rawTok=0,netMin=0,rawMin=0,est=0,unkCnt=0,dedupTok=0,dedupMin=0;
+  list.forEach(t=>{
+    netTok+=t.directTok;netMin+=t.directMin;
+    const both=t.childId&&ids.has(t.childId);
+    rawTok+=both?t.rawTok:t.directTok;
+    rawMin+=both?t.rawMin:t.directMin;
+    if(both){dedupTok+=t.rawTok-t.directTok;dedupMin+=t.rawMin-t.directMin}
+    if(t.estUsd==null)unkCnt++; else est+=t.estUsd;
+  });
+  return {netTok,rawTok,netMin,rawMin,est,unkCnt,dedupTok,dedupMin};
+}
+function costDisplay(st){
+  if(S.costUnknown)return {val:'未知',tag:'<span class="badge b-unk">用户标为未知</span>',note:'用户覆盖为未知；不作账单依据'};
+  if(S.costOverride!=null)return {val:'$'+S.costOverride.toFixed(2),tag:'<span class="badge b-ok">用户已修正</span>',note:'系统原估算 ~$'+st.est.toFixed(2)+(st.unkCnt?' + '+st.unkCnt+'项未知':'')};
+  if(st.est===0&&st.unkCnt>0)return {val:'未知',tag:'<span class="badge b-unk">费用未知</span>',note:st.unkCnt+' 项为订阅/未配置单价'};
+  return {val:'~$'+st.est.toFixed(2),tag:'<span class="badge b-est">系统估算</span>',note:(st.unkCnt?('另含 '+st.unkCnt+' 项未知；'):'')+'非精确账单，可在用量页修正'};
+}
+function renderAll(){
+  const list=filtered(),st=calcStats(list),cd=costDisplay(st);
+  const awaiting=TASKS.filter(t=>t.status==='awaiting');
+  const modeMap={offline:'本地离线',controlled:'受控解析',kb:'个人知识库'};
+  $('topModeBadge').textContent='模式：'+modeMap[S.mode];
+  $('nbAttn').textContent=awaiting.length+1;
+  $('nbTasks').textContent=list.length;
+  $('codexState').textContent=awaiting.some(t=>t.src==='codex')?'待审批':'在线';
+  $('codexState').className='badge '+(awaiting.some(t=>t.src==='codex')?'b-warn':'b-ok');
+  const gateOk=S.gates.audit&&S.gates.uat;
+  $('nbGate').textContent=gateOk?'模拟通过':'门禁';
+  $('nbGate').className='badge '+(gateOk?'b-ok':'b-warn');
+  $('navGateText').textContent=gateOk?'两项模拟门禁已满足（仅演示）':'待完成独立审计与用户验收';
+  $('ovGatePill').textContent=gateOk?'下一阶段门禁：模拟已通过':'下一阶段门禁：已锁定（模拟）';
+  $('ovGatePill').className='badge '+(gateOk?'b-ok':'b-warn');
+
+  // Overview KPIs
+  const done=list.filter(t=>t.status==='completed').length;
+  const live=list.filter(t=>t.status==='running'||t.status==='awaiting').length;
+  $('ovKpis').innerHTML=`
+    <div class="card"><div class="kpi-lbl"><span>待人工审批</span><span class="badge b-warn">需确认</span></div><div class="kpi-val">${awaiting.length} 项</div><div class="kpi-note">未批准不执行外发或付费调用</div></div>
+    <div class="card"><div class="kpi-lbl"><span>活跃 / 已完成任务</span><span class="badge b-ok">同步口径</span></div><div class="kpi-val">${live} / ${done}</div><div class="kpi-note">共筛选 ${list.length} 条合成任务记录</div></div>
+    <div class="card"><div class="kpi-lbl"><span>净 Token 与耗时</span><span class="badge b-ok">已去重</span></div><div class="kpi-val">${fmt(st.netTok)}</div><div class="kpi-note">耗时 ${st.netMin}m${st.dedupTok?(' · 已剔除委派重叠 '+fmt(st.dedupTok)):' · 当前无重叠'}</div></div>
+    <div class="card"><div class="kpi-lbl"><span>估算费用</span>${cd.tag}</div><div class="kpi-val">${cd.val}</div><div class="kpi-note">${cd.note}</div></div>`;
+
+  // Attention queue
+  const attnItems=[
+    ...awaiting.map(t=>`<div class="attn"><div><div><strong>${t.id} · ${t.title}</strong> <span class="badge b-warn">待审批</span></div><div class="sub">${t.proj} · ${srcLabel(t)} · ${t.note}</div></div><button class="btn pri" data-jump="${t.id}">审阅追踪</button></div>`),
+    `<div class="attn unk"><div><div><strong>T-403 · 跨框架归属存疑（来源未知）</strong> <span class="badge b-unk">待核对</span></div><div class="sub">检测到临近时间窗活动但无调用签名，未自动合并至 Antigravity 父任务。</div></div><button class="btn" data-jump="T-403">查看证据</button></div>`,
+    `<div class="attn off"><div><div><strong>Claude / DeepSeek 适配器</strong> <span class="badge b-off">能力不可用</span></div><div class="sub">当前阶段仅接入 Antigravity/Gemini 与 ChatGPT/Codex CLI。</div></div><span class="sub">后续规划</span></div>`
+  ];
+  $('ovAttn').innerHTML=attnItems.join('');
+
+  // Quotas (Overview & Usage)
+  const qHtml=QUOTAS.map(q=>`<div style="margin-bottom:9px"><div class="plat-row"><strong>${q.name}</strong><span class="badge b-${q.state}">${q.st}</span></div><div class="plat-row sub"><span>${q.sub}</span><span>${q.txt}</span></div><div class="bar-wrap"><div class="bar ${q.state}" style="width:${q.pct}%"></div></div></div>`).join('');
+  $('ovQuotas').innerHTML=qHtml;
+  $('uQuotas').innerHTML=qHtml;
+
+  // Overview table
+  $('ovFilterInfo').textContent=`时间：${$('fTime').selectedOptions[0].text} · 来源：${$('fSrc').selectedOptions[0].text}`;
+  $('ovRows').innerHTML=list.length?list.map(t=>`<tr class="row-btn" data-jump="${t.id}"><td><strong>${t.id}</strong> ${t.proj}<div class="sub">${t.title}</div></td><td>${srcLabel(t)}</td><td>${stBadge(t.status)}</td><td>${attrBadge(t)}</td><td>${fmt(t.directTok)} / ${t.directMin}m</td><td>${t.estUsd==null?'<span class="badge b-unk">未知</span>':'~$'+t.estUsd.toFixed(2)+' <span class="sub">估算</span>'}</td></tr>`).join(''):'<tr><td colspan="6" class="sub">当前筛选条件下无任务记录。</td></tr>';
+
+  // Tasks View
+  const tList=list.filter(t=>S.status==='all'||(S.status==='uncertain'?t.attr==='uncertain':t.status===S.status));
+  if(!tList.some(t=>t.id===S.selId)&&tList.length)S.selId=tList[0].id;
+  $('tCount').textContent=`显示 ${tList.length} / ${list.length} 条`;
+  $('tRows').innerHTML=tList.length?tList.map(t=>`<tr class="row-btn ${t.id===S.selId?'sel':''}" data-sel="${t.id}"><td><strong class="mono">${t.id}</strong> ${t.proj}<div class="sub">${t.title}</div></td><td>${srcLabel(t)}</td><td>${stBadge(t.status)}</td><td>${fmt(t.directTok)}</td><td>${t.childId?'原始 '+fmt(t.rawTok)+'→去重':(t.attr==='uncertain'?'<span class="badge b-unk">未合并</span>':'无重叠')}</td></tr>`).join(''):'<tr><td colspan="5" class="sub">无匹配任务。</td></tr>';
+  renderDetail();
+
+  // Usage View
+  $('uDedupTag').textContent=st.dedupTok?`已避免重复计数 ${fmt(st.dedupTok)} Token / ${st.dedupMin}m`:'当前筛选无父子重叠';
+  const ag=list.filter(t=>t.src==='antigravity').reduce((a,b)=>a+b.directTok,0);
+  const cx=list.filter(t=>t.src==='codex'&&t.attr!=='uncertain').reduce((a,b)=>a+b.directTok,0);
+  const uk=list.filter(t=>t.attr==='uncertain').reduce((a,b)=>a+b.directTok,0);
+  const maxBar=Math.max(ag+st.dedupTok,cx,uk,1);
+  const barRow=(lbl,net,dup,cls)=>`<div class="chart-row"><span>${lbl}</span><div class="stack"><div class="${cls}" style="width:${(net/maxBar*100).toFixed(1)}%"></div>${dup?`<div class="seg-d" style="width:${(dup/maxBar*100).toFixed(1)}%"></div>`:''}</div><span style="text-align:right">${fmt(net)}${dup?' (+'+fmt(dup)+' 重叠)':''}</span></div>`;
+  $('uChart').innerHTML=barRow('Antigravity / Gemini',ag,st.dedupTok,'seg-a')+barRow('ChatGPT / Codex CLI',cx,0,'seg-c')+barRow('来源未知 / 归属存疑',uk,0,'seg-u');
+  // Simple inline SVG daily trend
+  const pts=S.time==='today'?[12,18,9,11]:(S.time==='7d'?[14,22,19,28,16,25,39]:[26,34,21,42,38,29,39]);
+  const mx=Math.max(...pts,1);
+  $('uSvg').innerHTML=pts.map((v,i)=>{
+    const x=24+i*(410/pts.length),h=Math.round((v/mx)*52),y=64-h;
+    return `<rect x="${x}" y="${y}" width="26" height="${h}" rx="3" fill="${i===pts.length-1?'#1b539c':'#8cb0dc'}"/><text x="${x+13}" y="79" text-anchor="middle" font-size="10" fill="#687788">D-${pts.length-1-i}</text><text x="${x+13}" y="${y-4}" text-anchor="middle" font-size="10" fill="#455364">${v}k</text>`;
+  }).join('');
+
+  $('uCostState').outerHTML=cd.tag.replace('<span ','<span id="uCostState" ');
+  $('uCostKv').innerHTML=`<dt>当前展示费用</dt><dd><strong>${cd.val}</strong>（${cd.note}）</dd><dt>系统按单价估算</dt><dd>~$${st.est.toFixed(2)}（合成单价，非真实账单）</dd><dt>未知计费任务</dt><dd>${st.unkCnt} 项（如套餐额度或未设单价）</dd><dt>净 Token / 耗时</dt><dd>${fmt(st.netTok)} Tokens · ${st.netMin} 分钟（去重后）</dd>`;
+
+  // Privacy View
+  document.querySelectorAll('#modeCards .mode').forEach(el=>{
+    const m=el.dataset.mode===S.mode;
+    el.classList.toggle('sel',m);
+    el.querySelector('input').checked=m;
+  });
+  $('permList').innerHTML=PERMS.map(p=>{
+    const blocked=p.id==='outbound'&&S.mode==='offline';
+    return `<div class="perm-row"><div><strong>${p.name}</strong>${blocked?' <span class="badge b-off">离线模式强制阻断</span>':''}<div class="sub">${p.desc}</div></div><label class="ctl"><input type="checkbox" data-perm="${p.id}" ${p.on&&!blocked?'checked':''} ${blocked?'disabled':''}> ${p.on&&!blocked?'已允许':'已关闭'}</label></div>`;
+  }).join('');
+
+  // Cold-start import UI
+  const im=S.imp;
+  $('impOptIn').checked=im.optIn;
+  $('impScope').disabled=!im.optIn||im.phase==='running';
+  $('btnImpPrev').disabled=!im.optIn||im.phase==='running';
+  $('btnImpRun').disabled=!im.optIn||im.phase!=='preview';
+  $('btnImpStop').disabled=im.phase!=='running';
+  $('btnImpDel').disabled=im.count===0&&im.phase!=='done'&&im.phase!=='stopped';
+  const ib={idle:['未启用','b-off'],preview:['已预览待确认','b-est'],running:['模拟导入中','b-warn'],stopped:['已中止','b-warn'],done:['已导入脱敏摘要','b-ok']}[im.phase];
+  $('impBadge').textContent=im.optIn?ib[0]:'未启用';
+  $('impBadge').className='badge '+(im.optIn?ib[1]:'b-off');
+
+  // Gates UI
+  $('gateOverall').textContent=gateOk?'两项模拟门禁已满足（仅原型演示）':'未满足 · 禁止进入下一阶段（模拟）';
+  $('gateOverall').className='badge '+(gateOk?'b-ok':'b-warn');
+  $('btnGateAudit').textContent=S.gates.audit?'撤销模拟通过':'模拟审计通过';
+  $('btnGateUat').textContent=S.gates.uat?'撤销模拟签核':'模拟用户签核';
+  $('gAuditDesc').textContent=S.gates.audit?'模拟状态：已确认零原始正文上传与去重逻辑':'待模拟：核验零原始正文外发与去重计费逻辑';
+  $('gUatDesc').textContent=S.gates.uat?'模拟状态：用户已签核审批流与隐私控制':'待模拟：确认审批流、权限边界与费用修正体验';
+}
+
+function renderDetail(){
+  const t=TASKS.find(x=>x.id===S.selId);
+  if(!t){$('tDetail').innerHTML='<div class="sub">请选择左侧任务查看调用链详情。</div>';return}
+  const rel=t.childId?TASKS.find(x=>x.id===t.childId):(t.parentId?TASKS.find(x=>x.id===t.parentId):null);
+  let tree='';
+  if(t.childId||t.parentId){
+    const par=t.childId?t:rel,chi=t.childId?rel:t;
+    tree=`<div class="tree">
+      <div class="node"><strong>父任务 ${par.id}</strong> · Antigravity / Gemini ${stBadge(par.status)}<div class="sub">自身净消耗 ${fmt(par.directTok)} Tokens（原始包装计数 ${fmt(par.rawTok)}）</div></div>
+      <div class="node child"><strong>委派子任务 ${chi.id}</strong> · Codex CLI ${stBadge(chi.status)}<div class="sub">子进程消耗 ${fmt(chi.directTok)} Tokens · 证据：${chi.ev}</div></div>
+    </div><div class="sub">去重规则：总览与用量页合计 ${fmt(par.directTok+chi.directTok)} Tokens（已减去父级重叠 ${fmt(par.rawTok-par.directTok)}），避免重复计费。</div>`;
+  }else if(t.attr==='uncertain'){
+    tree=`<div class="tree"><div class="node unc"><strong>${t.id} · 来源未知 / 归属存疑</strong><div class="sub">${t.ev}</div></div></div>`;
+  }else{
+    tree=`<div class="tree"><div class="node"><strong>${t.id} · 独立单框架运行</strong><div class="sub">${t.ev}</div></div></div>`;
+  }
+  const actions=t.status==='awaiting'
+    ?`<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--bd2);display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" data-act="approve" data-id="${t.id}">模拟批准执行</button><button class="btn dan" data-act="reject" data-id="${t.id}">模拟拒绝</button><span class="sub">仅原型状态切换，不触发真实模型请求</span></div>`
+    :(t.status==='rejected'?`<div style="margin-top:10px"><button class="btn" data-act="reopen" data-id="${t.id}">恢复为待审批</button></div>`:'');
+  $('tDetail').innerHTML=`
+    <h2><span>任务详情与调用链 · <span class="mono">${t.id}</span></span>${stBadge(t.status)}</h2>
+    <div><strong>${t.proj}</strong> — ${t.title}</div>
+    <dl class="kv">
+      <dt>平台与模型</dt><dd>${srcLabel(t)}（${t.model}）</dd>
+      <dt>净用量与耗时</dt><dd>${fmt(t.directTok)} Tokens / ${t.directMin} 分钟</dd>
+      <dt>估算费用</dt><dd>${t.estUsd==null?'<span class="badge b-unk">未知（订阅或无单价）</span>':'~$'+t.estUsd.toFixed(2)+' <span class="badge b-est">估算值</span>'}</dd>
+      <dt>脱敏摘要</dt><dd>${t.note}</dd>
+    </dl>
+    <div style="margin-top:10px;font-weight:600;font-size:12px">跨框架委派证据与去重</div>
+    ${tree}${actions}`;
+}
+
+function setView(v){
+  S.view=v;
+  document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id==='v-'+v));
+  document.querySelectorAll('.nav-btn').forEach(b=>b.setAttribute('aria-current',b.dataset.view===v?'page':'false'));
+}
+
+document.addEventListener('click',e=>{
+  const nb=e.target.closest('.nav-btn');
+  if(nb){setView(nb.dataset.view);return}
+  const jmp=e.target.closest('[data-jump]');
+  if(jmp){S.selId=jmp.dataset.jump;setView('tasks');renderAll();return}
+  const sel=e.target.closest('[data-sel]');
+  if(sel){S.selId=sel.dataset.sel;renderAll();return}
+  const act=e.target.closest('[data-act]');
+  if(act){
+    const t=TASKS.find(x=>x.id===act.dataset.id);
+    if(t){
+      if(act.dataset.act==='approve'){t.status='completed';toast('已模拟批准 '+t.id+'（无真实模型调用）')}
+      if(act.dataset.act==='reject'){t.status='rejected';toast('已模拟拒绝 '+t.id)}
+      if(act.dataset.act==='reopen'){t.status='awaiting';toast('已恢复 '+t.id+' 为待审批')}
+      renderAll();
+    }
+    return;
+  }
+  const md=e.target.closest('.mode');
+  if(md){S.mode=md.dataset.mode;toast('已切换模式（本地模拟）');renderAll();return}
+});
+
+$('fTime').addEventListener('change',e=>{S.time=e.target.value;renderAll()});
+$('fSrc').addEventListener('change',e=>{S.src=e.target.value;renderAll()});
+$('fStatus').addEventListener('change',e=>{S.status=e.target.value;renderAll()});
+$('btnSetCost').addEventListener('click',()=>{
+  const v=parseFloat($('costInput').value);
+  if(isNaN(v)||v<0){toast('请输入有效非负金额');return}
+  S.costOverride=v;S.costUnknown=false;toast('已应用用户修正费用');renderAll();
+});
+$('btnUnkCost').addEventListener('click',()=>{S.costUnknown=true;S.costOverride=null;toast('已将当前周期费用标为未知');renderAll()});
+$('btnResetCost').addEventListener('click',()=>{S.costUnknown=false;S.costOverride=null;$('costInput').value='';toast('已恢复系统估算值');renderAll()});
+
+document.addEventListener('change',e=>{
+  if(e.target.dataset.perm){
+    const p=PERMS.find(x=>x.id===e.target.dataset.perm);
+    if(p){p.on=e.target.checked;toast(p.name+(p.on?' 已开启':' 已关闭')+'（模拟）');renderAll()}
+  }
+});
+
+$('impOptIn').addEventListener('change',e=>{
+  S.imp.optIn=e.target.checked;
+  if(!S.imp.optIn){S.imp.phase='idle';S.imp.count=0;$('impBox').textContent='状态：未开启历史访问权限，未读取任何历史记录。'}
+  else{$('impBox').textContent='状态：已授权范围选择，点击“预览导入清单”查看脱敏条目（尚未读取）。'}
+  renderAll();
+});
+$('impScope').addEventListener('change',e=>{S.imp.scope=e.target.value;if(S.imp.phase==='preview')S.imp.phase='idle';renderAll()});
+$('btnImpPrev').addEventListener('click',()=>{
+  const n=S.imp.scope==='ag7'?14:31;
+  S.imp.phase='preview';
+  $('impBox').textContent=`预览结果：预计导入 ${n} 条脱敏结构化记录 · 0 条原始对话正文 · 0 项 API 凭据。确认后方可开始。`;
+  renderAll();
+});
+$('btnImpRun').addEventListener('click',()=>{
+  const n=S.imp.scope==='ag7'?14:31;
+  S.imp.phase='running';S.imp.count=Math.floor(n/2);
+  $('impBox').textContent=`模拟导入进行中：已处理 ${S.imp.count} / ${n} 条脱敏记录，可随时点击“中止导入”。`;
+  renderAll();
+  clearTimeout(S._it);
+  S._it=setTimeout(()=>{
+    if(S.imp.phase==='running'){S.imp.phase='done';S.imp.count=n;$('impBox').textContent=`模拟导入完成：已写入本地 ${n} 条脱敏结构化摘要（零云端上传），可随时彻底删除。`;toast('历史冷启动模拟导入完成');renderAll()}
+  },1800);
+});
+$('btnImpStop').addEventListener('click',()=>{
+  clearTimeout(S._it);S.imp.phase='stopped';
+  $('impBox').textContent=`导入已中止：保留已处理的 ${S.imp.count} 条脱敏记录，可点击“彻底删除导入数据”清除。`;
+  toast('已中止模拟导入');renderAll();
+});
+$('btnImpDel').addEventListener('click',()=>{
+  clearTimeout(S._it);S.imp.phase='idle';S.imp.count=0;
+  $('impBox').textContent='已彻底删除所有冷启动导入记录；当前无历史导入残留。';
+  toast('已彻底删除导入数据（模拟）');renderAll();
+});
+$('btnGateAudit').addEventListener('click',()=>{S.gates.audit=!S.gates.audit;toast('独立审计门禁状态已更新（模拟）');renderAll()});
+$('btnGateUat').addEventListener('click',()=>{S.gates.uat=!S.gates.uat;toast('用户验收签核状态已更新（模拟）');renderAll()});
+
+renderAll();
+})();
+</script>
+</body>
+</html>
