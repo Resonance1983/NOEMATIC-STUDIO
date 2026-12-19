@@ -1,0 +1,17 @@
+{
+  "status": "FAIL",
+  "requestedModel": "gemini-4-neon-high",
+  "model": "gemini-4-neon-high",
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "cache_read_tokens": 0,
+    "total_tokens": 0
+  },
+  "toolSteps": 0,
+  "durationSeconds": 0,
+  "exit": 3,
+  "stderrBytes": 351,
+  "resultStatus": "ERROR"
+}

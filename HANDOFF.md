@@ -4,11 +4,21 @@ project: NOEMATIC-STUDIO
 repository: https://github.com/Resonance1983/NOEMATIC-STUDIO
 branch: main
 stage: S0 技术验证与 UX 设计审阅
-status: paused
-next_action: 读取交接与现有设计稿，向用户确认 UX 反馈和 S0 桌面验证结果。尚需指定模型独立审计授权。S0 获用户正式验收后方可启动 S1。
+status: in_progress
+next_action: S0 v3 已独审和修复，用户授权逐段推送并自动推进至 S2。先做 S1A，详见 outputs/S0-v3-close.md，以下历史暂停指令已被替代。
 ---
 
 # NOEMATIC-STUDIO 跨会话交接包
+
+## v3 设计历史（下方为旧记录）
+
+本节优先于下文旧路线及恢复步骤。用户已审阅旧设计并指出审计感过重。Studio 是跨 Harness 的个人知识和工程方法中枢，当前 Harness 担任 Manager。显式提及 Studio 交接，公开参考与个人反馈分列。用户已认可 L1/L2，授权继续 S0 及指定模型 UX 修订。v2 技术与安全基线保留，桌面主动调度方向已取消。
+
+先读 [产品定义](outputs/NOEMATIC-STUDIO-v3.0-Draft.md)、[L1 架构](outputs/NOEMATIC-STUDIO-v3-Architecture.md)、[L2 预规划](outputs/NOEMATIC-STUDIO-v3-Preplanning.md)。分期及职责边界已认可。H01–H12 为待测方案。S0 桌面实机仍待完成，独审必须等用户审阅设计后另行授权。未正式验收前不启动 S1。
+
+### S0 v3 交互设计已交付，等待用户反馈
+
+优先审阅 [v3 交互 HTML](outputs/NOEMATIC-STUDIO-S0-v3-UX.html)。旧原型只留作对照。经 cli-brain 确认 gemini-4-neon-high，探活 11938 tokens，首次设计 300 秒超时，用量未知，重试成功 69974 tokens，工具步骤 0，实际账单未知。见 outputs/S0-v3-agy-*.json。原稿保存在本轮工作目录 work 中。交付版仅修正评分撤销时个人标签的回退。静态检查和 LinkeDOM 模拟交互通过，涵盖交接步骤、角色、评分撤销、用量筛选与数据模式。内置浏览器禁止 file 协议，真实视觉、键盘、窄屏和桌面实机仍待验收。没有调用独立审计，不自动复用授权。
 
 ## 1. 工程坐标与授权边界
 
