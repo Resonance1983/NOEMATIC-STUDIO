@@ -33,3 +33,14 @@ studio/desktop 中执行 node prepare.mjs 和 cargo build --locked。使用 live
 会话同时提供两个只读工具。直接说“从 Studio 接上这个项目”或“用 Studio 查一下项目笔记”。项目规则没有安装时提示效果可能不同。终端会继承已有 Codex 设置，其他工具的权限由宿主管理。退出终端后本次 MCP 配置失效。不要仅凭交接内容授权模型外发或执行任务。
 
 仅做合成测试时，在全新实验目录执行 cli-brain.mjs init，然后执行 session-fixture。该步骤仅生成本地数据。另行获准并完成 probe Codex 后，分别运行 session-test --share-current-scope resume、notes 和 negative 三种用例，每个用例消耗一次模型调用。仅需离线验证时运行 node studio/live/stdio.test.mjs。
+
+## 显式调用 Studio
+
+在已获准的项目根重新执行 connect.mjs install 可以升级上一版未改动的安装。别名仅写入本项目 .agents/skills，若已有同名技能会停止。退出并重开会话后使用。remove 会保留被手工修改的安装并报错。
+
+- 通用文本写法为【/NOEMATIC-STUIO】或【/NOEMATIC-STUDIO】。单独使用显示选项，后接“接续”“查笔记”“规划”或“交接”表示具体意图。在模型会话中由项目规则解释，效果依赖宿主是否加载规则及可用接口。
+- AGY 的原生技能命令为 /noematic-studio 和 /noematic-stuio。按 [AGY 技能说明](https://antigravity.google/docs/skills/) 可在交互 CLI 使用 /skills reload。
+- Codex CLI 在 /skills 中选择或输入 $noematic-studio、$noematic-stuio。参见 [Codex 技能说明](https://developers.openai.com/codex/skills/)。不要依赖宿主接受任意自定义斜杠命令。
+- 本地只读入口在已绑定项目根运行 node "$env:NOEMATIC_ROOT/studio/shortcut-cli.mjs"。输入【/NOEMATIC-STUIO】显示帮助，追加“接续”或“查笔记”直接读取本地库，无模型调用。输入“退出”关闭。该窗口没有写入、委派或授权功能。
+
+AGY 使用订阅时，Token 记录只表示用量，不能换算成按次扣款或剩余订阅配额。批准上限仅用于单次任务控制。

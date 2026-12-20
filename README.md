@@ -2,6 +2,8 @@
 
 跨 Harness 个人工程知识与协作中枢。当前会话是 Manager，Studio 提供工程方法、显式交接、用量和选择依据。
 
+接入后可用【/NOEMATIC-STUIO】或【/NOEMATIC-STUDIO】显式调用。详见 [各宿主命令](studio/S2-guide.md#显式调用-studio)。
+
 **当前为 S2 实机联调检查点**。查看 [原生会话和真实委派](outputs/S2-native.md) 和 [本机接入指南](studio/S2-guide.md)。Windows 使用 Node 24 运行 `node studio/demo.mjs` 可离线体验。原生 Codex 终端通过会话级 MCP 读取交接和笔记，Codex 发往 AGY 的单次文本委派已通过本人批准和真实执行验收。
 
 - [本地核心与复现](studio/README.md) · [交接](HANDOFF.md) · [进度与限制](outputs/S2.md)

@@ -107,7 +107,7 @@ if(main&&process.argv[2]==='skills'){
   if(m.id===1)send('skills/list',2,{cwds:[project],forceReload:true});
   if(m.id===2){
    const row=m.result?.data?.[0];
-   console.log('native skills/list',row?.skills?.filter(x=>x.name==='studio').map(x=>({enabled:x.enabled,scope:x.scope,marker:x.description.startsWith('本次本地连接码')})),row?.errors?.length,m.error?.code);
+   console.log('native skills/list',row?.skills?.filter(x=>['studio','noematic-studio','noematic-stuio'].includes(x.name)).map(x=>({name:x.name,enabled:x.enabled,scope:x.scope,marker:x.description.startsWith('本次本地连接码')})),row?.errors?.length,m.error?.code);
    clearTimeout(timeout);p.kill();break;
   }
  }

@@ -5,7 +5,7 @@ repository: https://github.com/Resonance1983/NOEMATIC-STUDIO
 branch: main
 stage: S2 双端实机联调
 status: pending_integration
-next_action: 先读 outputs/S2-native.md 和 studio/S2-guide.md。原生 Codex 只读接续与 Codex 到 AGY 单次通用委派已实测。不得复用本次授权，不进入 S3。
+next_action: 先读 studio/S2-guide.md 及 outputs/S2-native.md。显式入口已验证本地读和 Codex 技能发现，AGY 斜杠菜单与双端模型触发未实测。订阅用量不推算扣费。不要复用授权，不进入 S3。
 ---
 
 # NOEMATIC-STUDIO 交接
