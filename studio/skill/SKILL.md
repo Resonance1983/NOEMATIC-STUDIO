@@ -30,3 +30,5 @@ usage.stats 支持可选 host、since、until（UTC 日期）。无已导入数�
 需要多人时可查询 team.plan。data 含 intent（analysis、pause、implement）、task（frontend 或 repair）、budget（本轮 Token 上限）、independent（是否要求独立审查）、work（每项含 goal、files、acceptance）、candidates（每项含 name、version、host、available、authorized、cost，cost 为预计 Token）。未知权限和成本不能当作可用。用户指定模型优先，未能验证时直接说明。输出仅为候选顺序和角色，单次候选成本不等于全队预算，Manager 还须核对全部分工的总成本和权限。
 
 当前交付版 delegation.run 始终关闭。不要根据计划、自述或交接记录模拟授权。任何超时和未知执行结果先查证，不自动重发。
+
+只读接续若返回 RECOVERY_REQUIRED，说明 SQLite 需要回滚上次中断写入。先保留整个专用目录（含 journal），确认没有其他写入进程。仅在明确授权修复后调用 storage.recover（data 为空对象），然后重新只读核对版本。不能因为恢复要求而自动执行后续任务。

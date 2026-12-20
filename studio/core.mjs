@@ -88,7 +88,7 @@ function handoff(state,method,d,root){
   history.push({...d,version,id,hashes,git:gitState(root),at:new Date().toISOString()});
   return {version,id};
 }
-const methods=new Map([['project.bind',true],['handoff.save',true],['handoff.resume',false]]);
+const methods=new Map([['project.bind',true],['handoff.save',true],['handoff.resume',false],['storage.recover',true]]);
 const handlers=new Map();
 export function register(name,write,fn){methods.set(name,write);handlers.set(name,fn);}
 export function handle(q,dir=process.cwd()){
@@ -101,6 +101,8 @@ export function handle(q,dir=process.cwd()){
   const write=methods.get(q.method),bind=q.method==='project.bind';
   if(!bind)check(fs.existsSync(file),'UNBOUND');
   secure(home,bind);
+  const recover=q.method==='storage.recover';
+  if(recover)fields(q.data,[]);
   const db=new DatabaseSync(file,{readOnly:!write});
   try{
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=5000;'+(write?'BEGIN IMMEDIATE':'BEGIN'));
@@ -112,6 +114,11 @@ export function handle(q,dir=process.cwd()){
     check(row||bind,'UNBOUND');
     const state=row?JSON.parse(row.body):{schema:1,key:randomUUID(),worktree:identity(root),history:[]};
     check(state.schema===1&&state.worktree===identity(root),'BINDING_CHANGED');
+    if(recover){
+      check(db.prepare('PRAGMA quick_check').get().quick_check==='ok','CORRUPT');
+      db.exec('COMMIT');
+      return {healthy:true,latest:state.history.length};
+    }
     const hash=contentHash(q);
     if(write){
       const r=db.prepare('SELECT hash,result FROM receipts WHERE project=? AND request=?').get(projectId,q.requestId);
@@ -137,5 +144,9 @@ export function handle(q,dir=process.cwd()){
     }
     db.exec('COMMIT');
     return result;
+  }catch(e){
+    // SQLite READONLY_ROLLBACK: an interrupted write left a hot rollback journal.
+    if(!write&&e.errcode===776)check(false,'RECOVERY_REQUIRED');
+    throw e;
   }finally{db.close();}
 }

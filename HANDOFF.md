@@ -3,9 +3,9 @@ schema: noematic-studio-handoff/v1
 project: NOEMATIC-STUDIO
 repository: https://github.com/Resonance1983/NOEMATIC-STUDIO
 branch: main
-stage: S2 离线开发检查点
+stage: S2 双端实机联调
 status: pending_integration
-next_action: 核对 S1/S2 双宿主接入、可信批准与未验收项，未获授权不启动 S3。
+next_action: 先读 outputs/S1-S2-live.md。双向交接、限定委派、桌面只读已实测。Codex 使用 $studio，普通自然语言发现不稳定。仅继续 S1/S2，不进入 S3。
 ---
 
 # NOEMATIC-STUDIO 交接

@@ -1,0 +1,14 @@
+{
+  "productName": "NOEMATIC STUDIO",
+  "version": "0.1.0",
+  "identifier": "org.noematic.studio.live",
+  "build": { "frontendDist": "web" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": { "active": false }
+}
