@@ -5,7 +5,7 @@ repository: https://github.com/Resonance1983/NOEMATIC-STUDIO
 branch: main
 stage: S2 双端实机联调
 status: pending_integration
-next_action: 先读 outputs/S2-Hub.md、outputs/S2-Architecture-R1.md。S2 已接通项目安装和额度、Codex 会话采集及 AGY 显式解析。裸会话自动发现和 AGY 原生工具权限仍待验证。不复用授权，不进入 S3。
+next_action: 读 outputs/S2-Turns.md。AGY 两轮文字适配器采集已实测，原生无头四轮未触发 Stop 入库。后续排查受信交互会话，不沿用旧授权，不进入 S3。
 ---
 
 # NOEMATIC-STUDIO 交接

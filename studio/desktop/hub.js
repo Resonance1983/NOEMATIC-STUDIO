@@ -40,8 +40,8 @@ function renderModels(){
  const head='<div class="row">'+['',...Object.keys(state.domains)].map(k=>btn(k||'全部领域','filter',k,filter===k?'btn-primary':'btn-sm')).join('')+'</div>';
  const cards=[...groups].map(([key,list])=>{
  const scores=list.filter(x=>typeof x.value==='number'),avg=scores.length?scores.reduce((s,x)=>s+x.value,0)/scores.length:null;
- const details=list.map(e=>'<div style="margin-top:14px">'+small(e.host+' · '+e.source+' · '+time(e.at))+'<div class="row"><b>'+esc(e.value)+'</b>'+btn('改分','edit',e.id)+btn('撤销','revoke',e.id)+'</div></div>').join('');
- return card(key,'<div class="row"><strong>个人 '+(avg===null?'—':avg.toFixed(1))+'</strong><span class="tag">公开参考 —</span></div>'+(avg===null?'':bar(avg*10))+small(scores.length+' 条评分'+(scores.length<3?' · 样本少':'')+' · '+list.filter(e=>e.value==='正向').length+' 正向 · '+list.filter(e=>e.value==='负向').length+' 负向')+'<details><summary>查看证据与修正</summary>'+details+'</details>');
+ const details=list.map(e=>'<div style="margin-top:14px">'+small(e.host+' · '+e.source+(e.turn?' · 对第 '+e.turn+' 轮':'')+' · '+time(e.at))+'<div class="row"><b>'+esc(e.value)+'</b>'+btn('改分','edit',e.id)+btn('撤销','revoke',e.id)+'</div></div>').join('');
+ return card(key,'<div class="row"><strong>个人 '+(avg===null?'—':avg.toFixed(1))+'</strong><span class="tag">公开参考 —</span></div>'+(avg===null?'':bar(avg*10))+small(scores.length+' 条评分'+(scores.length<3?' · 样本少':'')+' · '+list.filter(e=>e.value==='正向').length+' 正向 · '+list.filter(e=>e.value==='负向').length+' 负向')+ (list.some(x=>x.turn)?'<p>'+list.filter(x=>x.turn).map(x=>esc(x.value)).join(' · ')+'</p>':'')+'<details><summary>查看证据与修正</summary>'+details+'</details>');
  });
  return page('MODEL EXPERIENCE','模型经验','同一模型和维度的明确评分按十分制取平均。方向性反馈单列，公开参考缺失时留空。',head+
  (cards.length?grid(cards):card('等待经验',small('在接入管理开启结构化反馈。需要宿主调用 studio_capture，未读取对话历史。')))+
@@ -53,6 +53,7 @@ function renderIntegrations(){
  const {host,status,installed,linked}=i;
  const ok=status==='connected';
  return card(host,'<div class="row"><span class="tag accent">'+(installed?'已发现 CLI':'未发现 CLI')+'</span><span class="tag">'+({ready:'待接入',connected:'已写入配置',changed:'配置变动',conflict:'已有配置，已保留'})[status]+'</span></div><p>'+ (host==='AGY'?'/noematic-studio':'$noematic-studio')+'</p>'+small('Skill + MCP · '+(i.feedback?'已允许结构化经验':'不采集评价'))+'<br>'+quota(i)+'<br>'+
+ (ok&&host==='AGY'?'<div class="row">'+btn(i.implicit?'关闭对话采集':'开启对话采集','hook',i.implicit?'off':'on')+small(i.implicit?(i.seen?'已收到对话事件':'等待会话事件'):'默认关闭')+'</div><br>':'')+
  (ok?btn('解除连接','off',host,'btn-danger'):installed&&status==='ready'?btn('配置权限并连接','on',host,'btn-primary'):small('请核对本机路径与已有配置，Studio 不会覆盖。')));
  })) + card('接入后',small('请在受信项目中重开 Harness，检查 studio 工具是否加载。AGY 与 Codex 共用项目技能。已连接时每五分钟更新额度。解除后保留既有记录。')));
 }
@@ -97,6 +98,8 @@ document.addEventListener('click',e=>{
  else if(a==='pause')return update('hub.pause',{paused:!state.paused});
  else if(a==='on')return dialog('接入 '+v,small(state.root)+'<p>项目规则 AGENTS.md、.agents/skills 和 '+(v==='AGY'?'.agents/mcp_config.json':'.codex/config.toml')+'</p>'+small('接入会查询官方额度。工具可读取最新交接和最近 50 条项目笔记。配置含本机路径，请勿提交到版本库。不读取历史或保存密钥。')+'<label><input type="checkbox" id="feedback"> 允许自动记录结构化反馈、测试与已有审查</label>',a,v);
  else if(a==='off')return dialog('解除 '+v,small('移除本端托管配置。最后一端断开时卸载本次新增的共享技能，保留个人记录。'),a,v);
+ else if(a==='hook')return dialog(v==='on'?'开启 AGY 对话采集':'关闭 AGY 对话采集',small(v==='on'?'在本项目创建 .agents/hooks.json。本地规则处理每轮输入，仅保留匿名关联和反馈标签，不读取历史。模型经验不自动打分。需要 AGY 信任并加载 Hook。':'移除本项目托管的 Hook 和会话关联，保留已保存的经验。'),a,v);
+ else if(a==='confirm-hook')return update('hub.hook',{on:v==='on'});
  else if(a==='confirm-on'||a==='confirm-off')return update('hub.link',{host:v,on:a==='confirm-on',feedback:!!document.querySelector('#feedback:checked')});
  else if(a==='edit'||a==='revoke')return dialog(a==='edit'?'修正评分':'撤销这条经验？',a==='edit'?'<input type="number" id="score" min="0" max="10" step="0.1" placeholder="0 – 10">':small('从画像移除，重复导入不恢复。'),a,v);
  else if(a==='confirm-edit'||a==='confirm-revoke'){

@@ -7,7 +7,9 @@ import {connect} from './connect.mjs';
 import {knowledge} from './knowledge.mjs';
 import {routes} from './consent.mjs';
 export const hosts=Object.keys(routes);
-export const domains={'视觉设计':['界面审美','配色','排版'],'动效':['过渡节奏','运动自然度'],'交互':['易用性','操作直觉'],'文案':['风格','自然度'],'架构规划':['模块边界','技术选型'],'工程':['代码质量','调试','首次修复'],'协作':['指令遵循','交接完整性']};
+import {turn} from './implicit.mjs';
+register('hub.turn',true,turn);
+export const domains={'对话反馈':['整体方向','细节完善','修改意图','人物风格'],'视觉设计':['界面审美','配色','排版'],'动效':['过渡节奏','运动自然度'],'交互':['易用性','操作直觉'],'文案':['风格','自然度'],'架构规划':['模块边界','技术选型'],'工程':['代码质量','调试','首次修复'],'协作':['指令遵循','交接完整性']};
 export const dimensions=Object.values(domains).flat();
 export const call=(root,method,data={})=>handle({schemaVersion:1,requestId:randomUUID(),method,data},root);
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -27,12 +29,40 @@ function config(root,host){
  check(!f||f.isFile()&&!f.isSymbolicLink()&&f.nlink===1,'UNSAFE_PATH');
  return {file,dir,body,exists:!!f,match:!!f&&f.size===Buffer.byteLength(body)&&fs.readFileSync(file,'utf8')===body};
 }
+export function hookConfig(root){
+ const args=[process.execPath,fileURLToPath(new URL('live/agy-stop.mjs',import.meta.url)),root,fs.realpathSync.native(process.env.STUDIO_HOME)];
+ const command=args.map(p=>{
+ check(!/[^a-zA-Z0-9_ .:\\/\u4e00-\u9fff-]/.test(p),'UNSAFE_COMMAND_PATH');
+ const v=p.replaceAll('\\','/');
+ return v.includes(' ')?'"'+v+'"':v;
+ }).join(' ');
+ return JSON.stringify({'studio-local':{Stop:[{hooks:[{type:'command',command,timeout:10}]}]}},null,2)+'\n';
+}
+function setHook(root,h,on){
+ const link=h.links.AGY;
+ check(link&&!!link.implicit!==on,'INVALID_STATE');
+ const c=config(root,'AGY');
+ check(!on||c.match,'CONFIG_CHANGED');
+ const f=path.join(c.dir,'hooks.json'),body=hookConfig(root);
+ if(on){
+  check(!fs.lstatSync(f,{throwIfNoEntry:false}),'HOOK_EXISTS');
+  fs.writeFileSync(f,body,{flag:'wx'});
+ }else{
+  const st=fs.lstatSync(f,{throwIfNoEntry:false});
+  if(st){check(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size===Buffer.byteLength(body)&&fs.readFileSync(f,'utf8')===body,'HOOK_CHANGED');fs.unlinkSync(f)}
+ }
+ link.implicit=on;h.turns={};
+}
+register('hub.hook',true,(s,d,root)=>{
+ fields(d,['on']);check(typeof d.on==='boolean');
+ setHook(root,hub(s),d.on);return {ok:true};
+});
 register('hub.view',false,(s,d,root)=>{
  fields(d,[]);
  const h=hub(s),base=knowledge(s,models);
  const integrations=hosts.map(host=>{
   const link=h.links[host],installed=!!process.env['STUDIO_'+host.toUpperCase()]&&fs.existsSync(process.env['STUDIO_'+host.toUpperCase()]);
-  const result={host,installed,linked:!!link,feedback:link?.feedback,quota:h.quotas[host]};
+  const result={host,installed,linked:!!link,seen:host==='AGY'&&Object.keys(h.turns??{}).length>0,implicit:link?.implicit,feedback:link?.feedback,quota:h.quotas[host]};
   try{
    const c=config(root,host);
    return {...result,status:link?(c.match&&connect(root,'status').shortcuts?'connected':'changed'):c.exists?'conflict':'ready'};
@@ -58,12 +88,13 @@ register('hub.link',true,(s,d,root)=>{
   h.links[host]={feedback};
  }else{
   check(h.links[host]&&c.match,'CONFIG_CHANGED');
+  if(host==='AGY'&&h.links.AGY.implicit)setHook(root,h,false);
   if(h.owned&&Object.keys(h.links).length===1){connect(root,'remove');h.owned=false}
   fs.unlinkSync(c.file);delete h.links[host];delete h.quotas[host];
  }
  return {on};
 });
-register('hub.pause',true,(s,d)=>{fields(d,['paused']);check(typeof d.paused==='boolean');hub(s).paused=d.paused;return {ok:true}});
+register('hub.pause',true,(s,d)=>{fields(d,['paused']);check(typeof d.paused==='boolean');hub(s).paused=d.paused;hub(s).turns={};return {ok:true}});
 register('hub.quota',true,(s,d)=>{
  valid(d.host);const h=hub(s);check(h.links[d.host],'DISCONNECTED');
  const old=h.quotas[d.host];

@@ -25,7 +25,7 @@ try{
  const root=process.env.STUDIO_PROJECT;
  check(root&&process.env.STUDIO_HOME,'NO_PROJECT');
  const {method,data}=JSON.parse(fs.readFileSync(0,'utf8'));
- check(['desktop.snapshot','hub.link','hub.refresh','hub.pause','hub.edit'].includes(method),'NOT_ALLOWED');
+ check(['desktop.snapshot','hub.link','hub.hook','hub.refresh','hub.pause','hub.edit'].includes(method),'NOT_ALLOWED');
  if(method==='hub.link'){
   check(hosts.includes(data.host));
   if(data.on)check(fs.existsSync(process.env['STUDIO_'+data.host.toUpperCase()]),'MISSING_CLI');
