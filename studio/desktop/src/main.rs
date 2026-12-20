@@ -12,17 +12,17 @@ async fn snapshot(method:String,data:Value)->Result<Value,String>{
         let root=base();
         use std::io::Write;
         use std::process::Stdio;
-        if probe() && method!="desktop.snapshot" && !(exercise() && (method=="note.save" && data["id"]=="" && data["title"]=="离线索引联调" || method=="feedback.record" || method=="feedback.revoke" || method=="approval.decide" && data["decision"]=="reject")) {return Err("CHECK_READ_ONLY".to_string());}
+        if probe() && method!="desktop.snapshot" {return Err("CHECK_READ_ONLY".to_string());}
         let input=serde_json::to_vec(&serde_json::json!({"method":method,"data":data})).unwrap();
         if input.len()>32768 {return Err("LIMIT".to_string());}
         let mut cmd=Command::new(root.join("node.exe"));
         cmd
-          .arg(root.join("studio/desktop/service.mjs"))
+          .arg(root.join("studio/desktop/hub-service.mjs"))
           .current_dir(&root).env_clear()
           .env("SystemRoot",std::env::var_os("SystemRoot").unwrap_or_default())
           .env("ProgramFiles",std::env::var_os("ProgramFiles").unwrap_or_default())
                     .creation_flags(0x08000000).stdin(Stdio::piped()).stdout(Stdio::piped());
-        for k in ["STUDIO_PROJECT","STUDIO_HOME"]{
+        for k in ["STUDIO_PROJECT","STUDIO_HOME","STUDIO_AGY","STUDIO_AGY_HOME","STUDIO_CODEX","USERPROFILE","HOME","TEMP","TMP","APPDATA","LOCALAPPDATA","PATH","CODEX_HOME","WINDIR","ProgramData","ComSpec"]{
             if let Some(val)=std::env::var_os(k){cmd.env(k,val);}
         }
         let mut child=cmd.spawn().map_err(|_|"CORE_UNAVAILABLE".to_string())?;

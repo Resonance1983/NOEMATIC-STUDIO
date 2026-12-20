@@ -3,14 +3,15 @@ import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 
-export function config(root,home){
+export function config(root,home,withEvents=false){
  const quote=p=>JSON.stringify(fs.realpathSync.native(p).replaceAll('\\','/'));
  const params=[fileURLToPath(new URL('stdio.mjs',import.meta.url)),root,home].map(quote);
+ if(withEvents)params.push(JSON.stringify('Codex'));
  return ['-c','mcp_servers.studio={command='+quote(process.execPath)+',args=['+params.join(',')+'],required=true}'];
 }
-export function session({codex,model,root,home,question}){
+export function session({codex,model,root,home,question,withEvents=false}){
  const args=[...(question?['exec','--json','--ephemeral','--skip-git-repo-check']:[]),'--model',model,...(question?['--ignore-user-config']:[]),'--sandbox','read-only',
- '-c','model_reasoning_effort="low"','-c','features.multi_agent=false','-c','features.shell_tool=false',...config(root,home)];
+ '-c','model_reasoning_effort="low"','-c','features.multi_agent=false','-c','features.shell_tool=false',...config(root,home,withEvents)];
  if(!question){
   const r=spawnSync(codex,args,{cwd:root,stdio:'inherit'});
   process.exitCode=r.status??1;return;

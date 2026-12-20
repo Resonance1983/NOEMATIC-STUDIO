@@ -162,7 +162,14 @@ if(main&&['session','session-test'].includes(process.argv[2])){
  const root=fs.realpathSync.native(test?project:process.cwd());
  const home=fs.realpathSync.native(test?path.join(lab,'private'):process.env.STUDIO_HOME);
  const opts={root,home,codex,model:spec.model};
- if(!test)session(opts);
+ if(!test){
+  if(process.argv[4]==='--connected'){
+   const {call}=await import('../hub.mjs');
+   assert(call(root,'hub.access',{host:'Codex'}).linked);
+   opts.withEvents=true;
+  }
+  session(opts);
+ }
  else{
   const {handle}=await import('../core.mjs');
   await import('../knowledge.mjs');

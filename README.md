@@ -4,7 +4,7 @@
 
 接入后可用【/NOEMATIC-STUIO】或【/NOEMATIC-STUDIO】显式调用。详见 [各宿主命令](studio/S2-guide.md#显式调用-studio)。
 
-**当前为 S2 实机联调检查点**。查看 [原生会话和真实委派](outputs/S2-native.md) 和 [本机接入指南](studio/S2-guide.md)。Windows 使用 Node 24 运行 `node studio/demo.mjs` 可离线体验。原生 Codex 终端通过会话级 MCP 读取交接和笔记，Codex 发往 AGY 的单次文本委派已通过本人批准和真实执行验收。
+**S2 项目接入联调版**。见 [本机接入、实测与限制](outputs/S2-Hub.md)、[产品架构修订](outputs/S2-Architecture-R1.md) 和 [原生会话记录](outputs/S2-native.md)。新版桌面按项目配置 Skill 与 MCP，显示官方额度并接收结构化模型经验。
 
 - [本地核心与复现](studio/README.md) · [交接](HANDOFF.md) · [进度与限制](outputs/S2.md)
 - [产品定义](outputs/NOEMATIC-STUDIO-v3.0-Draft.md) · [架构](outputs/NOEMATIC-STUDIO-v3-Architecture.md) · [预规划](outputs/NOEMATIC-STUDIO-v3-Preplanning.md)
