@@ -5,7 +5,7 @@ repository: https://github.com/Resonance1983/NOEMATIC-STUDIO
 branch: main
 stage: S2 双端实机联调
 status: pending_integration
-next_action: 先读 outputs/S1-S2-live.md。双向交接、限定委派、桌面只读已实测。Codex 使用 $studio，普通自然语言发现不稳定。仅继续 S1/S2，不进入 S3。
+next_action: 先读 outputs/S2-integration.md 和 studio/S2-guide.md。只读接续和笔记联动已实测。真实付费通用委派待用户确认，不进入 S3。
 ---
 
 # NOEMATIC-STUDIO 交接

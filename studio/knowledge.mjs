@@ -1,4 +1,5 @@
-import {check,fields,token,register} from './core.mjs';
+import {randomUUID} from 'node:crypto';
+import {check,fields,token,register,text} from './core.mjs';
 import {contentHash} from '../work/s0-baseline/m3/core/protocol.mjs';
 const count=n=>check(Number.isSafeInteger(n)&&n>=0&&n<=1e12);
 const day=s=>check(typeof s==='string'&&/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().startsWith(s));
@@ -26,7 +27,7 @@ register('reference.record',true,(s,d)=>{
   if(!old)p.refs.push({...d,key});
   return {recorded:true};
 });
-register('model.compare',false,(s,d)=>{
+export function compare(s,d){
   fields(d,['task','models']);validateTask(d.task);
   check(Array.isArray(d.models)&&d.models.length>0&&d.models.length<=32);
   const p=profile(s);
@@ -35,7 +36,8 @@ register('model.compare',false,(s,d)=>{
     const ref=p.refs.filter(x=>x.task===d.task&&x.key===key).sort((a,b)=>b.date.localeCompare(a.date))[0];
     return {model:m,public:ref??null,personal:stats(p,key,d.task),automaticSelection:false};
   });
-});
+}
+register('model.compare',false,compare);
 for(const action of ['record','revoke'])register('feedback.'+action,true,(s,d)=>{
   const add=action==='record';
   fields(d,['model','task','outcome','revision',...(add?(d.task==='frontend'?['stars']:['firstPass','defects']):[])]);
@@ -49,7 +51,7 @@ for(const action of ['record','revoke'])register('feedback.'+action,true,(s,d)=>
     if(d.task==='frontend')check(Number.isInteger(d.stars)&&d.stars>=1&&d.stars<=5);
     else {check(typeof d.firstPass==='boolean');count(d.defects);}
     const {outcome,model:m,...values}=d;
-    p.feedback.push({...values,key,id});
+    p.feedback.push({...values,key,id,owner:s.key,outcome,model:m});
   }else check(ix>=0,'NOT_FOUND');
   p.rev[id]=d.revision+1;
   return {revision:p.rev[id],before,after:stats(p,key,d.task)};
@@ -118,3 +120,34 @@ register('usage.stats',false,(s,d)=>{
   const sum=k=>rows.length?rows.reduce((n,x)=>n+x[k],0):null;
   return {sessions:rows.length,total:sum('total'),input:sum('input'),output:sum('output'),cached:sum('cached'),created:sum('created'),unclassified:sum('unclassified'),actualBill:null,estimate:d.price && rows.length && rows.every(r=>r.at>=Date.parse(d.price.effective)) ? {...d.price,kind:'user blended equivalent',amount:sum('total')*d.price.perMillion/1e6}:null,scope:'session-last-activity'};
 });
+
+register('note.search',false,(s,d)=>{
+ fields(d,[],['query']);const q=d.query??'';
+ check(typeof q==='string'&&q.length<200);
+ return (s.notes??[]).filter(n=>(n.title+' '+n.body).toLowerCase().includes(q.toLowerCase())).slice(0,50);
+});
+for(const action of ['save','delete'])register('note.'+action,true,(s,d)=>{
+ const save=action==='save';
+ fields(d,save?['id','title','body','revision']:['id','revision']);
+ const notes=s.notes??=[];
+ const i=notes.findIndex(n=>n.id===d.id);
+ const create=save&&d.id===''&&d.revision===0;
+ check(create||(i>=0&&notes[i].revision===d.revision),'STALE_REVISION');
+ if(!save){notes.splice(i,1);return {deleted:true};}
+ text(d.title);text(d.body);check(d.title.length<=80&&d.body.length<=2000);
+ const item={...d,id:create?randomUUID():d.id,revision:d.revision+1};
+ if(!create)notes.splice(i,1);
+ notes.unshift(item);
+ return {id:item.id,revision:item.revision};
+});
+export function knowledge(s,models){
+ const p=profile(s),keys=models.map(model);
+ const feedback=p.feedback.filter(x=>x.owner===s.key&&keys.includes(x.key)).map(x=>{
+   const {owner,key,model,id,...visible}=x;
+   return {...visible,index:keys.indexOf(key),revision:p.rev[id]};
+ });
+ return {models,feedback,notes:s.notes??[],
+   handoffs:s.history.slice(-30).reverse().map(({hashes,git,files,...r})=>r),
+   comparisons:Object.fromEntries(['frontend','repair'].map(task=>[task,compare(s,{models,task})])),
+   usage:p.usage.filter(u=>u.owner===s.key).map(r=>({host:r.host,tokens:r.total,at:r.at,label:'本地用量'}))};
+}

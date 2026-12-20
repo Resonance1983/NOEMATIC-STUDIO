@@ -1,3 +1,4 @@
+import './consent.mjs';
 import './collaboration.mjs';
 import './knowledge.mjs';
 import {handle,check} from './core.mjs';

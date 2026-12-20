@@ -2,7 +2,7 @@
 
 跨 Harness 个人工程知识与协作中枢。当前会话是 Manager，Studio 提供工程方法、显式交接、用量和选择依据。
 
-**当前为 S2 实机联调检查点**。见 [实测结果与限制](outputs/S1-S2-live.md) 和 [联调说明](studio/live/README.md)。在 Windows 使用 Node 24 运行 `node studio/demo.mjs` 可离线体验。真实双端已完成限定任务验证，生产授权和历史导入仍待完成。
+**当前为 S2 实机联调检查点**。查看 [实测结果与限制](outputs/S2-integration.md) 和 [本机接入指南](studio/S2-guide.md)。Windows 使用 Node 24 运行 `node studio/demo.mjs` 可离线体验。桌面笔记已可在接入适配器的 Codex 会话中读取，通用委派仍待真实批准和执行验收。
 
 - [本地核心与复现](studio/README.md) · [交接](HANDOFF.md) · [进度与限制](outputs/S2.md)
 - [产品定义](outputs/NOEMATIC-STUDIO-v3.0-Draft.md) · [架构](outputs/NOEMATIC-STUDIO-v3-Architecture.md) · [预规划](outputs/NOEMATIC-STUDIO-v3-Preplanning.md)

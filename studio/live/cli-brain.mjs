@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 const codex=process.env.STUDIO_CODEX;
-if(process.argv[2]==='info'){
+const main=!!process.argv[1]&&fileURLToPath(import.meta.url)===path.resolve(process.argv[1]);
+if(main&&process.argv[2]==='info'){
  for(const args of [['--version'],['login','status'],['exec','--help']]){
  const p=spawnSync(codex,args,{encoding:'utf8',windowsHide:true,timeout:12000});
  console.log(args.join(' '),p.status,((p.stdout||'')+(p.stderr||'')).split(/\r?\n/).filter(s=>/codex-cli|logged in|not logged|ephemeral|skip-git|output-last|config|sandbox|model|profile|[Ss]kills|json|ignore|approval/.test(s)).join('\n').replace(/sk-\S+/g,'[redacted]'));
@@ -10,7 +12,7 @@ if(process.argv[2]==='info'){
 }
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-if(process.argv[2]==='quota'){
+if(main&&process.argv[2]==='quota'){
  const p=spawn(codex,['app-server','--listen','stdio://'],{windowsHide:true});
  const send=(method,id,params={})=>p.stdin.write(JSON.stringify({method,id,params})+'\n');
  p.stderr.resume();
@@ -32,7 +34,7 @@ const write=(p,v)=>fs.writeFileSync(p,JSON.stringify(v,null,2),{flag:'wx'});
 const project=lab&&path.join(lab,'project');
 const lock=lab&&path.join(project,'.agents/agy-studio/contract.json');
 const models={AGY:'gemini-4-neon-high',Codex:'gpt-6.3-astra'};
-if(process.argv[2]==='init'){
+if(main&&process.argv[2]==='init'){
  fs.mkdirSync(path.dirname(lock),{recursive:true});
  write(lock,{roles:{manager:{cli:'agy',model:models.AGY},executor:{cli:'codex',model:models.Codex}}});
  fs.writeFileSync(path.join(project,'plan.md'),'离线搜索 · 合成测试项目\n',{flag:'wx'});
@@ -43,6 +45,7 @@ export function turn(host,name,prompt){
  const gem=host==='AGY',spec=read(lock).roles[gem?'manager':'executor'],model=spec.model;
  assert.equal(model,models[host]);assert.equal(spec.cli,gem?'agy':'codex');
  const file=path.join(lab,host+'-'+name);
+ const scoped=name.startsWith('approved-');
  if(name!=='probe'){const prior=read(path.join(lab,host+'-probe.json'));assert(prior.ok&&prior.actual===model)}
  write(file+'.start',{host,model});
  const env={};for(const k of ['SystemRoot','WINDIR','PATH','PATHEXT','USERPROFILE','HOME','APPDATA','LOCALAPPDATA','TEMP','TMP','ProgramFiles','ComSpec','CODEX_HOME'])if(process.env[k])env[k]=process.env[k];
@@ -58,8 +61,16 @@ export function turn(host,name,prompt){
    const flag=gem?'--disable-slash-commands':'--ignore-rules';
    args.splice(args.indexOf(flag),1);
  }
- const result=spawnSync(gem?agy:codex,args,{cwd:project,env,encoding:'utf8',windowsHide:true,timeout:180000,maxBuffer:2e6,stdio:[gem?'ignore':fd,'pipe','pipe']});
+ let cwd=project;
+ if(scoped){
+   cwd=fs.mkdtempSync(path.join(lab,'isolated-'));
+   if(!gem)args.splice(args.indexOf('-c'),0,'-c','features.shell_tool=false','-c','features.web_search_request=false');
+ }
+ const result=spawnSync(gem?agy:codex,args,{cwd,env,encoding:'utf8',windowsHide:true,timeout:180000,maxBuffer:2e6,stdio:[gem?'ignore':fd,'pipe','pipe']});
  fs.closeSync(fd);
+ if(scoped){
+  fs.unlinkSync(file+'.in');
+ }
  const err=result.stderr||'',out=result.stdout||'';
  let actual,reply,tokens,tools=0;
  if(gem){
@@ -72,6 +83,7 @@ export function turn(host,name,prompt){
  }else{
   actual=err.match(/^model:\s+(\S+)/mi)?.[1];
   reply=fs.existsSync(file+'.out')?fs.readFileSync(file+'.out','utf8').trim():null;
+  if(scoped&&fs.existsSync(file+'.out'))fs.unlinkSync(file+'.out');
   tokens=Number(err.match(/tokens used\s*([\d,]+)/i)?.[1]?.replaceAll(',',''))||null;
   tools=(err.match(/^(exec|tool)\s*$/gm)||[]).length;
  }
@@ -84,8 +96,8 @@ export function turn(host,name,prompt){
  }
  return reply;
 }
-if(process.argv[2]==='probe')turn(process.argv[3],'probe','No tools, files, or commands. Return only STUDIO_OK');
-if(process.argv[2]==='skills'){
+if(main&&process.argv[2]==='probe')turn(process.argv[3],'probe','No tools, files, or commands. Return only STUDIO_OK');
+if(main&&process.argv[2]==='skills'){
  const p=spawn(codex,['app-server','--listen','stdio://'],{cwd:project,windowsHide:true});
  const send=(method,id,params={})=>p.stdin.write(JSON.stringify({method,id,params})+'\n');
  p.stderr.resume();send('initialize',1,{clientInfo:{name:'studio_qa',version:'1'}});
@@ -100,8 +112,43 @@ if(process.argv[2]==='skills'){
   }
  }
 }
-if(process.argv[2]==='explicit'){
+if(main&&process.argv[2]==='explicit'){
  const id=fs.readFileSync(path.join(project,'.agents/skills/studio/SKILL.md'),'utf8').match(/连接码 ([0-9a-f]{16})/)[1];
  const result=turn('Codex','discover-explicit','$studio 用 Studio 检查本项目的连接，只返回此技能描述中的本地连接码。如果找不到只说 MISSING。不使用 shell 或外部工具。');
  console.log('explicit marker',result.includes(id));
+}
+if(main&&process.argv[2]==='schema'){
+ const p=spawnSync(codex,['app-server','generate-json-schema','--out',path.join(lab,'schema')],{windowsHide:true,encoding:'utf8'});
+ console.log('schema exit',p.status);
+}
+if(main&&process.argv[2]==='native-read'){
+ const {nativeRead}=await import('./native-tool.mjs');
+ const {handle}=await import('../core.mjs');
+ const model=read(lock).roles.executor.model;
+ const probe=read(path.join(lab,'Codex-probe.json'));
+ assert(probe.ok&&model===probe.actual&&model===models.Codex);
+ assert(process.argv[3]==='--share-synthetic-fixture');
+ const {randomUUID}=await import('node:crypto');
+ const marker=randomUUID().slice(0,8);
+ process.env.STUDIO_HOME=path.join(lab,'fixture-'+randomUUID());
+ const call=(method,data={})=>handle({schemaVersion:1,requestId:randomUUID(),method,data},project);
+ call('project.bind');
+ call('handoff.save',{goal:'离线检索',architecture:'倒排索引',reason:'本地使用',phase:'设计',plan:'验证检索',task:'选择索引',done:'验收码 '+marker,open:'分词方案待定',pause:'等待确认',next:'评估分词',parent:0,files:[]});
+ const {answer,calls,usage}=await nativeRead({cwd:project,codex,model,allow:'handoff.resume',prompt:'从 Studio 接上这个项目，告诉我上次选定了什么架构、验收码和待定事项。先不要施工。'});
+ const ok=answer.includes(marker)&&answer.includes('倒排')&&answer.includes('分词');
+ console.log({ok,calls,usage});assert(ok);
+}
+
+// Only explicit, bounded read tools. The caller must authorize the selected destination and scope.
+if(main&&process.argv[2]==='read'){
+ const {nativeRead}=await import('./native-tool.mjs');
+ const [kind,consent]=process.argv.slice(3);
+ assert(['handoff.resume','note.search'].includes(kind)&&consent==='--share-current-scope');
+ const probe=read(path.join(lab,'Codex-probe.json'));
+ const model=read(lock).roles.executor.model;
+ assert(probe.ok&&probe.actual===model&&model===models.Codex);
+ const prompt=fs.readFileSync(0,'utf8').trim();
+ assert(prompt.length<=512&&/studio/i.test(prompt)&&!/(不要|禁止|不用|仅问)/.test(prompt));
+ const result=await nativeRead({cwd:fs.realpathSync.native(process.cwd()),codex,model,allow:kind,prompt});
+ console.log(JSON.stringify(result));
 }

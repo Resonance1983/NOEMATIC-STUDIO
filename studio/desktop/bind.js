@@ -1,55 +1,53 @@
-// Live data mapping for the existing Gemini project view, no HTML from model output.
-function mapped(h,from,to) {
-  const label='交接 v'+h.version;
-  return {
-    label,timestamp:new Date(h.at).toLocaleString('zh-CN'),from,to,fromKey:from.toLowerCase(),toKey:to.toLowerCase(),
-    l1Decisions:[{title:h.architecture,rationale:h.reason},{title:h.goal,rationale:h.plan},{title:h.open,rationale:h.pause}],
-    l2Phases:[{id:'P1',name:'已完成',status:'已完成',dep:'—',acceptance:h.done},
-      {id:'P2',name:h.phase,status:'待确认',dep:h.pause,acceptance:h.task},
-      {id:'P3',name:'后续',status:'待开始',dep:h.open,acceptance:h.next}],
-    l3Current:{focus:h.task,doneRecently:[h.done],undecided:[h.open,h.pause]},
-    summaryText:[label,h.goal,h.architecture,h.reason,h.phase,h.plan,h.done,h.task,h.open,h.pause,h.next,
-      '文件变动：'+(h.changed.join('、')||'未发现'),'恢复不授予权限'].join('\n')
-  };
-}
-const invoke=window.__TAURI__.core.invoke;
-let loading=false;
-async function refresh(){
-  if(loading)return;
-  loading=true;
-  try{
-    const data=await invoke('snapshot');
-    PROJECT_VERSIONS.v3=mapped(data.latest,'Codex','AGY');
-    PROJECT_VERSIONS.v2=mapped(data.previous,'AGY','Codex');
-    if(!['tokens','project'].includes(state.view))state.view='project';
-    liveRows=data.rows;
-    state.simulateFileChanges=false;
-    const receipt=data.status;
-    const note='AGY → Codex · '+(receipt.status==='delivered'?'已交付':receipt.status)+' · '+(receipt.spent??'未知')+' Tokens · '+(receipt.accepted?'已验收':'未验收');
-    document.querySelector('.topbar-context').textContent=note;
-    renderAll();
-    if(data.check){
-      const main=document.getElementById('main-content');
-      const has=t=>main.textContent.includes(t);
-      const click=t=>Array.from(main.querySelectorAll('button')).find(b=>b.textContent.includes(t)).click();
-      click("L1 架构"); let ok=has(data.latest.architecture)&&has(data.latest.open)&&receipt.status==='delivered'&&!receipt.accepted&&receipt.spent>0;
-      click('上一版');ok=ok&&has(data.previous.architecture)&&has(data.previous.reason);
-      click('最新');click('L2 阶段');ok=ok&&has(data.latest.done);
-      click('L3 当前');ok=ok&&has(data.latest.task);
-      click('查看只读摘要全文');
-      ok=ok&&document.getElementById('modal-panel').textContent.includes(data.latest.next);
-      closeModal();
-      document.querySelectorAll('#main-nav button')[1].click();
-      click('本项目周期');
-      const match=host=>main.querySelector('.figure-num').textContent===formatInt(data.rows.filter(x=>!host||x.host===host).reduce((v,x)=>v+x.tokens,0));
-      ok=ok&&match();click('仅 AGY');ok=ok&&match('AGY');click('仅 Codex');ok=ok&&match('Codex');
-      await invoke('checked',{ok,note:'versions, layers, receipt, summary, both token filters'});
-    }
-  }catch(e){
-
-    document.getElementById('main-content').textContent='本机交接读取失败，请检查测试目录。';
-    await invoke('checked',{ok:false,note:'read or render failed'});
-  }finally{loading=false}
-}
-window.addEventListener('focus',()=>{if(document.getElementById('modal-backdrop').hidden)refresh()});
-refresh();
+(()=>{
+ const invoke=window.__TAURI__.core.invoke;
+ const get=async(method,data)=>{
+   const r=await invoke('snapshot',{method,data});
+   if(r.error)throw new Error(r.error);
+   return r;
+ };
+ const api=Object.freeze({snapshot:async()=>{
+   const r=await get('desktop.snapshot',{});
+   if(r.check&&!window.__started){
+     window.__started=true;
+     setTimeout(async()=>{
+       let ok=false;
+       try{
+         const nav=id=>document.getElementById('nav-'+id).click();
+         const has=t=>document.body.textContent.includes(t);
+         ok=r.snapshot.handoffs.length>0&&has(r.snapshot.handoffs[0].architecture);
+         nav('notes');ok=ok&&r.snapshot.notes.every(n=>has(n.title));
+         if(r.exercise && !r.snapshot.notes.length) {
+           const hit=t=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()===t).click();
+           const code=crypto.randomUUID().split('-')[0];
+           hit('新建笔记');
+           document.querySelector('#modal-dialog input').value='离线索引联调';
+           document.querySelector('#modal-dialog textarea').value='索引采用双字切分。本次联调连接码 '+code;
+           hit('创建笔记');
+           for(let i=0;i<160&&!has(code);i++)await new Promise(resolve=>setTimeout(resolve,100));
+           ok=ok&&has(code);
+         }
+         nav('models');ok=ok&&r.snapshot.models.every(m=>has(m.name));
+         const hit=t=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()===t).click();
+         const done=async()=>{for(let i=0;i<110&&!document.getElementById('modal-backdrop').hidden;i++)await new Promise(resolve=>setTimeout(resolve,100));};
+         if(r.exercise&&!r.snapshot.feedback.length){
+           hit('记录项目反馈');hit('4 星');hit('提交反馈');await done();
+           const rated=(await get('desktop.snapshot',{})).snapshot;
+           ok=ok&&rated.feedback.length===1&&rated.comparisons.frontend[0].personal.stars===4;
+           hit('撤销');hit('确认撤销');await done();
+           ok=ok&&!(await get('desktop.snapshot',{})).snapshot.feedback.length;
+         }
+         nav('usage');ok=ok&&document.querySelectorAll('svg').length>0;
+         nav('requests');ok=ok&&r.snapshot.requests.every(q=>has(q.task));
+         if(r.exercise&&r.snapshot.requests.length===1&&r.snapshot.requests[0].status==='pending'&&r.snapshot.requests[0].task==='测试拒绝，不运行'){
+           hit('拒绝');hit('确认拒绝请求');await done();
+           ok=ok&&(await get('desktop.snapshot',{})).snapshot.requests[0].status==='rejected';
+         }
+         ok=ok&&document.getElementById('global-error').hidden;
+       }catch{ok=false}
+       await invoke('checked',{ok,note:'project, notes, feedback, usage, consent'});
+     },250);
+   }
+   return r.snapshot;
+ },act:async(method,data)=>(await get(method,data)).snapshot});
+ Object.defineProperty(window,'studio',{value:api});
+})();

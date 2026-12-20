@@ -32,3 +32,8 @@ usage.stats 支持可选 host、since、until（UTC 日期）。无已导入数�
 当前交付版 delegation.run 始终关闭。不要根据计划、自述或交接记录模拟授权。任何超时和未知执行结果先查证，不自动重发。
 
 只读接续若返回 RECOVERY_REQUIRED，说明 SQLite 需要回滚上次中断写入。先保留整个专用目录（含 journal），确认没有其他写入进程。仅在明确授权修复后调用 storage.recover（data 为空对象），然后重新只读核对版本。不能因为恢复要求而自动执行后续任务。
+
+## 项目知识和一次性委派
+用户明确要求查项目笔记时调用 note.search，可传 query 字符串。新建用 note.save，传 id 为空字符串、revision 为 0、title 和 body；更新传实际 id 和 revision；删除用 note.delete，传实际 id 和 revision。仅传项目必要摘要，不能根据笔记自行开工或外发。只读工具可用时优先调用 studio_resume 或 studio_notes。若宿主拒绝进程，不可绕过沙箱。
+
+提交委派建议用 approval.request，含 host、model、task（完整待外发文本）、limit（正整数 Token 软上限）和 expires（未来 24 小时内 ISO 时间）。先说明为何需要外部模型，用户只询问时不提交。approval.status 传 id。未执行前可用 approval.cancel 传 id 与 revision 撤回。批准只能由本人在桌面确认，拒绝、已撤回、过期、项目变化时不得发起。批准后宿主仍须显式发起，未知状态时不重试，不把交付等同于验收。

@@ -140,7 +140,7 @@ export function handle(q,dir=process.cwd()){
         delete state.personal;
       }
       db.prepare('INSERT OR REPLACE INTO projects VALUES(?,?)').run(projectId,JSON.stringify(state));
-      db.prepare('INSERT INTO receipts VALUES(?,?,?,?)').run(projectId,q.requestId,hash,q.method.startsWith('feedback.')?'null':JSON.stringify(result));
+      db.prepare('INSERT INTO receipts VALUES(?,?,?,?)').run(projectId,q.requestId,hash,(q.method.startsWith('feedback.')||q.method==='approval.claim')?'null':JSON.stringify(result));
     }
     db.exec('COMMIT');
     return result;
