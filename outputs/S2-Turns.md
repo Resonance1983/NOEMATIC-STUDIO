@@ -6,6 +6,7 @@
 
 - 合约锁定 gemini-4-neon-high。AGY 探活成功。在同一原生 CLI 会话以 --print 和 --conversation 完成四轮合成任务。第一轮给出文字人物方案，后三轮各自使用原句。三个反馈均未在库中出现。不能确认该环境加载 Stop Hook 或完整传递了所需字段。未经验证的宿主上请勿依赖后台采集。未修改真实全局配置，未替用户确认首次启动数据共享条款。
 - 另获授权后用两轮新会话验证本机适配器。第二次输入合并三个例句，收到正常响应后本地自动提取四条标签。直接核对 SQLite 的结果均指向第 1 轮。仅模型正常对话占用额度，提取不另发请求。该测试验证两轮合并输入，不代表原生 Hook 成功。
+- 原生 Antigravity 桌面端（AGY 2.42）排查发现：此前 `.agents/hooks.json` 使用嵌套 `{ "hooks": [...] }` 结构导致整个 Hook 被拒绝；改为扁平事件数组 `Stop: [{ "type": "command", ... }]`（卸载兼容旧嵌套格式），并由 `agy-stop.mjs` 兼容 `workspacePaths`（含 `file://` URI）及 `modelName` 规范化后，在独立隔离工程 `work/s2-native-chat/project` 完成原生两轮对话实测。第 1 轮 `Stop` 建立基线（`count=0`），第 2 轮 `Stop` 自动提取 1 条隐性反馈入库（`host=AGY`、`model=gemini-4-neon-high`、`source=隐性反馈`、`dimension=修改意图`、`value=希望改进`、`turn=1`）。测试目录随后已同步新版 `hub.mjs` 并恢复不含诊断日志的正式托管 `hooks.json`，可通过 `Open-Studio-S2-Native-Results.cmd` 在桌面端查看结果。本次原生实测覆盖 1 条隐性反馈与上轮归因，其余标签及异常分支仍以离线回归为据。
 - 离线测试用实际 hooks.json 中的命令回放独立四轮 Stop 数据，三条反馈分别指向第 1、2、3 轮。测试覆盖模型切换、跨会话、分支、错误目录、重复、暂停、已有文件冲突、解除和正文不入库。另通过 hub.test、live/stdio.test 和桌面 --check。
 - 官方依据见 [AGY Hooks](https://antigravity.google/docs/hooks/)。回执 Token 数为探活 11909，原生四轮 13628、18026、21722、29312，适配器两轮 13355、17078。订阅用量不折算现金。
 

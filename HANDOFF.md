@@ -5,12 +5,12 @@ repository: https://github.com/Resonance1983/NOEMATIC-STUDIO
 branch: main
 stage: S2 双端实机联调
 status: pending_integration
-next_action: 读 outputs/S2-Turns.md。AGY 两轮文字适配器采集已实测，原生无头四轮未触发 Stop 入库。后续排查受信交互会话，不沿用旧授权，不进入 S3。
+next_action: S2 原生 AGY 2.42 Stop Hook 扁平格式修复与两轮实测已通过（s2-native-chat hub.view 已记录 1 条归因第 1 轮的隐性反馈：修改意图/希望改进，测试目录已恢复正式托管 hooks.json）。下一步由用户通过 Open-Studio-S2-Native-Results.cmd 核验桌面展示并决定继续 S2 剩余实机联调或收口 S2；勿自动进入 S3，勿擅自发起额外模型调用。
 ---
 
 # NOEMATIC-STUDIO 交接
 
-用户已认可 v3 工程规划及 UX 方向，授权 S0 独审和分阶段推送到 S2。S0 本机探针、独审及缺陷修订见 [S0](outputs/S0-v3-close.md)。S1A、S1B、S2 的成果及限制依次见 [接续](outputs/S1A.md)、[知识](outputs/S1B.md)、[协作](outputs/S2.md)。先查看 git status、log 和远端，再读 [本地核心](studio/README.md) 与 [预规划](outputs/NOEMATIC-STUDIO-v3-Preplanning.md)。不要把合成验证当成实机验收。S0 的外部调用授权不自动延续到新调用。
+用户已认可 v3 工程规划及 UX 方向，授权 S0 独审和分阶段推送到 S2。S0 本机探针、独审及缺陷修订见 [S0](outputs/S0-v3-close.md)。S1A、S1B、S2 及近期联调成果依次见 [接续](outputs/S1A.md)、[知识](outputs/S1B.md)、[协作](outputs/S2.md)、[项目接入](outputs/S2-Hub.md) 与 [连续对话反馈](outputs/S2-Turns.md)。先查看 git status、log 和远端，再读 [本地核心](studio/README.md) 与 [预规划](outputs/NOEMATIC-STUDIO-v3-Preplanning.md)。不要把合成验证当成实机验收。S0 的外部调用授权不自动延续到新调用。
 
 以下内容保留为旧版本历史。旧阶段和待办已被上述进展取代。
 

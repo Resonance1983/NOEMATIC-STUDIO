@@ -29,14 +29,15 @@ function config(root,host){
  check(!f||f.isFile()&&!f.isSymbolicLink()&&f.nlink===1,'UNSAFE_PATH');
  return {file,dir,body,exists:!!f,match:!!f&&f.size===Buffer.byteLength(body)&&fs.readFileSync(file,'utf8')===body};
 }
-export function hookConfig(root){
+export function hookConfig(root,legacy=false){
  const args=[process.execPath,fileURLToPath(new URL('live/agy-stop.mjs',import.meta.url)),root,fs.realpathSync.native(process.env.STUDIO_HOME)];
  const command=args.map(p=>{
  check(!/[^a-zA-Z0-9_ .:\\/\u4e00-\u9fff-]/.test(p),'UNSAFE_COMMAND_PATH');
  const v=p.replaceAll('\\','/');
  return v.includes(' ')?'"'+v+'"':v;
  }).join(' ');
- return JSON.stringify({'studio-local':{Stop:[{hooks:[{type:'command',command,timeout:10}]}]}},null,2)+'\n';
+ const handler={type:'command',command,timeout:10};
+ return JSON.stringify({'studio-local':{Stop:legacy?[{hooks:[handler]}]:[handler]}},null,2)+'\n';
 }
 function setHook(root,h,on){
  const link=h.links.AGY;
@@ -49,7 +50,7 @@ function setHook(root,h,on){
   fs.writeFileSync(f,body,{flag:'wx'});
  }else{
   const st=fs.lstatSync(f,{throwIfNoEntry:false});
-  if(st){check(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size===Buffer.byteLength(body)&&fs.readFileSync(f,'utf8')===body,'HOOK_CHANGED');fs.unlinkSync(f)}
+  if(st){check(st.isFile()&&!st.isSymbolicLink()&&st.nlink===1&&st.size<32768&&[body,hookConfig(root,true)].includes(fs.readFileSync(f,'utf8')),'HOOK_CHANGED');fs.unlinkSync(f)}
  }
  link.implicit=on;h.turns={};
 }
