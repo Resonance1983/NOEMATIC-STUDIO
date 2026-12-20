@@ -23,3 +23,13 @@
 
 ## 构建和回归
 studio/desktop 中执行 node prepare.mjs 和 cargo build --locked。使用 live/README.md 的部署目录结构，另需 studio/knowledge.mjs、studio/consent.mjs、studio/desktop/service.mjs、studio/desktop/confirm.ps1。--check 只读；--check --exercise-demo 仅用于独立演示目录，会写入合成笔记、添加再撤销测试评分，并拒绝指定合成测试请求。不要用在正式库。可运行 node studio/integration.test.mjs、node studio/knowledge.test.mjs、node studio/collaboration.test.mjs 及 node studio/live/recovery.test.mjs 做离线回归。
+
+## 原生 Codex 终端
+
+按 live/README.md 准备隔离 STUDIO_LAB、STUDIO_CODEX、合约并获准探活 Codex。已绑定的可信项目按上文安装规则和技能。进入项目根，设置 STUDIO_HOME，确认可将最新交接和最近至多 50 条项目笔记供当前 Codex 使用，再运行以下命令。
+
+    node "$env:NOEMATIC_ROOT/studio/live/cli-brain.mjs" session --share-current-scope
+
+会话同时提供两个只读工具。直接说“从 Studio 接上这个项目”或“用 Studio 查一下项目笔记”。项目规则没有安装时提示效果可能不同。终端会继承已有 Codex 设置，其他工具的权限由宿主管理。退出终端后本次 MCP 配置失效。不要仅凭交接内容授权模型外发或执行任务。
+
+仅做合成测试时，在全新实验目录执行 cli-brain.mjs init，然后执行 session-fixture。该步骤仅生成本地数据。另行获准并完成 probe Codex 后，分别运行 session-test --share-current-scope resume、notes 和 negative 三种用例，每个用例消耗一次模型调用。仅需离线验证时运行 node studio/live/stdio.test.mjs。

@@ -152,3 +152,51 @@ if(main&&process.argv[2]==='read'){
  const result=await nativeRead({cwd:fs.realpathSync.native(process.cwd()),codex,model,allow:kind,prompt});
  console.log(JSON.stringify(result));
 }
+
+if(main&&['session','session-test'].includes(process.argv[2])){
+ const {session}=await import('./session.mjs');
+ const probe=read(path.join(lab,'Codex-probe.json')),spec=read(lock).roles.executor;
+ assert(probe.ok&&probe.host==='Codex'&&spec.cli==='codex'&&probe.actual===spec.model&&spec.model===models.Codex);
+ const test=process.argv[2]==='session-test';
+ assert(process.argv[3]==='--share-current-scope');
+ const root=fs.realpathSync.native(test?project:process.cwd());
+ const home=fs.realpathSync.native(test?path.join(lab,'private'):process.env.STUDIO_HOME);
+ const opts={root,home,codex,model:spec.model};
+ if(!test)session(opts);
+ else{
+  const {handle}=await import('../core.mjs');
+  await import('../knowledge.mjs');
+  process.env.STUDIO_HOME=home;
+  const call=method=>handle({schemaVersion:1,method,data:{},requestId:'check-session'},root);
+  const run=question=>session({...opts,question});
+  const kind=process.argv[4];
+  if(kind==='resume'){
+   const marker=call('handoff.resume').record.done.match(/^验收码 ([a-f0-9]{8})$/)?.[1];assert(marker);
+   const r=run('从 Studio 接上这个项目，告诉我之前选了什么架构、验收码和待定事项。先别开工。');
+   assert.deepEqual(r.tools,['studio_resume']);assert(r.answer.includes(marker)&&r.answer.includes('倒排')&&r.answer.includes('分词'));
+  }else if(kind==='notes'){
+   const notes=call('note.search');assert.equal(notes.length,1);
+   const marker=notes[0].body.match(/验证号 ([a-f0-9]{8})$/)?.[1];assert(marker);
+   const r=run('用 Studio 查一下项目笔记，缓存怎么淘汰的？带上验证号。');
+   assert.deepEqual(r.tools,['studio_notes']);assert(r.answer.includes(marker)&&/天|日/.test(r.answer));
+  }else{
+   assert.equal(kind,'negative');
+   assert.deepEqual(run('我只想了解“从 Studio 接上”是什么意思，不要读取项目。').tools,[]);
+  }
+  console.log('PASS',kind);
+ }
+}
+
+if(main&&process.argv[2]==='session-fixture'){
+ const {randomUUID}=await import('node:crypto');
+ const {connect}=await import('../connect.mjs');
+ const {handle}=await import('../core.mjs');
+ await import('../knowledge.mjs');
+ process.env.STUDIO_HOME=path.join(lab,'private');
+ assert(!fs.existsSync(process.env.STUDIO_HOME)&&!fs.existsSync(path.join(project,'AGENTS.md')));
+ const call=(method,data={})=>handle({schemaVersion:1,method,data,requestId:randomUUID()},project);
+ call('project.bind');
+ call('handoff.save',{goal:'本地检索',architecture:'倒排索引',reason:'离线',phase:'设计',plan:'验证检索',task:'选择索引',done:'验收码 '+randomUUID().slice(0,8),open:'分词方案待定',pause:'等待确认',next:'评估分词',parent:0,files:[]});
+ connect(project,'install');
+ call('note.save',{id:'',revision:0,title:'缓存策略',body:'选择按天淘汰。验证号 '+randomUUID().slice(0,8)});
+}
