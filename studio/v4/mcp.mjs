@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {assertLocalPath,check,contentHash,getSetting,now,openV4Db,safeText,sha,transaction,within} from './db.mjs';
 import {collectionPolicy,requireBoundProject} from './policy.mjs';
+import {getGuards} from './guards.mjs';
 import {modelScores,recommendTeam,recordRatingEvent,summarizeProjectRoles} from './scoring.mjs';
 
 export const MAX_MESSAGE=512*1024;
@@ -99,7 +100,13 @@ export function decidePreference(db,{id,status,text,reason=''}) {
   });
 }
 export function resume(db,args) {
-  const project=requireBoundProject(db,args.projectRoot);
+  const project=args.projectRoot==null?null:requireBoundProject(db,args.projectRoot);
+  const pendingPreferencesCount=db.prepare("SELECT count(*) n FROM preferences WHERE status='pending' AND (privacy_class='standard' OR (privacy_class='project_only' AND source_project=?))").get(project?.id??null).n;
+  const preferences=listPreferences(db,project?.id??null,{activeOnly:true});
+  const pending=args.includePending?{pendingPreferences:listPreferences(db,project?.id??null).filter(p=>p.status==='pending')}:{};
+  if(!project) return {project:null,latest:0,record:null,changed:[],gitChanged:false,
+    boundProjects:db.prepare('SELECT id,name,root_path,privacy_mode FROM projects WHERE root_path IS NOT NULL ORDER BY name,id').all(),
+    preferences,pendingPreferencesCount,...pending,guards:getGuards(db),roles:null};
   const latest=db.prepare('SELECT COALESCE(MAX(version),0) AS version FROM handoffs WHERE project_id=?').get(project.id).version;
   const version=args.version??latest;
   const record=db.prepare('SELECT * FROM handoffs WHERE project_id=? AND version=?').get(project.id,version)??null;
@@ -108,7 +115,7 @@ export function resume(db,args) {
   const current=fileHashes(project.root_path,previous.map(row=>row[0]));
   return {project,latest,record,changed:current.filter((row,i)=>row[1]!==previous[i][1]).map(row=>row[0]),
     gitChanged:record?contentHash(gitState(project.root_path))!==contentHash(JSON.parse(record.git_state_json??'null')):false,
-    preferences:listPreferences(db,project.id,{activeOnly:true}),roles:summarizeProjectRoles(db,project.id)};
+    preferences,pendingPreferencesCount,...pending,guards:getGuards(db,{projectDir:project.root_path}),roles:summarizeProjectRoles(db,project.id)};
 }
 export function saveNote(db,args) {
   const project=requireBoundProject(db,args.projectRoot);
@@ -179,17 +186,17 @@ export function callTool(db,name,args={},host) {
   }
 }
 const definitions={
-  studio_resume:{required:['projectRoot'],optional:['version']},
+  studio_resume:{required:[],optional:['projectRoot','version','includePending'],description:'Returns the handoff when projectRoot is provided, active personal preferences, pending preference count, and engineering guards (guards). Optionally include pending preferences.'},
   studio_handoff_save:{required:['projectRoot','parentVersion','goal'],optional:['architecture','done','openItems','nextStep','files','fromHost']},
   studio_notes:{required:['projectRoot'],optional:['query']},
   studio_note_save:{required:['projectRoot','revision','title','body'],optional:['id','deleted']},
   studio_models:{required:[],optional:['projectRoot','dimId','task','recommend']},
   studio_capture:{required:['projectRoot','eventId','modelId'],optional:['origin','effort','items','preferenceCandidate','observedAt','normalizeWeights','recentEligible']}
 };
-export const tools=Object.entries(definitions).map(([name,{required,optional}])=>({
-  name,description:name+' — explicit Studio operation on a previously bound project.',
+export const tools=Object.entries(definitions).map(([name,{required,optional,description}])=>({
+  name,description:description??name+' — explicit Studio operation on a previously bound project.',
   inputSchema:{type:'object',required,additionalProperties:false,properties:Object.fromEntries([...required,...optional].map(key=>[key,
-    ['version','parentVersion','revision'].includes(key)?{type:'integer'}:['deleted','recommend','normalizeWeights','recentEligible'].includes(key)?{type:'boolean'}:['files','items'].includes(key)?{type:'array'}:key==='preferenceCandidate'?{}:{type:'string'}]))}
+    ['version','parentVersion','revision'].includes(key)?{type:'integer'}:['deleted','recommend','normalizeWeights','recentEligible','includePending'].includes(key)?{type:'boolean'}:['files','items'].includes(key)?{type:'array'}:key==='preferenceCandidate'?{}:{type:'string'}]))}
 }));
 // Frame limits are enforced before parsing and oversized lines are discarded through LF.
 export async function serveLines(input,handler) {

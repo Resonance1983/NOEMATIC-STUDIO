@@ -1,7 +1,7 @@
 export type AppearanceMode = 'frost' | 'obsidian' | 'system';
 export type PrivacyMode = 'standard' | 'private' | 'silent';
 export type TeamMode = 'auto' | 'locked';
-export type NavKey = 'projects' | 'models' | 'preferences' | 'usage' | 'settings';
+export type NavKey = 'projects' | 'models' | 'preferences' | 'usage' | 'settings' | 'onboarding';
 export type RoleKey = 'manager' | 'architect' | 'frontend' | 'executor' | 'tester' | 'auditor';
 
 export interface HandoffItem {
@@ -37,6 +37,15 @@ export interface ProjectRolesSummary {
   unrecordedRoles: RoleKey[];
 }
 
+export interface ContractRoleMeta {
+  mode?: string;
+  model?: string;
+  cli?: string;
+  effort?: string;
+  hostModel?: string;
+  note?: string;
+}
+
 export interface ProjectView {
   id: string;
   name: string;
@@ -48,6 +57,7 @@ export interface ProjectView {
   savedPref: boolean;
   teamMode: TeamMode;
   lockedRoles: Record<string, string>;
+  contractRoles?: Record<string, ContractRoleMeta>;
   stage: string;
   lane: string;
   gitChanged: boolean;
@@ -122,6 +132,7 @@ export interface ModelView {
   overall: ScoreResult;
   byDim: Record<string, ScoreResult>;
   ratings: RatingEntry[];
+  usageStats?: { count: number; totalTokens: number };
 }
 
 export interface PendingPreference {
@@ -219,12 +230,55 @@ export interface ApiEndpointMeta {
   name: string;
   provider: string;
   endpoint: string;
+  model: string;
+  enabled: boolean;
   status: 'online' | 'down' | string;
+  hasKey: boolean;
+  maskedKey: string | null;
+  lastTestedAt: string | null;
+  lastTestOk: boolean | null;
+  lastTestMessage: string | null;
+  lastLatencyMs: number | null;
+}
+
+export interface ApiTestResult {
+  ok: boolean;
+  statusCode: number | null;
+  latencyMs: number;
+  message: string;
+  matchedModel: string | null;
+  availableModels?: string[];
+}
+
+export interface LocalSnippetsPreviewResult {
+  host: string;
+  filesScanned: number;
+  conversationsSampled?: number;
+  snippetCount: number;
+  redactedCount: number;
+  items: Array<{ text: string; redactions: string[] }>;
+}
+
+export interface HostDetection {
+  host: 'antigravity' | 'codex' | 'claude';
+  label: string;
+  entry: string;
+  installed: boolean;
+  connected: boolean;
+  conflict: boolean;
+  status: 'connected' | 'detected' | 'conflict' | 'not_installed';
+  configPath: string;
+  skillPath: string;
+  configExists: boolean;
+  skillExists: boolean;
+  cliFound: boolean;
+  usageHintDir: string | null;
 }
 
 export interface WorkspaceSettings {
   appearance: AppearanceMode;
   paused: boolean;
+  onboardingDismissed: boolean;
   weights: { authority: number; recent: number; history: number };
   effortWeights: { High: number; Medium: number; Low: number; unknown: number };
   apis: {
@@ -280,9 +334,11 @@ export interface UsagePreviewResult {
   scannedFiles: number;
   skippedFiles: number;
   itemCount: number;
+  historyCount?: number;
+  taskCount?: number;
   skippedDuplicates: number;
   totalTokens: number;
-  items: Array<{ label: string; tokens: number; observedAt: string; dedupeKey: string }>;
+  items: Array<{ label: string; source?: string; tokens: number; observedAt: string; dedupeKey: string }>;
 }
 
 export interface ExtractPreviewResult {

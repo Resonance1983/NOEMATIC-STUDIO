@@ -12,9 +12,10 @@ import {getSetting,migrateFromS2,openV4Db,setSetting,sha,verifyPrivateHome,withI
 import {bindProject,checkGitAction,checkWriteBoundary,evaluatePolicy,resolveProjectIdentity,setProjectPrivacy} from './policy.mjs';
 import {computeModelScore,recordRatingEvent,recommendTeam,revokeRatingEvent,summarizeProjectRoles} from './scoring.mjs';
 import {callTool,decidePreference} from './mcp.mjs';
-import {applyConnection,previewConnection,uninstallConnection,verifyConnection} from './global-connect.mjs';
+import {applyConnection,previewConnection,uninstallConnection,verifyConnection,detectHostEnvironment,detectAllHosts} from './global-connect.mjs';
+import {maskApiKey,getSecretStatus,getApiKey,setApiKey,clearApiKey,testApiEndpoint,validateApiEndpoint,createLiveExtractorTransport} from './secrets.mjs';
 import {arbiterStatus,enqueueJob,submitOrEnqueue,drainQueue,purgeQueue,decryptQueuePayloadForTest} from './arbiter.mjs';
-import {redactText,previewUsageImport,importUsageBatch,previewExtraction,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
+import {redactText,previewUsageImport,importUsageBatch,previewExtraction,previewLocalSnippets,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
 import {createDispatcher} from './daemon.mjs';
 import {setGuards} from './guards.mjs';
 
@@ -94,7 +95,7 @@ try {
   });
   await test('explicit binding, worktree identity and privacy propagation',()=>{
     code(()=>tool('studio_resume',{projectRoot:root}),'UNBOUND_PROJECT');
-    code(()=>tool('studio_resume',{}),'UNBOUND_PROJECT');
+    assert.deepEqual(tool('studio_resume',{}).boundProjects,[]);
     code(()=>bindProject(db,root),'BIND_CONFIRMATION_REQUIRED');
     project=bindProject(db,root,{confirm:true});
     second=bindProject(db,other,{confirm:true});
@@ -493,6 +494,7 @@ try {
     fs.writeFileSync(path.join(sourceDir,'v2.jsonl'),JSON.stringify({version:2,input_tokens:20,output_tokens:30,created_at:timestamp,model:'model-two'})+'\n'+JSON.stringify({body:'not metadata'}));
     const args={host,sourceDir};
     const preview=previewUsageImport(db,args);assert.equal(preview.itemCount,2);assert.equal(preview.totalTokens,60);assert(!JSON.stringify(preview).includes('private synthetic body'));
+    assert.equal(preview.historyCount,2);assert.equal(preview.taskCount,0);assert(preview.items.every(item=>item.source==='history'));
     code(()=>previewUsageImport(db,{host,sourceDir:home}),'UNSAFE_PATH');
     code(()=>importUsageBatch(db,args),'CONFIRMATION_REQUIRED');
     const batch=importUsageBatch(db,{...args,confirm:true});assert.equal(batch.inserted,2);
@@ -500,6 +502,55 @@ try {
     assert.equal(revertImportBatch(db,{batchId:batch.batchId,confirm:true}).removedUsage,2);
     assert.equal(listImportBatches(db).find(b=>b.id===batch.batchId).status,'reverted');
     code(()=>revertImportBatch(db,{batchId:batch.batchId,confirm:true}),'ALREADY_REVERTED');
+  });
+  await test('v4.7 Codex token deltas and bounded redacted local snippet preview',()=>{
+    const sourceDir=path.join(lab,'codex-synthetic'),folder=path.join(sourceDir,'2026','12','21');
+    fs.mkdirSync(folder,{recursive:true});
+    const token=(timestamp,last,total)=>({type:'event_msg',timestamp,payload:{type:'token_count',info:{last_token_usage:last,total_token_usage:total}}});
+    const rollout=path.join(folder,'rollout-fixture.jsonl');
+    fs.writeFileSync(rollout,[
+      token('2026-12-21T00:00:00Z',{total_tokens:30},{total_tokens:30}),
+      token('2026-12-21T00:01:00Z',{input_tokens:20,output_tokens:10},{total_tokens:60}),
+      {type:'event_msg',payload:{type:'token_count',info:null}},
+      {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'Please fix sk-synthetic-key fixture@example.invalid'}]}},
+      {type:'event_msg',payload:{type:'user_message',message:'Please fix sk-synthetic-key fixture@example.invalid'}},
+      {type:'response_item',payload:{type:'message',role:'assistant',content:[{type:'output_text',text:'assistant dump'}]}},
+      {type:'response_item',payload:{type:'function_call_output',output:'tool dump'}},
+      {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'<environment_context>ignore me</environment_context>'}]}},
+      {type:'user',message:{role:'user',content:[{type:'text',text:'<system-reminder>ignore me</system-reminder>'},{type:'tool_result',content:'tool dump'}]}},
+      {type:'event_msg',payload:{type:'user_message',message:'Synthetic user message '+ 'x'.repeat(440)+' Bearer hidden-token'}},
+      {type:'summary',summary:'Synthetic generated summary must be filtered'}
+    ].map(row=>JSON.stringify(row)).join('\n'));
+    const args={host:'codex',sourceDir};
+    const usage=previewUsageImport(db,args);
+    assert.equal(usage.itemCount,1);assert.equal(usage.totalTokens,60);
+    assert.equal(usage.historyCount,1);assert.equal(usage.taskCount,0);
+    assert.match(usage.items[0].label,/^Please fix \[REDACTED:api_key\].* \(2 轮\)$/);
+    assert.equal(usage.items[0].observedAt,'2026-12-21T00:01:00.000Z');
+    const batch=importUsageBatch(db,{...args,confirm:true});assert.equal(batch.inserted,1);
+    assert.equal(importUsageBatch(db,{...args,confirm:true}).skippedDuplicates,1);
+    revertImportBatch(db,{batchId:batch.batchId,confirm:true});
+    const before=count('import_batches'),preview=previewLocalSnippets(db,args);
+    assert.equal(preview.filesScanned,1);assert.equal(preview.conversationsSampled,1);assert.equal(preview.snippetCount,2);assert.equal(preview.redactedCount,2);
+    assert(preview.items.every(item=>item.text.startsWith('[Codex] ')&&item.model===null));
+    assert(preview.items.every(item=>item.text.length<=400));
+    const serialized=JSON.stringify(preview);
+    for(const sensitive of ['sk-synthetic-key','fixture@example.invalid','hidden-token','assistant dump','tool dump','ignore me','generated summary']) assert(!serialized.includes(sensitive));
+    assert.deepEqual(createDispatcher(db)('coldstart.preview_local_snippets',args),preview);
+    assert.equal(count('import_batches'),before);
+    code(()=>previewLocalSnippets(db,{...args,sourceDir:home}),'UNSAFE_PATH');
+    code(()=>previewLocalSnippets(db,{...args,sourceDir:lab}),'UNSAFE_PATH');
+    code(()=>previewLocalSnippets(db,{...args,host:'unknown'}),'UNSUPPORTED_HOST');
+    assert.equal(previewLocalSnippets(db,{...args,limit:1}).snippetCount,1);
+    for(let i=0;i<27;i++) {
+      const file=path.join(sourceDir,`older-${i}.json`);
+      fs.writeFileSync(file,JSON.stringify({role:'user',content:'older fixture '+i}));
+      fs.utimesSync(file,new Date(1000*i),new Date(1000*i));
+    }
+    fs.writeFileSync(path.join(sourceDir,'oversized.json'),'x'.repeat(2*1024*1024+1));
+    code(()=>previewLocalSnippets(db,{...args,limit:61}),'INVALID_INPUT');
+    const capped=previewLocalSnippets(db,{...args,limit:60});
+    assert.equal(capped.filesScanned,28);assert.equal(capped.snippetCount,29);assert.equal(capped.conversationsSampled,28);
   });
   await test('Phase 3 redacted extraction, history-only ratings, deferred delivery and batch rollback',async()=>{
     setProjectPrivacy(db,project.id,{privacyMode:'private'});
@@ -562,6 +613,364 @@ try {
     assert(replies.every(reply=>reply.ok));assert.equal(replies[1].result.failed,1);
     assert.equal(replies[2].result.arbiter.queued,1);assert.deepEqual(replies[2].result.importBatches,replies[3].result);
     assert.equal(replies[4].result.removed,1);
+  });
+  await test('v4.6 secret vault encrypts both channels and survives reopening',()=>{
+    const vaultHome=path.join(lab,'vault-private'),key='sk-synthetic-vault-fixture-1234';
+    const vault=openV4Db(vaultHome);
+    try {
+      assert.deepEqual(getSecretStatus(vault),{primary:{hasKey:false,masked:null},privateBackup:{hasKey:false,masked:null}});
+      assert.equal(maskApiKey('short'),'••••');assert.equal(maskApiKey(''),null);
+      assert.deepEqual(setApiKey(vault,'primary',' '+key+' '),{hasKey:true,masked:'sk-s••••1234'});
+      setApiKey(vault,'privateBackup','backup-fixture-key');
+      const status=getSecretStatus(vault);
+      assert.equal(status.primary.hasKey,true);assert.equal(status.primary.masked,'sk-s••••1234');
+      assert(!JSON.stringify(status).includes(key));
+      assert.equal(getApiKey(vault,'primary'),key);
+      const ciphertext=fs.readFileSync(path.join(vaultHome,'secrets.dpapi'));
+      assert(!ciphertext.includes(Buffer.from(key)));assert(!ciphertext.includes(Buffer.from('backup-fixture-key')));
+      code(()=>setApiKey(vault,'primary','  '),'INVALID_API_KEY');
+      code(()=>setApiKey(vault,'primary','x'.repeat(513)),'INVALID_API_KEY');
+      code(()=>setApiKey(vault,'primary','bad\nkey'),'INVALID_API_KEY');
+      code(()=>getApiKey(vault,'other'),'INVALID_CHANNEL');
+      const reopened=openV4Db(vaultHome);
+      try {
+        assert.equal(reopened.prepare('PRAGMA user_version').get().user_version,1);
+        assert.equal(getApiKey(reopened,'primary'),key);
+        assert.deepEqual(clearApiKey(reopened,'primary'),{hasKey:false,masked:null});
+        assert.equal(getApiKey(reopened,'primary'),null);
+        assert.equal(getApiKey(reopened,'privateBackup'),'backup-fixture-key');
+        clearApiKey(reopened,'privateBackup');
+        assert.equal(getSecretStatus(reopened).privateBackup.hasKey,false);
+        assert.equal(verifyPrivateHome(vaultHome),vaultHome);
+      } finally {reopened.close();}
+    } finally {vault.close();}
+  });
+  await test('v4.6 API settings, key lifecycle, test RPC, and onboarding persistence',async()=>{
+    const apiHome=path.join(lab,'api-private'),apiDb=openV4Db(apiHome),key='synthetic-api-key-5678';
+    const calls=[];
+    let mode='ok';
+    const fetchFn=async(url,options)=>{
+      calls.push({url,...options});
+      if(mode==='auth') return new Response(null,{status:401});
+      if(mode==='fallback'&&options.method==='GET') return new Response(null,{status:404});
+      return new Response(JSON.stringify({data:[{id:'fixture-model'}]}),{status:200});
+    };
+    try {
+      const dispatch=createDispatcher(apiDb,{fetchFn});
+      const current=()=>dispatch('settings.set');
+      const rev=()=>getSetting(apiDb,'endpointRev');
+      assert.equal(current().onboardingDismissed,false);
+      assert.equal(current().apis.primary.hasKey,false);
+      code(()=>dispatch('apis.toggle',{channel:'primary',enabled:true}),'ENDPOINT_REQUIRED');
+      code(()=>dispatch('apis.save',{channel:'unknown'}),'INVALID_CHANNEL');
+      code(()=>dispatch('apis.save',{channel:'primary',endpoint:'https://u:p@example.invalid/v1'}),'INVALID_APIS');
+      code(()=>dispatch('apis.save',{channel:'primary',endpoint:'https://example.invalid/v1?q=x'}),'INVALID_APIS');
+      code(()=>dispatch('apis.save',{channel:'primary',model:'Bearer secret'}),'SENSITIVE_TEXT');
+      const initialRev=rev();
+      const saved=dispatch('apis.save',{channel:'primary',provider:'OpenAI',endpoint:'https://example.invalid/v1/chat/completions/',model:'fixture-model',apiKey:key});
+      assert.equal(saved.apis.primary.endpoint,'https://example.invalid/v1');
+      assert.equal(saved.apis.primary.enabled,true);assert.equal(saved.apis.primary.status,'online');
+      assert.equal(saved.apis.primary.hasKey,true);assert.equal(saved.apis.primary.maskedKey,'synt••••5678');
+      assert.equal(rev(),initialRev+1);assert(!JSON.stringify(saved).includes(key));
+      assert(!JSON.stringify(getSetting(apiDb,'apis')).includes(key));
+      assert(!Object.hasOwn(getSetting(apiDb,'apis').primary,'maskedKey'));
+      assert.equal(calls.length,0);
+      const disabled=dispatch('apis.toggle',{channel:'primary',enabled:false});
+      assert.equal(disabled.apis.primary.enabled,false);assert.equal(disabled.apis.primary.status,'down');assert.equal(rev(),initialRev+2);
+      assert.equal(dispatch('apis.toggle',{channel:'primary',enabled:true}).apis.primary.status,'online');
+      const beforeTestRev=rev();
+      const result=await dispatch('apis.test',{channel:'primary'});
+      assert.equal(result.ok,true);assert.equal(result.matchedModel,'fixture-model');assert.equal(result.statusCode,200);
+      assert.deepEqual(result.availableModels,['fixture-model']);
+      assert.equal(calls[0].url,'https://example.invalid/v1/models');assert.equal(calls[0].headers.authorization,'Bearer '+key);
+      const tested=current().apis.primary;
+      assert.equal(tested.lastTestOk,true);assert.equal(tested.lastTestMessage,result.message);assert.equal(tested.lastLatencyMs,result.latencyMs);assert(tested.lastTestedAt);
+      assert.equal(rev(),beforeTestRev);
+      mode='auth';
+      const auth=await dispatch('apis.test',{channel:'primary',endpoint:'https://other.invalid/v1',apiKey:'override-key',saveResult:false});
+      assert.equal(auth.ok,false);assert.equal(auth.statusCode,401);assert.equal(current().apis.primary.lastTestOk,true);
+      assert.equal(calls.at(-1).headers.authorization,'Bearer override-key');
+      assert.equal(getApiKey(apiDb,'primary'),key);
+      await dispatch('apis.test',{channel:'primary',saveResult:false});
+      assert.equal(current().apis.primary.lastTestOk,false);
+      mode='fallback';
+      assert.equal((await dispatch('apis.test',{channel:'primary'})).ok,true);
+      assert.equal(calls.at(-1).url,'https://example.invalid/v1/chat/completions');
+      assert.equal(JSON.parse(calls.at(-1).body).max_tokens,1);
+      const beforeClear=rev();
+      const cleared=dispatch('apis.save',{channel:'primary',clearKey:true,enabled:false});
+      assert.equal(cleared.apis.primary.hasKey,false);assert.equal(cleared.apis.primary.maskedKey,null);assert.equal(rev(),beforeClear+1);
+      setSetting(apiDb,'apis',{primary:{status:'online',endpoint:'https://legacy.invalid/v1'}});
+      assert.equal(current().apis.primary.enabled,true);
+      assert.equal(dispatch('settings.set',{apis:{primary:{status:'down'}}}).apis.primary.enabled,false);
+      assert.equal(dispatch('settings.set',{apis:{primary:{enabled:true,model:'legacy-model'}}}).apis.primary.status,'online');
+      assert.equal(dispatch('settings.set',{onboardingDismissed:true}).onboardingDismissed,true);
+      code(()=>dispatch('settings.set',{onboardingDismissed:'true'}),'INVALID_INPUT');
+      const reopened=openV4Db(apiHome);
+      try {assert.equal(createDispatcher(reopened)('settings.set').onboardingDismissed,true);}
+      finally {reopened.close();}
+      assert.equal(dispatch('settings.set',{onboardingDismissed:false}).onboardingDismissed,false);
+    } finally {apiDb.close();}
+  });
+  await test('v4.6 connectivity probes support compatible and Anthropic endpoints offline',async()=>{
+    const calls=[],config={endpoint:'https://fixture.invalid/v1/',model:'fixture-model',apiKey:'fixture-secret'};
+    const probe=(statuses,overrides={})=>{
+      let index=0;
+      return testApiEndpoint({...config,...overrides},{fetchFn:async(url,options)=>{
+        calls.push({url,...options});
+        const status=statuses[index++];
+        return new Response(status===200?JSON.stringify({data:[{id:'fixture-model'}]}):null,{status});
+      }});
+    };
+    assert.equal((await probe([200])).matchedModel,'fixture-model');
+    assert.equal((await probe([200],{model:''})).message,'已连通 · 拉取到 1 个可用模型');
+    assert.equal((await probe([200],{model:'absent'})).matchedModel,'fixture-model');
+    const auth=await probe([401]);assert.equal(auth.ok,false);assert.equal(auth.statusCode,401);assert(!JSON.stringify(auth).includes(config.apiKey));
+    const fallback=await probe([404,200]);assert.equal(fallback.matchedModel,'fixture-model');
+    assert.equal(calls.at(-1).url,'https://fixture.invalid/v1/chat/completions');
+    assert.deepEqual(JSON.parse(calls.at(-1).body),{model:'fixture-model',max_tokens:1,messages:[{role:'user',content:'ping'}]});
+    const anthropic=await probe([405,200],{provider:'Anthropic',model:''});
+    assert.equal(anthropic.ok,true);assert.equal(calls.at(-1).url,'https://fixture.invalid/v1/messages');
+    assert.equal(calls.at(-1).headers['x-api-key'],config.apiKey);assert.equal(calls.at(-1).headers['anthropic-version'],'2023-06-01');
+    assert.deepEqual(JSON.parse(calls.at(-1).body),{model:'claude-3-5-haiku-latest',max_tokens:1,messages:[{role:'user',content:'ping'}]});
+    assert.equal((await probe([404,500])).statusCode,500);
+    const offline=await testApiEndpoint(config,{fetchFn:async()=>{throw new Error(config.apiKey);}});
+    assert.equal(offline.statusCode,null);assert.equal(offline.message,'无法访问端点');
+    for(const endpoint of ['file:///tmp/fixture','https://user:pass@fixture.invalid','https://fixture.invalid?x=1','https://fixture.invalid#hash']) {
+      await assert.rejects(testApiEndpoint({...config,endpoint},{fetchFn:()=>assert.fail('unexpected fetch')}),{studioCode:'INVALID_ENDPOINT'});
+    }
+  });
+  await test('v4.7 normalizes pasted API URLs, discovers models and sanitizes provider errors',async()=>{
+    for(const operation of ['/chat/completions','/completions','/messages','/MODELS/']) {
+      assert.equal(validateApiEndpoint(' https://fixture.invalid/v1'+operation+' '),'https://fixture.invalid/v1');
+      assert.equal(validateApiEndpoint('https://fixture.invalid'+operation),'https://fixture.invalid');
+    }
+    assert.equal(validateApiEndpoint('https://models'),'https://models');
+    const calls=[],config={endpoint:'https://fixture.invalid/chat/completions',model:'fixture-b',apiKey:'custom-secret'};
+    const result=await testApiEndpoint(config,{fetchFn:async(url,options)=>{
+      calls.push(url);assert.equal(options.redirect,'error');assert.equal(options.headers.authorization,'Bearer custom-secret');
+      return calls.length===1?new Response(null,{status:404}):new Response(JSON.stringify({data:[{id:' fixture-a '},{id:'fixture-a'},{id:'fixture-b'},{id:1},null,{id:''}]}));
+    }});
+    assert.deepEqual(calls,['https://fixture.invalid/models','https://fixture.invalid/v1/models']);
+    assert.deepEqual(result.availableModels,['fixture-a','fixture-b']);assert.equal(result.matchedModel,'fixture-b');
+    assert.equal(result.message,'已连通 · 模型 fixture-b 可用（共 2 个模型）');
+    for(const status of [401,402]) {
+      const failed=await testApiEndpoint(config,{fetchFn:async()=>new Response(JSON.stringify({error:{message:'Provider error\n sk-synthetic-secret Bearer another-secret custom-secret'}}),{status})});
+      assert.equal(failed.ok,false);assert.equal(failed.statusCode,status);assert.deepEqual(failed.availableModels,[]);
+      assert(failed.message.includes('Provider error'));assert(!/[\n\r]|sk-synthetic-secret|another-secret|custom-secret/.test(failed.message));
+    }
+    const empty=await testApiEndpoint(config,{fetchFn:async()=>new Response('{}')});
+    assert.equal(empty.matchedModel,config.model);assert.deepEqual(empty.availableModels,[]);
+    const fallbackCalls=[];
+    const fallback=await testApiEndpoint({...config,model:''},{fetchFn:async(url,options)=>{
+      fallbackCalls.push({url,options});return new Response(null,{status:options.method==='GET'?404:200});
+    }});
+    assert.equal(fallback.ok,true);assert.deepEqual(fallback.availableModels,[]);
+    assert.equal(fallbackCalls.at(-1).url,'https://fixture.invalid/chat/completions');
+    assert.equal(JSON.parse(fallbackCalls.at(-1).options.body).model,'deepseek-flash');
+    for(const [error,message] of [[new DOMException('secret','TimeoutError'),'连接超时（请检查网络或代理设置）'],[new Error('secret',{cause:{code:'ENOTFOUND'}}),'域名无法解析'],[new Error('secret',{cause:{code:'ECONNREFUSED'}}),'连接被拒绝'],[new Error('secret',{cause:{code:'CERT_HAS_EXPIRED'}}),'TLS 证书校验失败']]) {
+      const failed=await testApiEndpoint(config,{fetchFn:async()=>{throw error;}});
+      assert.equal(failed.message,message);assert.deepEqual(failed.availableModels,[]);
+    }
+  });
+  await test('v4.6 read-only host detection and connection quota synchronization',()=>{
+    const userHome=path.join(lab,'synthetic-user'),otherHome=path.join(lab,'ignored-user');
+    fs.mkdirSync(userHome);fs.mkdirSync(otherHome);
+    const options={userHome,homeDir:home};
+    const initial=detectAllHosts(options).hosts;
+    assert.deepEqual(initial.map(h=>h.status),['not_installed','not_installed','not_installed']);
+    assert.deepEqual(fs.readdirSync(userHome),[]);
+    const homeVar=process.platform==='win32'?'USERPROFILE':'HOME',previousHome=process.env[homeVar];
+    process.env[homeVar]=userHome;
+    try {
+      assert.equal(os.homedir(),userHome);
+      const dispatch=createDispatcher(db);
+      for(const host of initial) {
+        const {configPath,skillPath}=host,targetPaths={configPath,skillPath};
+        const hostDir=host.host==='claude'?path.join(userHome,'.claude'):path.dirname(configPath);
+        fs.mkdirSync(hostDir,{recursive:true});
+        assert.equal(detectHostEnvironment(host.host,options).status,'detected');
+        assert.equal(dispatch('connect.detect',{host:host.host,userHome:otherHome}).hosts[0].configPath,configPath);
+        const preview=dispatch('connect.preview',{host:host.host,targetPaths});
+        assert.equal(preview.state,'previewed');
+        assert.equal(dispatch('connect.apply',{previewId:preview.previewId,confirm:true}).state,'installed');
+        const detected=detectHostEnvironment(host.host,options);
+        assert.equal(detected.status,'connected');assert.equal(detected.configExists,true);assert.equal(detected.skillExists,true);
+        assert.equal(detected.connected,true);assert.equal(detected.cliFound,true);
+        const quota=()=>dispatch('quotas.list').find(q=>q.host===host.label);
+        assert.equal(quota().connected,true);assert.equal(quota().billingKind,'unknown');assert.equal(quota().left5h,null);
+        dispatch('quotas.upsert',{host:host.label,connected:true,billingKind:'subscription',left5h:42});
+        const repeat=dispatch('connect.preview',{host:host.host,targetPaths});
+        dispatch('connect.apply',{previewId:repeat.previewId,confirm:true});
+        assert.equal(quota().left5h,42);assert.equal(quota().billingKind,'subscription');
+        if(host.host==='antigravity') dispatch('quotas.upsert',{host:'Antigravity · Claude',connected:true,left5h:60});
+        assert.equal(dispatch('connect.uninstall',{host:host.host,targetPaths,confirm:true}).state,'unlinked');
+        assert.equal(quota().connected,false);assert.equal(quota().left5h,42);
+        assert.equal(detectHostEnvironment(host.host,options).status,'detected');
+        fs.writeFileSync(configPath,'malformed fixture');
+        assert.equal(detectHostEnvironment(host.host,options).status,'conflict');
+        assert.equal(fs.readFileSync(configPath,'utf8'),'malformed fixture');
+      }
+      assert.equal(dispatch('quotas.list').find(q=>q.host==='Antigravity · Claude').connected,false);
+      const sessions=path.join(userHome,'.codex','sessions');fs.mkdirSync(sessions);
+      assert.equal(detectHostEnvironment('codex',options).usageHintDir,sessions);
+      assert.equal(dispatch('connect.detect').hosts.length,3);
+      assert.deepEqual(fs.readdirSync(otherHome),[]);
+    } finally {
+      if(previousHome===undefined) delete process.env[homeVar];else process.env[homeVar]=previousHome;
+    }
+  });
+  await test('v4.8 Antigravity brain transcripts: usage, human requests and redaction',()=>{
+    const userHome=path.join(lab,'agy-user'),sourceDir=path.join(userHome,'.gemini','antigravity','brain');
+    const folder=path.join(sourceDir,'fixture-id','.system_generated','logs');
+    fs.mkdirSync(folder,{recursive:true});
+    fs.mkdirSync(path.join(userHome,'.gemini','antigravity','conversations'));
+    assert.equal(detectHostEnvironment('antigravity',{userHome,homeDir:home}).usageHintDir,sourceDir);
+    const at='2026-12-21T00:00:00Z';
+    const planner=(input_tokens,output_tokens,model,created_at=at)=>({type:'PLANNER_RESPONSE',input_tokens,output_tokens,model,created_at,content:'Synthetic assistant output'});
+    const user=content=>({type:'USER_INPUT',content});
+    fs.writeFileSync(path.join(folder,'transcript.jsonl'),[
+      planner(12,8,' gemini-4-neon-high '),planner(-1,5,'gemini-4-neon-high'),planner(7,'9',null),
+      planner(0,0,'zero'),planner(1,2,'invalid-date','not a date'),
+      user('<CONTEXT_SUMMARY>context</CONTEXT_SUMMARY><USER_REQUEST>Prefer concise replies: fixture@example.invalid</USER_REQUEST>'),
+      user('# Phase 4 automated instructions'),user('<USER_REQUEST>## Hard Boundaries\nAutomated brief</USER_REQUEST>'),
+      user('short'),user('x'.repeat(1201)),user(Array(11).fill('log line').join('\n')),
+      {type:'OTHER',role:'user',content:'Synthetic non-user record'}
+    ].map(row=>JSON.stringify(row)).join('\n'));
+    const args={host:'antigravity',sourceDir},preview=previewUsageImport(db,args);
+    assert.equal(preview.scannedFiles,1);assert.equal(preview.itemCount,1);assert.equal(preview.totalTokens,32);
+    assert.equal(preview.historyCount,1);assert.equal(preview.taskCount,0);
+    assert.deepEqual(preview.items.map(item=>[item.label,item.tokens,item.source]),[['gemini-4-neon-high · Prefer concise replies: [REDACTED:email] (3 轮)',32,'history']]);
+    const batch=importUsageBatch(db,{...args,confirm:true});assert.equal(batch.inserted,1);
+    assert.equal(importUsageBatch(db,{...args,confirm:true}).skippedDuplicates,1);
+    const snippets=previewLocalSnippets(db,args);
+    assert.deepEqual(snippets.items,[{text:'[Antigravity · gemini-4-neon-high] Prefer concise replies: [REDACTED:email]',redactions:['email'],model:'gemini-4-neon-high'}]);
+    const model=createDispatcher(db)('workspace.snapshot').models.find(m=>m.id==='gemini-4-neon-high');
+    assert.equal(model.host,'Antigravity');assert.deepEqual(model.usageStats,{count:1,totalTokens:32});
+    revertImportBatch(db,{batchId:batch.batchId,confirm:true});
+  });
+  await test('v4.8 newest-first depth-four usage and Codex models discovered from history',()=>{
+    const sourceDir=path.join(lab,'model-history'),folder=path.join(sourceDir,'2026','12','21','nested');
+    fs.mkdirSync(folder,{recursive:true});
+    const at='2026-12-21T00:00:00Z';
+    for(let i=0;i<200;i++) {
+      const file=path.join(sourceDir,`older-${String(i).padStart(3,'0')}.json`);
+      fs.writeFileSync(file,JSON.stringify({tokens:1,timestamp:at,label:'legacy fixture'}));
+      fs.utimesSync(file,new Date(1000*i),new Date(1000*i));
+    }
+    const token=(last,total)=>({type:'event_msg',timestamp:at,payload:{type:'token_count',info:{last_token_usage:last,total_token_usage:{total_tokens:total}}}});
+    const context=model=>({type:'turn_context',payload:{model}});
+    const user=message=>({type:'event_msg',payload:{type:'user_message',message}});
+    const file=path.join(folder,'rollout-12-21.jsonl');
+    fs.writeFileSync(file,[context(' gpt-6.2-sol '),token({total_tokens:10},10),context(' '),token({total_tokens:15},25),context('gpt-6.3-astra'),token(null,21),
+      user('Always show concise evidence'),...['# Phase 2 automated brief','## Hard Boundaries automated brief','# v4.8 implementation brief','Working directory: synthetic','Role: executor','You are the independent read-only auditor','<SYSTEM_MESSAGE>hidden','<CONTEXT_SUMMARY>hidden','/compact context'].map(user)
+    ].map(row=>JSON.stringify(row)).join('\n'));
+    const args={host:'codex',sourceDir},preview=previewUsageImport(db,args);
+    assert.equal(preview.scannedFiles,200);assert.equal(preview.itemCount,200);assert.equal(preview.totalTokens,224);
+    assert.deepEqual(preview.items.slice(0,2).map(item=>[item.label,item.tokens]),[['gpt-6.2-sol · Always show concise evidence (2 轮)',25],['legacy fixture',1]]);
+    assert.deepEqual(previewLocalSnippets(db,args).items.map(item=>item.text),['[Codex · gpt-6.2-sol] Always show concise evidence']);
+    const batch=importUsageBatch(db,{...args,confirm:true});assert.equal(batch.inserted,200);
+    assert.equal(importUsageBatch(db,{...args,confirm:true}).inserted,0);
+    const dispatch=createDispatcher(db),models=dispatch('workspace.snapshot').models;
+    const model=models.find(m=>m.id==='gpt-6.2-sol');assert.equal(model.host,'Codex');assert.deepEqual(model.usageStats,{count:1,totalTokens:25});
+    assert.deepEqual(models.find(m=>m.id==='auth-only').usageStats,{count:0,totalTokens:0});
+    revertImportBatch(db,{batchId:batch.batchId,confirm:true});
+  });
+  await test('v4.9 conversation sources are persisted and cumulative-only rollouts use their maximum',()=>{
+    const at='2026-12-21T00:00:00Z',later='2026-12-21T01:00:00Z';
+    for(const host of ['antigravity','codex']) {
+      const sourceDir=path.join(lab,'conversation-sources-'+host);
+      const user=message=>host==='antigravity'?{type:'USER_INPUT',content:`<USER_REQUEST>${message}</USER_REQUEST>`}:{type:'event_msg',payload:{type:'user_message',message}};
+      const usage=(tokens,timestamp)=>host==='antigravity'?{type:'PLANNER_RESPONSE',model:'fixture-model',input_tokens:tokens,created_at:timestamp}:
+        {type:'event_msg',timestamp,payload:{type:'token_count',info:{total_token_usage:{total_tokens:tokens}}}};
+      for(const [name,prompt] of [['task','# v4.9 delegated brief for sk-synthetic-secret'],['chat','/grill-me Please prefer concise feedback']]) {
+        const folder=path.join(sourceDir,name);fs.mkdirSync(folder,{recursive:true});
+        const file=path.join(folder,host==='antigravity'?'transcript.jsonl':`rollout-${name}.jsonl`);
+        fs.writeFileSync(file,[user(' '),user(prompt),user('# Phase 2 follow-up'),{type:'turn_context',payload:{model:'fixture-model'}},usage(30,later),usage(20,at)].map(row=>JSON.stringify(row)).join('\n'));
+      }
+      const args={host,sourceDir},preview=previewUsageImport(db,args);
+      assert.equal(preview.itemCount,2);assert.equal(preview.historyCount,1);assert.equal(preview.taskCount,1);
+      const task=preview.items.find(i=>i.source==='task'),chat=preview.items.find(i=>i.source==='history');
+      assert.match(task.label,/^fixture-model · v4\.9 delegated brief for \[REDACTED:api_key\] \(2 轮\)$/);
+      assert.equal(chat.label,'fixture-model · Please prefer concise feedback (2 轮)');
+      assert.equal(task.tokens,host==='antigravity'?50:30);assert.equal(chat.observedAt,new Date(later).toISOString());
+      const batch=importUsageBatch(db,{...args,confirm:true});
+      assert.equal(batch.historyCount,1);assert.equal(batch.taskCount,1);assert.equal(batch.inserted,2);
+      assert.deepEqual(db.prepare('SELECT source FROM usage_entries WHERE batch_id=? ORDER BY source').all(batch.batchId).map(r=>r.source),['history','task']);
+      assert.equal(importUsageBatch(db,{...args,confirm:true}).skippedDuplicates,2);
+      revertImportBatch(db,{batchId:batch.batchId,confirm:true});
+    }
+  });
+  await test('v4.9 balanced snippet sampling pairs high-signal turns with each conversation model',()=>{
+    const at='2026-12-21T00:00:00Z';
+    for(const host of ['antigravity','codex']) {
+      const sourceDir=path.join(lab,'balanced-'+host),hostLabel=host==='antigravity'?'Antigravity':'Codex';
+      for(let i=0;i<12;i++) {
+        const folder=host==='antigravity'?path.join(sourceDir,`conversation-${i}`,'.system_generated','logs'):path.join(sourceDir,`project-${i%3}`,`conversation-${i}`);
+        fs.mkdirSync(folder,{recursive:true});
+        const model=`fixture-model-${i}`;
+        const context=id=>host==='antigravity'?{type:'PLANNER_RESPONSE',model:id,input_tokens:1,created_at:at}:{type:'turn_context',payload:{model:id}};
+        const user=message=>host==='antigravity'?{type:'USER_INPUT',content:`<USER_REQUEST>${message}</USER_REQUEST>`}:{type:'event_msg',payload:{type:'user_message',message}};
+        const rows=[context(model),context(model),context('minor-model'),user(`Prefer concise feedback for fixture${i}@example.invalid`),user(`Avoid unnecessary layout changes in fixture ${i}`),user(`Neutral synthetic command ${i}`),user('继续'),user('You are a synthetic subagent; follow this brief'),user('# Phase 4 automated brief')];
+        fs.writeFileSync(path.join(folder,host==='antigravity'?'transcript.jsonl':`rollout-${i}.jsonl`),rows.map(row=>JSON.stringify(row)).join('\n'));
+      }
+      const args={host,sourceDir},preview=previewLocalSnippets(db,args);
+      assert.equal(preview.filesScanned,12);assert.equal(preview.conversationsSampled,12);assert.equal(preview.snippetCount,24);
+      assert.equal(preview.redactedCount,12);
+      assert.equal(new Set(preview.items.slice(0,12).map(item=>item.model)).size,12);
+      for(let i=0;i<12;i++) {
+        const model=`fixture-model-${i}`,items=preview.items.filter(item=>item.model===model);
+        assert.equal(items.length,2);assert(items.every(item=>item.text.startsWith(`[${hostLabel} · ${model}] `)));
+        assert(items.some(item=>item.text.includes('[REDACTED:email]')));assert(items.some(item=>item.text.includes('Avoid unnecessary layout changes')));
+      }
+      const small=previewLocalSnippets(db,{...args,limit:4});assert.equal(small.conversationsSampled,4);assert.equal(small.snippetCount,4);
+    }
+  });
+  await test('v4.8 global MCP resume returns only globally visible preferences and guards',()=>{
+    const at='2026-12-21T00:00:00Z';
+    const insert=db.prepare('INSERT INTO preferences(id,status,privacy_class,category,text,source_project,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)');
+    for(const status of ['active','pending']) {
+      insert.run('global-'+status,status,'standard','workflow','global fixture',null,at,at);
+      insert.run('scoped-'+status,status,'project_only','workflow','private fixture',project.id,at,at);
+    }
+    const rpc=(id,name,args)=>({jsonrpc:'2.0',id,method:'tools/call',params:{name,arguments:args}});
+    const replies=runProtocol('./mcp.mjs',[home,'codex'],[{jsonrpc:'2.0',id:1,method:'tools/list'},rpc(2,'studio_resume',{}),rpc(3,'studio_resume',{includePending:true}),rpc(4,'studio_resume',{projectRoot:root,includePending:true}),rpc(5,'studio_resume',{projectRoot:path.join(lab,'unbound')})]);
+    const schema=replies[0].result.tools.find(t=>t.name==='studio_resume').inputSchema;
+    assert.deepEqual(schema.required,[]);assert.equal(schema.properties.includePending.type,'boolean');
+    const data=i=>JSON.parse(replies[i].result.content[0].text),global=data(1),pending=data(2),scoped=data(3);
+    assert.equal(global.project,null);assert.equal(global.record,null);assert.equal(global.latest,0);assert.equal(global.roles,null);
+    assert(global.boundProjects.some(p=>p.id===project.id));assert(global.preferences.some(p=>p.id==='global-active'));
+    assert(global.preferences.every(p=>p.privacy_class==='standard'));assert(!Object.hasOwn(global,'pendingPreferences'));
+    assert.equal(global.guards.policy,null);assert(global.guards.guards);assert(Array.isArray(global.guards.capabilities));
+    assert.equal(global.pendingPreferencesCount,pending.pendingPreferences.length);assert(pending.pendingPreferences.some(p=>p.id==='global-pending'));
+    assert(pending.pendingPreferences.every(p=>p.privacy_class==='standard'));
+    assert(scoped.preferences.some(p=>p.id==='scoped-active'));assert(scoped.pendingPreferences.some(p=>p.id==='scoped-pending'));
+    assert.equal(scoped.pendingPreferencesCount,scoped.pendingPreferences.length);assert.equal(scoped.guards.policy.root,root);
+    assert.equal(data(4).code,'UNBOUND_PROJECT');assert.equal(replies[4].result.isError,true);
+  });
+  await test('v4.8 snapshot exposes known contract roles and safely handles malformed contracts',()=>{
+    const file=path.join(root,'.agents','agy-studio','contract.json'),original=fs.readFileSync(file);
+    const executor={mode:'locked',model:'gpt-6.2-sol',cli:'codex',effort:'high',hostModel:'inherit',note:'fixture note'};
+    const snapshot=()=>createDispatcher(db)('workspace.snapshot').projects.find(p=>p.id===project.id);
+    try {
+      fs.writeFileSync(file,JSON.stringify({roles:{executor:{...executor,extra:'ignored'},unknown:{model:'ignored'}}}));
+      assert.deepEqual(snapshot().contractRoles,{executor});
+      fs.writeFileSync(file,'malformed fixture');assert.deepEqual(snapshot().contractRoles,{});
+    } finally {fs.writeFileSync(file,original);}
+  });
+  await test('v4.9 extractor asks for concrete preferences and implicit model ratings',async()=>{
+    let prompt;
+    const transport=createLiveExtractorTransport(db,{fetchFn:async(url,options)=>{
+      assert.equal(url,'https://fixture.invalid/v1/chat/completions');
+      const body=JSON.parse(options.body);assert.equal(body.max_tokens,1800);
+      prompt=body.messages.at(-1).content;
+      return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({preferences:[],ratings:[]})}}]}));
+    }});
+    const snippets=Array.from({length:37},(_,i)=>`[Codex · fixture-model] Synthetic preference fixture ${i+1}`);
+    const result=await transport('primary',{endpoint:'https://fixture.invalid/v1',model:'fixture'},{snippets});
+    assert.deepEqual(result,{ok:true,data:{preferences:[],ratings:[]}});
+    for(const phrase of ['审美风格','交互直觉','协作节奏','沟通习惯','4–8 条','跨项目复用','15–50 字','严禁出现具体项目名','最多 8 条','明确标注了模型','85–95','75–84','50–72','modelId','ui|code|fix|arch|agent|cn|speed']) assert(prompt.includes(phrase),phrase);
+    assert(prompt.includes('[36] '+snippets[35]));assert(!prompt.includes('[37] '+snippets[36]));
   });
 } finally {
   db?.close();

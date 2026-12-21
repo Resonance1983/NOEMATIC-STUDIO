@@ -8,6 +8,10 @@ import {recordRatingEvent} from './scoring.mjs';
 const validHost=host=>check(['antigravity','codex','claude'].includes(host),'UNSUPPORTED_HOST');
 const confirmation=confirm=>check(confirm===true,'CONFIRMATION_REQUIRED');
 const maxFiles=200,maxFileBytes=2*1024*1024;
+const delegatedBrief=/^\s*(?:#\s*(?:Phase|UX\s+Polish|Step\s+\d|v4\.\d|[^\r\n]*(?:Brief|Phase\s+\d|Audit|Implementation))|##\s*Hard Boundaries|Working directory:|Role:|You are the independent read-only|You are a\s+\w+\s+(?:sub)?agent)/i;
+const systemNoise=/^\s*(?:# AGENTS\.md instructions|<CONTEXT_SUMMARY>|<SYSTEM_MESSAGE>|<environment_context>|<send_user_message_question_reply>|<system(?:[_-]|>)|<developer(?:[_-]|>)|<local-command-|<command-name>|<tool_result|\/compact\b|Reply with exactly:|OK_PROBE\b)/i;
+const feedbackCue=/(?:偏好|喜欢|希望|建议|应该|不要|别再|不行|不对|错误|问题|改成|修改|返工|满意|好看|难看|太[多少长短慢复杂]|更[好快简清]|简洁|直接|\b(?:prefer|like|dislike|want|should|avoid|instead|wrong|fix|better|worse|good|great|perfect|too|please|always|never|thanks)\b)/i;
+const validTokens=value=>Number.isSafeInteger(value)&&value>=0;
 
 export function redactText(text) {
   check(typeof text==='string','INVALID_INPUT');
@@ -34,57 +38,249 @@ function records(value) {
   for(const key of ['records','entries','sessions','usage_entries','usage','items']) if(Array.isArray(value[key])) return value[key];
   return [value];
 }
-function usageRecord(record,host,relPath,index) {
+function usageRecord(record,host,relPath,index,sessionModel) {
   if(!record||typeof record!=='object') return null;
-  const usage=record.usage??record.metadata?.usage??record.metadata??record;
+  const codexCount=host==='codex'&&record.type==='event_msg'&&record.payload?.type==='token_count';
+  const planner=host==='antigravity'&&record.type==='PLANNER_RESPONSE';
+  const usage=planner?record:codexCount?(record.payload.info?.last_token_usage??record.payload.info?.total_token_usage):
+    (record.usage??record.metadata?.usage??record.metadata??record);
   if(!usage||typeof usage!=='object') return null;
-  const tokens=usage.tokens??usage.total_tokens??(Number.isSafeInteger(usage.input_tokens)&&usage.input_tokens>=0&&Number.isSafeInteger(usage.output_tokens)&&usage.output_tokens>=0?usage.input_tokens+usage.output_tokens:null);
-  const timestamp=record.timestamp??record.observed_at??record.created_at??record.metadata?.timestamp??usage.timestamp??usage.observed_at??usage.created_at;
+  const tokens=planner?(validTokens(record.input_tokens)?record.input_tokens:0)+(validTokens(record.output_tokens)?record.output_tokens:0):
+    (usage.tokens??usage.total_tokens??(validTokens(usage.input_tokens)&&validTokens(usage.output_tokens)?usage.input_tokens+usage.output_tokens:null));
+  const timestamp=planner?record.created_at:(record.timestamp??record.observed_at??record.created_at??record.metadata?.timestamp??usage.timestamp??usage.observed_at??usage.created_at);
   const date=new Date(timestamp??NaN);
-  if(!Number.isSafeInteger(tokens)||tokens<0||!Number.isFinite(date.getTime())) return null;
-  const observedAt=date.toISOString(),rawLabel=record.label??record.session_id??record.model??usage.label??usage.session_id??usage.model??host;
-  const label=redactText(typeof rawLabel==='string'?rawLabel.slice(0,256):host).text.replace(/[\x00-\x1f]/g,' ');
-  return {tokens,observedAt,label,dedupeKey:sha(JSON.stringify([host,relPath,index,observedAt,tokens,label]))};
+  if(!validTokens(tokens)||(planner&&tokens===0)||!Number.isFinite(date.getTime())) return null;
+  const observedAt=date.toISOString(),rawLabel=codexCount?'Codex 会话 '+path.basename(relPath,'.jsonl').slice(0,28):
+    (record.label??record.session_id??record.model??usage.label??usage.session_id??usage.model??host);
+  const cleanLabel=value=>redactText(typeof value==='string'?value.slice(0,256):host).text.replace(/[\x00-\x1f]/g,' ');
+  const model=typeof record.model==='string'&&record.model.trim()?record.model.trim():null;
+  const label=cleanLabel(planner?(model?`${model} · Antigravity 对话`:'Antigravity 对话'):
+    (codexCount&&sessionModel?`${sessionModel} · ${rawLabel}`:rawLabel));
+  // Keep the original import identity when a historical label gains its model tag.
+  return {tokens,observedAt,label,source:'history',dedupeKey:sha(JSON.stringify([host,relPath,index,observedAt,tokens,cleanLabel(rawLabel)]))};
+}
+function isConversationFile(host,file) {
+  const name=path.basename(file);
+  return (host==='antigravity'&&name.toLowerCase()==='transcript.jsonl')||(host==='codex'&&/^rollout-.*\.jsonl$/i.test(name));
+}
+function plannerTokens(record) {
+  return (validTokens(record.input_tokens)?record.input_tokens:0)+(validTokens(record.output_tokens)?record.output_tokens:0);
+}
+function codexTokens(usage) {
+  return usage?.total_tokens??(validTokens(usage?.input_tokens)&&validTokens(usage?.output_tokens)?usage.input_tokens+usage.output_tokens:null);
+}
+function validPlannerTurn(record) {
+  const tokens=plannerTokens(record);
+  return validTokens(tokens)&&tokens>0&&Number.isFinite(new Date(record.created_at??NaN).getTime());
+}
+function primaryConversationModel(rows,host,{usageOnly=false}={}) {
+  const counts=new Map();
+  for(const record of rows) {
+    let model=null;
+    if(host==='antigravity'&&record?.type==='PLANNER_RESPONSE'&&(!usageOnly||validPlannerTurn(record))) model=record.model;
+    if(host==='codex'&&record?.type==='turn_context') model=record.payload?.model;
+    if(typeof model!=='string'||!model.trim()) continue;
+    const clean=redactText(model.trim()).text.replace(/[\x00-\x1f\x7f-\x9f]/g,'').slice(0,80);
+    if(clean) counts.set(clean,(counts.get(clean)??0)+1);
+  }
+  let primaryModel=null,maxCount=0;
+  for(const [model,count] of counts) if(count>maxCount) {primaryModel=model;maxCount=count;}
+  return primaryModel;
+}
+function conversationUsage(rows,host,relPath,file) {
+  let totalTokens=0,turns=0,latest=-Infinity,hasLastUsage=false,fallbackTokens=0,fallbackTurns=0;
+  let firstPrompt='',hasSystemMessage=false,firstSystemSummary='';
+  for(const record of rows) {
+    if(!record||typeof record!=='object') continue;
+    if(!firstPrompt&&(host==='antigravity'||['event_msg','response_item'].includes(record.type))) {
+      firstPrompt=snippetTexts(record,host,file).find(s=>typeof s==='string'&&s.trim()&&!systemNoise.test(s))??'';
+    }
+    if(host==='antigravity'&&record.type==='SYSTEM_MESSAGE'&&typeof record.content==='string') {
+      hasSystemMessage=true;
+      if(!firstSystemSummary) {
+        const m=record.content.match(/(?:^|\s)content=([^\r\n]+)|You are (?:the |a )?([^\r\n.]{8,120})/i);
+        if(m) firstSystemSummary=(m[1]??m[2]??'').trim();
+      }
+    }
+    if(host==='antigravity'&&record.type==='PLANNER_RESPONSE') {
+      if(!validPlannerTurn(record)) continue;
+      totalTokens+=plannerTokens(record);turns++;latest=Math.max(latest,new Date(record.created_at).getTime());
+    } else if(host==='codex'&&record.type==='event_msg'&&record.payload?.type==='token_count') {
+      const info=record.payload.info,at=new Date(record.timestamp??NaN).getTime();
+      if(info?.last_token_usage!=null) hasLastUsage=true;
+      if(!Number.isFinite(at)) continue;
+      const tokens=codexTokens(info?.last_token_usage),cumulative=codexTokens(info?.total_token_usage);
+      if(validTokens(tokens)) {totalTokens+=tokens;turns++;latest=Math.max(latest,at);}
+      if(validTokens(cumulative)) {fallbackTokens=Math.max(fallbackTokens,cumulative);fallbackTurns++;latest=Math.max(latest,at);}
+    }
+  }
+  if(host==='codex'&&!hasLastUsage) {totalTokens=fallbackTokens;turns=fallbackTurns;}
+  if(!turns||!validTokens(totalTokens)) return null;
+  const isAgySubagent=host==='antigravity'&&!firstPrompt&&hasSystemMessage;
+  const observedAt=new Date(latest).toISOString(),source=(isAgySubagent||delegatedBrief.test(firstPrompt))?'task':'history';
+  const rawSummarySource=firstPrompt||firstSystemSummary;
+  let summary=redactText(rawSummarySource.replace(/^\s*(?:(?:\/(?:compact|grill-me)\b|#\s+)\s*)+/i,'').replace(/\s+/g,' ')).text.replace(/[\x00-\x1f\x7f-\x9f]/g,'').trim();
+  if(summary.length>44) summary=summary.slice(0,41)+'...';
+  summary ||= source==='task'?'协作子任务':'对话会话';
+  const model=primaryConversationModel(rows,host,{usageOnly:true});
+  const label=`${model?model+' · ':''}${summary} (${turns} 轮)`;
+  return {tokens:totalTokens,observedAt,label,source,dedupeKey:sha(JSON.stringify([host,'conv-v2',relPath,totalTokens,turns,observedAt]))};
+}
+function readHistoryFile(file,st) {
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>maxFileBytes) return null;
+  const fd=fs.openSync(file,'r');
+  try {
+    const opened=fs.fstatSync(fd);
+    if(!opened.isFile()||opened.ino!==st.ino||opened.dev!==st.dev||opened.nlink!==1||opened.size>maxFileBytes) return null;
+    const buffer=Buffer.alloc(maxFileBytes+1);
+    let size=0;
+    while(size<buffer.length) {
+      const read=fs.readSync(fd,buffer,size,buffer.length-size,size);
+      if(!read) break;
+      size+=read;
+    }
+    return size>maxFileBytes?null:buffer.subarray(0,size).toString('utf8').replace(/^\uFEFF/,'');
+  } finally {fs.closeSync(fd);}
+}
+function historyRecords(file,text) {
+  const parse=value=>{try {return records(JSON.parse(value));} catch {return [];}};
+  return /\.jsonl$/i.test(file)?text.split(/\r?\n/).flatMap(line=>parse(line)):parse(text);
+}
+function historyFiles(dir,limit,{readableOnly=false,host=null}={}) {
+  const candidates=[];
+  // Fast path for Antigravity brain/: only inspect <conv-id>/.system_generated/logs/transcript.jsonl
+  // instead of recursively walking thousands of unrelated screenshots/steps/metadata files.
+  if(host==='antigravity') {
+    for(const name of fs.readdirSync(dir)) {
+      const candidate=path.join(dir,name,'.system_generated','logs','transcript.jsonl');
+      try {
+        const st=fs.lstatSync(candidate);
+        if(!st.isFile()||st.isSymbolicLink()) continue;
+        if(readableOnly&&(st.nlink!==1||st.size>maxFileBytes)) continue;
+        assertLocalPath(candidate);
+        candidates.push({file:candidate,st});
+      } catch { /* Not a brain conversation folder or inaccessible. */ }
+    }
+    if(candidates.length>0) {
+      return candidates.sort((a,b)=>b.st.mtimeMs-a.st.mtimeMs||a.file.localeCompare(b.file)).slice(0,limit);
+    }
+  }
+  const skipDirs=new Set(['node_modules','.git','steps','scratch','browser_sandbox']);
+  function scan(folder,depth) {
+    for(const name of fs.readdirSync(folder)) {
+      const file=path.join(folder,name);
+      try {
+        const st=fs.lstatSync(file);
+        if(st.isSymbolicLink()) continue;
+        if(st.isDirectory()) {
+          if(depth<4&&!skipDirs.has(name.toLowerCase())) {
+            assertLocalPath(file);
+            scan(file,depth+1);
+          }
+          continue;
+        }
+        if(!st.isFile()||!/\.jsonl?$/i.test(name)) continue;
+        if(readableOnly&&(st.nlink!==1||st.size>maxFileBytes)) continue;
+        assertLocalPath(file);
+        candidates.push({file,st});
+      } catch { /* Skip inaccessible or redirected entries. */ }
+    }
+  }
+  scan(dir,0);
+  return candidates.sort((a,b)=>b.st.mtimeMs-a.st.mtimeMs||a.file.localeCompare(b.file)).slice(0,limit);
 }
 function scanUsage(db,{host,sourceDir}) {
   validHost(host);
   const dir=assertLocalPath(sourceDir),home=homes.get(db);
   check(fs.statSync(dir).isDirectory()&&!within(home,dir)&&!within(dir,home),'UNSAFE_PATH');
-  const items=[];
-  let scannedFiles=0,skippedFiles=0;
-  function scan(folder,depth) {
-    for(const name of fs.readdirSync(folder).sort()) {
-      if(scannedFiles>=maxFiles) break;
-      const file=path.join(folder,name),st=fs.lstatSync(file);
-      if(st.isSymbolicLink()) continue;
-      // assertLocalPath also rejects Windows junctions and other redirected paths.
-      try {assertLocalPath(file);} catch {continue;}
-      if(st.isDirectory()&&depth<3) {scan(file,depth+1);continue;}
-      if(!st.isFile()||!/\.jsonl?$/i.test(name)) continue;
-      scannedFiles++;
-      if(st.size>maxFileBytes||st.nlink!==1) {skippedFiles++;continue;}
-      const fd=fs.openSync(file,'r');
-      let text;
-      try {
-        const opened=fs.fstatSync(fd);
-        if(opened.ino!==st.ino||opened.dev!==st.dev||opened.nlink!==1||opened.size>maxFileBytes) {skippedFiles++;continue;}
-        const buffer=Buffer.alloc(maxFileBytes+1),size=fs.readSync(fd,buffer,0,buffer.length,0);
-        if(size>maxFileBytes) {skippedFiles++;continue;}
-        text=buffer.subarray(0,size).toString('utf8').replace(/^\uFEFF/,'');
-      } finally {fs.closeSync(fd);}
-      const relPath=path.relative(dir,file).split(path.sep).join('/');
-      const parse=value=>{try {return records(JSON.parse(value));} catch {return [];}};
-      const rows=/\.jsonl$/i.test(name)?text.split(/\r?\n/).flatMap(line=>parse(line)):parse(text);
-      rows.forEach((record,index)=>{const item=usageRecord(record,host,relPath,index);if(item) items.push(item);});
+  const items=[],files=historyFiles(dir,maxFiles,{host});
+  let skippedFiles=0;
+  for(const {file,st} of files) {
+    let text;
+    try {assertLocalPath(file);text=readHistoryFile(file,st);} catch {text=null;}
+    if(text===null) {skippedFiles++;continue;}
+    const relPath=path.relative(dir,file).split(path.sep).join('/');
+    const rows=historyRecords(file,text);
+    if(isConversationFile(host,file)) {
+      const item=conversationUsage(rows,host,relPath,file);
+      if(item) items.push(item);
+      continue;
+    }
+    let sessionModel=null;
+    for(const [index,record] of rows.entries()) {
+      if(record?.type==='turn_context'&&typeof record.payload?.model==='string'&&record.payload.model.trim()) sessionModel=record.payload.model.trim();
+      const item=usageRecord(record,host,relPath,index,sessionModel);
+      if(item) items.push(item);
     }
   }
-  scan(dir,0);
-  return {host,scannedFiles,skippedFiles,items};
+  return {host,scannedFiles:files.length,skippedFiles,items};
+}
+function snippetTexts(record,host,file) {
+  if(host==='antigravity'&&path.basename(file).toLowerCase()==='transcript.jsonl') {
+    if(record?.type!=='USER_INPUT'||typeof record.content!=='string') return [];
+    return [record.content.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/)?.[1]??record.content];
+  }
+  if(!record||typeof record!=='object'||record.isMeta||record.isSidechain||
+    ['system','assistant','tool','tool_result','function_call_output'].includes(record.type)) return [];
+  if(record.type==='event_msg'&&record.payload?.type==='user_message') return [record.payload.message];
+  if(host==='codex'&&/^rollout-.*\.jsonl$/i.test(path.basename(file))&&['summary','compacted'].includes(record.type)) return [];
+  if(record.type==='summary') return [record.summary??record.payload?.summary];
+  if(record.type==='compacted') return [record.payload?.message];
+  const message=record.type==='response_item'?record.payload:record.message??record;
+  if(message?.role!=='user'||(message.type&&message.type!=='message'&&message.type!=='user')) return [];
+  if(typeof message.content==='string') return [message.content];
+  if(!Array.isArray(message.content)) return [];
+  return message.content.filter(part=>['text','input_text'].includes(part?.type)).map(part=>part.text);
+}
+export function previewLocalSnippets(db,{host,sourceDir,limit=24}) {
+  validHost(host);
+  check(Number.isSafeInteger(limit)&&limit>=1&&limit<=60,'INVALID_INPUT');
+  const dir=assertLocalPath(sourceDir),home=homes.get(db);
+  check(fs.statSync(dir).isDirectory()&&!within(home,dir)&&!within(dir,home),'UNSAFE_PATH');
+  const newest=historyFiles(dir,host==='antigravity'?120:60,{readableOnly:true,host});
+  const items=[],seen=new Set(),conversations=[];
+  const hostLabel=host==='antigravity'?'Antigravity':host==='codex'?'Codex':'Claude Code';
+  let filesScanned=0;
+  for(const {file,st} of newest) {
+    let text;
+    try {assertLocalPath(file);text=readHistoryFile(file,st);} catch {continue;}
+    if(text===null) continue;
+    filesScanned++;
+    const rows=historyRecords(file,text),model=primaryConversationModel(rows,host),candidates=[],localSeen=new Set();
+    for(const record of rows.reverse()) {
+      for(const snippet of snippetTexts(record,host,file)) {
+        if(typeof snippet!=='string'||snippet.trim().length<12||snippet.length>500||snippet.split(/\r\n|\n|\r/).length>10||delegatedBrief.test(snippet)||systemNoise.test(snippet)) continue;
+        const redacted=redactText(snippet);
+        const text=`[${hostLabel}${model?' · '+model:''}] ${redacted.text.trim()}`.slice(0,400);
+        if(localSeen.has(text)) continue;
+        localSeen.add(text);candidates.push({item:{text,redactions:redacted.redactions,model},feedback:feedbackCue.test(snippet)});
+      }
+    }
+    candidates.sort((a,b)=>Number(b.feedback)-Number(a.feedback));
+    if(candidates.length) conversations.push({candidates,index:0,sampled:0});
+  }
+  // Take one distinct sample from each conversation before taking additional samples.
+  const perFileCap=Math.min(6,Math.max(2,Math.ceil(limit/Math.max(1,conversations.length))));
+  for(let round=0;round<perFileCap&&items.length<limit;round++) {
+    for(const conversation of conversations) {
+      if(items.length>=limit) break;
+      while(conversation.index<conversation.candidates.length) {
+        const {item}=conversation.candidates[conversation.index++];
+        if(seen.has(item.text)) continue;
+        seen.add(item.text);items.push(item);conversation.sampled++;
+        break;
+      }
+    }
+  }
+  return {host,filesScanned,conversationsSampled:conversations.filter(c=>c.sampled>0).length,snippetCount:items.length,redactedCount:items.filter(item=>item.redactions.length>0).length,items};
+}
+function usageSourceCounts(items) {
+  return {historyCount:items.filter(i=>(i.source??'history')==='history').length,taskCount:items.filter(i=>i.source==='task').length};
 }
 export function previewUsageImport(db,args) {
   const scan=scanUsage(db,args),exists=db.prepare('SELECT 1 FROM usage_entries WHERE dedupe_key=?');
   const skippedDuplicates=scan.items.filter(item=>exists.get(item.dedupeKey)).length;
-  return {host:scan.host,scannedFiles:scan.scannedFiles,skippedFiles:scan.skippedFiles,items:scan.items.slice(0,20),itemCount:scan.items.length,skippedDuplicates,totalTokens:scan.items.reduce((total,item)=>total+item.tokens,0)};
+  return {host:scan.host,scannedFiles:scan.scannedFiles,skippedFiles:scan.skippedFiles,items:scan.items.slice(0,20),itemCount:scan.items.length,skippedDuplicates,totalTokens:scan.items.reduce((total,item)=>total+item.tokens,0),...usageSourceCounts(scan.items)};
 }
 function createBatch(db,layer,host,scope) {
   const id=randomUUID();
@@ -97,11 +293,16 @@ export function importUsageBatch(db,{confirm=false,...args}) {
   const scan=scanUsage(db,args);
   return transaction(db,()=>{
     const batchId=createBatch(db,1,scan.host,{scannedFiles:scan.scannedFiles});
-    const insert=db.prepare("INSERT OR IGNORE INTO usage_entries(id,host,source,label,tokens,observed_at,batch_id,dedupe_key) VALUES(?,?,'history',?,?,?,?,?)");
+    const insert=db.prepare('INSERT OR IGNORE INTO usage_entries(id,host,source,label,tokens,observed_at,batch_id,dedupe_key) VALUES(?,?,?,?,?,?,?,?)');
     let inserted=0;
-    for(const item of scan.items) inserted+=insert.run(randomUUID(),scan.host,item.label,item.tokens,item.observedAt,batchId,item.dedupeKey).changes;
+    const updateLabel=db.prepare("UPDATE usage_entries SET label=? WHERE dedupe_key=? AND source='history' AND label<>?");
+    for(const item of scan.items) {
+      const added=insert.run(randomUUID(),scan.host,item.source??'history',item.label,item.tokens,item.observedAt,batchId,item.dedupeKey).changes;
+      inserted+=added;
+      if(!added&&/ · (?:Codex 会话|Antigravity 对话)/.test(item.label)) updateLabel.run(item.label,item.dedupeKey,item.label);
+    }
     updateCount(db,batchId,inserted);
-    return {batchId,layer:1,host:scan.host,inserted,skippedDuplicates:scan.items.length-inserted,scannedFiles:scan.scannedFiles};
+    return {batchId,layer:1,host:scan.host,inserted,skippedDuplicates:scan.items.length-inserted,scannedFiles:scan.scannedFiles,...usageSourceCounts(scan.items)};
   });
 }
 

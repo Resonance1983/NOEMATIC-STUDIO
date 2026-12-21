@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ModelsView } from './components/ModelsView';
+import { OnboardingView } from './components/OnboardingView';
 import { PreferencesView } from './components/PreferencesView';
 import { ProjectsView } from './components/ProjectsView';
 import { SettingsView } from './components/SettingsView';
@@ -13,14 +14,15 @@ import {
   listenWindowEvent,
   openProjectDocs,
   reportCheck,
+  setWindowTheme,
   studioRpc,
   windowAction,
 } from './lib/rpc';
 import type {
-  ApiEndpointMeta,
   AppearanceMode,
   GuardConfig,
   HistoryPreference,
+  HostDetection,
   NavKey,
   PrivacyMode,
   ProjectView,
@@ -43,12 +45,16 @@ export function App() {
   }, []);
 
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>(() => createEmptySnapshot());
+  const [hostDetections, setHostDetections] = useState<HostDetection[]>([]);
+  const [hostDetectLoading, setHostDetectLoading] = useState(false);
+  const [hostDetectError, setHostDetectError] = useState('');
   const [nav, setNav] = useState<NavKey>('projects');
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefresh, setLastRefresh] = useState(() => new Date().toTimeString().slice(0, 5));
   const [toastMsg, setToastMsg] = useState<string>('');
   const [errorBanner, setErrorBanner] = useState<string>('');
+  const autoRoutedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -56,12 +62,14 @@ export function App() {
 
   useEffect(() => {
     if (!toastMsg) return;
-    const t = window.setTimeout(() => setToastMsg(''), 2400);
+    const t = window.setTimeout(() => setToastMsg(''), 2800);
     return () => window.clearTimeout(t);
   }, [toastMsg]);
 
   const applyTheme = useCallback((appearance: AppearanceMode) => {
-    document.documentElement.dataset.resolvedTheme = resolveTheme(appearance);
+    const resolved = resolveTheme(appearance);
+    document.documentElement.dataset.resolvedTheme = resolved;
+    void setWindowTheme(resolved);
   }, []);
 
   useEffect(() => {
@@ -75,46 +83,99 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [snapshot.settings.appearance, applyTheme]);
 
-  const loadSnapshot = useCallback(async (isInitial = false) => {
-    if (!isTauriRuntime()) {
-      setLastRefresh(new Date().toTimeString().slice(0, 5));
-      return;
-    }
-    setRefreshing(true);
+  const refreshHosts = useCallback(async () => {
+    if (!isTauriRuntime()) return [];
+    setHostDetectLoading(true);
+    setHostDetectError('');
     try {
-      const env = await getAppEnv();
-      const data = await studioRpc<WorkspaceSnapshot>('workspace.snapshot', {});
-      setSnapshot(data);
-      setErrorBanner('');
-      setActiveProjectId((prev) =>
-        data.projects.some((p) => p.id === prev) ? prev : data.projects[0]?.id ?? '',
-      );
-      setLastRefresh(new Date().toTimeString().slice(0, 5));
-      if (isInitial && env.check) {
-        await reportCheck(
-          true,
-          `view=${viewMode} projects=${data.projects.length} dims=${data.dimensions.length} protocol=${data.diagnostics.protocolVersion}`,
-        );
-      }
+      const res = await studioRpc<{ hosts: HostDetection[] }>('connect.detect', {});
+      const list = Array.isArray(res?.hosts) ? res.hosts : [];
+      setHostDetections(list);
+      return list;
     } catch (err) {
       const code = err instanceof Error ? err.message : String(err);
-      setErrorBanner(`本机服务暂不可用（${code}）`);
-      if (isInitial && isTauriRuntime()) {
-        const env = await getAppEnv().catch(() => ({ check: false }));
-        if (env.check) {
-          await reportCheck(false, `load_failed:${code}`);
-        }
-      }
+      setHostDetectError(code);
+      return [];
     } finally {
-      setRefreshing(false);
+      setHostDetectLoading(false);
     }
-  }, [viewMode]);
+  }, []);
+
+  const loadSnapshot = useCallback(
+    async (isInitial = false) => {
+      if (!isTauriRuntime()) {
+        setLastRefresh(new Date().toTimeString().slice(0, 5));
+        return;
+      }
+      setRefreshing(true);
+      try {
+        const env = await getAppEnv();
+        const data = await studioRpc<WorkspaceSnapshot>('workspace.snapshot', {});
+        setSnapshot(data);
+        setErrorBanner('');
+        setActiveProjectId((prev) =>
+          data.projects.some((p) => p.id === prev) ? prev : data.projects[0]?.id ?? '',
+        );
+        setLastRefresh(new Date().toTimeString().slice(0, 5));
+        if (isInitial && env.check) {
+          await reportCheck(
+            true,
+            `view=${viewMode} projects=${data.projects.length} dims=${data.dimensions.length} protocol=${data.diagnostics.protocolVersion}`,
+          );
+          return;
+        }
+        if (isInitial && !env.check) {
+          const detected = await refreshHosts();
+          if (viewMode === 'main' && !autoRoutedRef.current) {
+            autoRoutedRef.current = true;
+            const hasHost =
+              detected.some((h) => h.connected) || data.quotas.some((q) => q.connected);
+            const hasApi =
+              (data.settings.apis.primary.enabled && !!data.settings.apis.primary.endpoint.trim()) ||
+              (data.settings.apis.privateBackup.enabled &&
+                !!data.settings.apis.privateBackup.endpoint.trim());
+            const hasAnyConfig =
+              hasHost ||
+              hasApi ||
+              data.projects.length > 0 ||
+              (data.importBatches ?? []).length > 0;
+            if (!data.settings.onboardingDismissed && !hasAnyConfig) {
+              setNav('onboarding');
+            }
+          }
+          if (data.quotas.some((q) => q.connected && q.left5h === null && q.billingKind === 'unknown')) {
+            void studioRpc('quotas.refresh', {})
+              .then(() => studioRpc<WorkspaceSnapshot>('workspace.snapshot', {}))
+              .then((fresh) => {
+                setSnapshot(fresh);
+                setLastRefresh(new Date().toTimeString().slice(0, 5));
+              })
+              .catch(() => {});
+          }
+        }
+      } catch (err) {
+        const code = err instanceof Error ? err.message : String(err);
+        setErrorBanner(`本机服务暂不可用（${code}）`);
+        setHostDetectError(code);
+        if (isInitial && isTauriRuntime()) {
+          const env = await getAppEnv().catch(() => ({ check: false }));
+          if (env.check) {
+            await reportCheck(false, `load_failed:${code}`);
+          }
+        }
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [refreshHosts, viewMode],
+  );
 
   useEffect(() => {
     void loadSnapshot(true);
     const onFocus = () => void loadSnapshot(false);
     window.addEventListener('focus', onFocus);
-    let unlisten: (() => void) | null = null;
+    let unlistenNav: (() => void) | null = null;
+    let unlistenWake: (() => void) | null = null;
     let disposed = false;
     if (viewMode === 'main' && isTauriRuntime()) {
       void listenWindowEvent<string>('studio:navigate', (target) => {
@@ -123,7 +184,8 @@ export function App() {
           target === 'models' ||
           target === 'preferences' ||
           target === 'usage' ||
-          target === 'settings'
+          target === 'settings' ||
+          target === 'onboarding'
         ) {
           setNav(target);
           void loadSnapshot(false);
@@ -131,14 +193,23 @@ export function App() {
       })
         .then((fn) => {
           if (disposed) fn();
-          else unlisten = fn;
+          else unlistenNav = fn;
+        })
+        .catch(() => {});
+      void listenWindowEvent<string>('studio:wakeup', () => {
+        void loadSnapshot(false);
+      })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlistenWake = fn;
         })
         .catch(() => {});
     }
     return () => {
       disposed = true;
       window.removeEventListener('focus', onFocus);
-      unlisten?.();
+      unlistenNav?.();
+      unlistenWake?.();
     };
   }, [loadSnapshot, viewMode]);
 
@@ -181,6 +252,35 @@ export function App() {
     [activeProjectId, showToast, snapshot.projects],
   );
 
+  const handleToggleApi = useCallback(
+    async (channel: 'primary' | 'privateBackup', enabled: boolean) => {
+      await runMutation(async () => {
+        await studioRpc('apis.toggle', { channel, enabled });
+      }, enabled ? '已启用该采集通道' : '已暂停该采集通道');
+    },
+    [runMutation],
+  );
+
+  const hasAnyConfig = useMemo(() => {
+    const hasHost =
+      hostDetections.some((h) => h.connected) || snapshot.quotas.some((q) => q.connected);
+    const hasApi =
+      (snapshot.settings.apis.primary.enabled && !!snapshot.settings.apis.primary.endpoint.trim()) ||
+      (snapshot.settings.apis.privateBackup.enabled &&
+        !!snapshot.settings.apis.privateBackup.endpoint.trim());
+    return (
+      hasHost ||
+      hasApi ||
+      snapshot.projects.length > 0 ||
+      (snapshot.importBatches ?? []).length > 0
+    );
+  }, [hostDetections, snapshot]);
+
+  const openOnboarding = useCallback(() => {
+    setNav('onboarding');
+    void refreshHosts();
+  }, [refreshHosts]);
+
   if (viewMode === 'tray') {
     return (
       <>
@@ -190,7 +290,11 @@ export function App() {
           refreshing={refreshing}
           lastRefresh={lastRefresh}
           onSelectProject={(id) => setActiveProjectId(id)}
-          onRefresh={() => void loadSnapshot(false)}
+          onRefresh={() => {
+            void studioRpc('quotas.refresh', {})
+              .catch(() => {})
+              .finally(() => void loadSnapshot(false));
+          }}
           onOpenMain={(targetNav) => {
             if (targetNav) setNav(targetNav);
             void windowAction(targetNav ? `open_main:${targetNav}` : 'open_main');
@@ -203,7 +307,7 @@ export function App() {
     );
   }
 
-  const navItems: Array<{ id: NavKey; label: string; badge?: number; icon: string }> = [
+  const navItems: Array<{ id: Exclude<NavKey, 'onboarding'>; label: string; badge?: number; icon: string }> = [
     {
       id: 'projects',
       label: '项目与工作流',
@@ -235,9 +339,16 @@ export function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="row-flex" style={{ padding: '4px 10px 18px' }}>
+        <div className="row-flex" style={{ padding: '4px 10px 10px' }}>
           <div className="mark">N</div>
           <strong style={{ fontSize: 13 }}>NOEMATIC</strong>
+        </div>
+
+        <div style={{ padding: '0 8px 14px' }}>
+          <span className={`health-pill ${errorBanner ? 'bad' : ''}`}>
+            <span className={`dot ${errorBanner ? 'bad' : ''}`} />
+            {errorBanner ? '本地服务异常' : '本地服务正常'}
+          </span>
         </div>
 
         <nav>
@@ -246,7 +357,10 @@ export function App() {
               type="button"
               key={n.id}
               className={`nav-item ${nav === n.id ? 'active' : ''}`}
-              onClick={() => setNav(n.id)}
+              onClick={() => {
+                setNav(n.id);
+                if (n.id === 'settings') void refreshHosts();
+              }}
             >
               <svg viewBox="0 0 24 24">
                 <path d={n.icon} />
@@ -258,6 +372,14 @@ export function App() {
         </nav>
 
         <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+          {!hasAnyConfig && (
+            <button type="button" className="progress-pill" onClick={openOnboarding}>
+              <span>✦ 快速开始</span>
+              <span className="num" style={{ color: 'var(--accent)' }}>
+                未配置
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="nav-item"
@@ -271,8 +393,8 @@ export function App() {
       <div className="main-col">
         <div className="main-body">
           {errorBanner && (
-            <div className="notice-strip" style={{ marginBottom: 16 }}>
-              <span>⚠</span>
+            <div className="test-feedback bad" style={{ marginBottom: 16 }}>
+              <strong>✕</strong>
               <span>{errorBanner}</span>
               <button
                 type="button"
@@ -280,9 +402,31 @@ export function App() {
                 style={{ marginLeft: 'auto' }}
                 onClick={() => void loadSnapshot(false)}
               >
-                重试
+                重试连接
               </button>
             </div>
+          )}
+
+          {nav === 'onboarding' && (
+            <OnboardingView
+              snapshot={snapshot}
+              hostDetections={hostDetections}
+              hostDetectLoading={hostDetectLoading}
+              hostDetectError={hostDetectError}
+              onRefreshHosts={async () => {
+                await refreshHosts();
+              }}
+              onToggleApi={handleToggleApi}
+              onReload={() => loadSnapshot(false)}
+              onExit={async (dismissAutoOpen) => {
+                if (dismissAutoOpen && isTauriRuntime()) {
+                  await studioRpc('settings.set', { onboardingDismissed: true }).catch(() => {});
+                  await loadSnapshot(false);
+                }
+                setNav('projects');
+              }}
+              onToast={showToast}
+            />
           )}
 
           {nav === 'projects' && (
@@ -319,6 +463,16 @@ export function App() {
                     ...patch,
                   });
                 }, '已更新协作分工策略')
+              }
+              onSaveHandoff={async (project, payload) =>
+                runMutation(async () => {
+                  await studioRpc('handoff.save', {
+                    projectRoot: project.rootPath,
+                    parentVersion: project.handoffs[0]?.version ?? 0,
+                    fromHost: 'desktop',
+                    ...payload,
+                  });
+                }, '已保存新版本项目交接')
               }
             />
           )}
@@ -399,7 +553,6 @@ export function App() {
           {nav === 'usage' && (
             <UsageView
               snapshot={snapshot}
-              activeProjectId={activeProjectId}
               onSaveBudget={async (limit) =>
                 runMutation(async () => {
                   await studioRpc('settings.set', {
@@ -415,6 +568,12 @@ export function App() {
           {nav === 'settings' && (
             <SettingsView
               snapshot={snapshot}
+              hostDetections={hostDetections}
+              activeProjectId={activeProjectId}
+              onRefreshHosts={async () => {
+                await refreshHosts();
+              }}
+              onOpenOnboarding={openOnboarding}
               onSetAppearance={async (appearance) => {
                 applyTheme(appearance);
                 await runMutation(
@@ -438,13 +597,7 @@ export function App() {
                   await studioRpc('guards.set', { guards });
                 }, '已保存工程守卫设置')
               }
-              onSaveApi={async (channel, meta: ApiEndpointMeta) =>
-                runMutation(async () => {
-                  await studioRpc('settings.set', {
-                    apis: { ...snapshot.settings.apis, [channel]: meta },
-                  });
-                }, '已更新采集通道元信息')
-              }
+              onToggleApi={handleToggleApi}
               onReload={() => loadSnapshot(false)}
               onToast={showToast}
             />

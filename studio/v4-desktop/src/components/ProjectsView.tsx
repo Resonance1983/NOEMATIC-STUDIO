@@ -20,6 +20,7 @@ interface ProjectsViewProps {
   onCopyResume: (project: ProjectView) => Promise<void>;
   onSetPrivacy: (project: ProjectView, patch: { privacyMode?: PrivacyMode; collectPerf?: boolean; collectPref?: boolean }) => Promise<void>;
   onSetTeam: (project: ProjectView, patch: { teamMode?: 'auto' | 'locked'; lockedRoles?: Record<string, string> }) => Promise<void>;
+  onSaveHandoff: (project: ProjectView, payload: { goal: string; done: string; openItems: string; nextStep: string }) => Promise<void>;
 }
 
 export function ProjectsView({
@@ -31,12 +32,18 @@ export function ProjectsView({
   onCopyResume,
   onSetPrivacy,
   onSetTeam,
+  onSaveHandoff,
 }: ProjectsViewProps) {
   const [handoffIndex, setHandoffIndex] = useState(0);
   const [showUnrecorded, setShowUnrecorded] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [newPath, setNewPath] = useState('');
   const [newName, setNewName] = useState('');
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const [hGoal, setHGoal] = useState('');
+  const [hDone, setHDone] = useState('');
+  const [hOpen, setHOpen] = useState('');
+  const [hNext, setHNext] = useState('');
 
   const project =
     snapshot.projects.find((p) => p.id === activeProjectId) ?? snapshot.projects[0] ?? null;
@@ -44,7 +51,12 @@ export function ProjectsView({
   const silent = project?.privacyMode === 'silent';
 
   const recordedRoles = project?.roles.recordedRoles ?? [];
-  const unrecordedRoles = project?.roles.unrecordedRoles ?? [];
+  const recordedSet = new Set(recordedRoles.map((r) => r.role));
+  const contractRolesMap = project?.contractRoles ?? {};
+  const contractOnlyRoles = (['manager', 'architect', 'frontend', 'executor', 'tester', 'auditor'] as RoleKey[]).filter(
+    (k) => !recordedSet.has(k) && Boolean(contractRolesMap[k]),
+  );
+  const unrecordedRoles = (project?.roles.unrecordedRoles ?? []).filter((k) => !contractRolesMap[k]);
 
   return (
     <div className="proj-wrap">
@@ -123,20 +135,35 @@ export function ProjectsView({
             <div className="focus-card">
               <div className="between">
                 <span className="eyebrow" style={{ margin: 0 }}>当前交接状态</span>
-                {project.handoffs.length > 0 && (
-                  <select
-                    className="select"
-                    style={{ width: 'auto', padding: '3px 8px', fontSize: 12 }}
-                    value={Math.min(handoffIndex, project.handoffs.length - 1)}
-                    onChange={(e) => setHandoffIndex(Number(e.target.value))}
+                <div className="row-flex" style={{ gap: 8 }}>
+                  {project.handoffs.length > 0 && (
+                    <select
+                      className="select"
+                      style={{ width: 'auto', padding: '3px 8px', fontSize: 12 }}
+                      value={Math.min(handoffIndex, project.handoffs.length - 1)}
+                      onChange={(e) => setHandoffIndex(Number(e.target.value))}
+                    >
+                      {project.handoffs.map((item, idx) => (
+                        <option key={item.id} value={idx}>
+                          版本 v{item.version} · {item.fromHost || 'Studio'} · {item.createdAt.slice(0, 16).replace('T', ' ')}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-quiet"
+                    onClick={() => {
+                      setHGoal(handoff?.goal ?? '');
+                      setHDone('');
+                      setHOpen(handoff?.openItems ?? '');
+                      setHNext('');
+                      setHandoffOpen(true);
+                    }}
                   >
-                    {project.handoffs.map((item, idx) => (
-                      <option key={item.id} value={idx}>
-                        版本 v{item.version} · {item.fromHost || 'Studio'} · {item.createdAt.slice(0, 16).replace('T', ' ')}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                    + 记录交接
+                  </button>
+                </div>
               </div>
               {handoff ? (
                 <>
@@ -174,7 +201,9 @@ export function ProjectsView({
                 <span className="eyebrow" style={{ margin: 0 }}>
                   Manager 协作分工（显式 /noematic-studio 唤起）
                 </span>
-                <span className="muted">已记录 {recordedRoles.length} / 6 角色</span>
+                <span className="muted">
+                  已记录 {recordedRoles.length} · 契约配置 {contractOnlyRoles.length} / 6 角色
+                </span>
               </div>
               <div className="row-flex">
                 {unrecordedRoles.length > 0 && (
@@ -254,6 +283,30 @@ export function ProjectsView({
                 );
               })}
 
+              {contractOnlyRoles.map((roleKey) => {
+                const c = contractRolesMap[roleKey];
+                const label = c.model
+                  ? `${c.model}${c.effort ? ` (${c.effort})` : ''}`
+                  : c.mode === 'host'
+                  ? '主控会话模型'
+                  : c.mode === 'subagent'
+                  ? '独立子 Agent'
+                  : c.mode || '契约已配置';
+                const sub = c.cli ? `外部 CLI · ${c.cli}` : c.note ? c.note.slice(0, 36) : '来自 contract.json';
+                return (
+                  <div className="group-row" key={`contract-${roleKey}`}>
+                    <div style={{ minWidth: 110 }} className="row-flex">
+                      <strong style={{ fontSize: 13 }}>{ROLE_TITLES[roleKey] ?? roleKey}</strong>
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <span style={{ fontWeight: 600 }}>{label}</span>{' '}
+                      <span className="muted">· {sub}</span>
+                    </div>
+                    <span className="tag ok">契约已锁定</span>
+                  </div>
+                );
+              })}
+
               {showUnrecorded &&
                 unrecordedRoles.map((roleKey) => {
                   const lockedId = project.lockedRoles[roleKey] ?? '';
@@ -292,7 +345,7 @@ export function ProjectsView({
                   );
                 })}
 
-              {recordedRoles.length === 0 && !showUnrecorded && (
+              {recordedRoles.length === 0 && contractOnlyRoles.length === 0 && !showUnrecorded && (
                 <div className="group-row">
                   <span className="muted">
                     当前项目尚无角色执行记录，点击右上角「展开未记录角色」可查看或预设角色锁定。
@@ -362,6 +415,61 @@ export function ProjectsView({
             为了保护工作区边界，Studio 绝不静默绑定未知目录。请点击左侧「+ 添加」显式确认项目路径，默认采用标准模式（模型表现记录与偏好沉淀均开启）。
           </p>
         </div>
+      )}
+
+      {handoffOpen && project && (
+        <Modal
+          title={`记录项目交接 · ${project.name}`}
+          confirmLabel="保存交接"
+          onClose={() => setHandoffOpen(false)}
+          onConfirm={async () => {
+            if (!hGoal.trim()) return;
+            await onSaveHandoff(project, {
+              goal: hGoal.trim(),
+              done: hDone.trim(),
+              openItems: hOpen.trim(),
+              nextStep: hNext.trim(),
+            });
+            setHandoffOpen(false);
+          }}
+        >
+          <div className="field">
+            <label>当前阶段目标（必填）</label>
+            <input
+              className="input"
+              placeholder="例如：完成 v4.8 真机联调与最终收尾"
+              value={hGoal}
+              onChange={(e) => setHGoal(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label>已完成进展</label>
+            <input
+              className="input"
+              placeholder="简要记录刚完成的里程碑"
+              value={hDone}
+              onChange={(e) => setHDone(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label>待决事项</label>
+            <input
+              className="input"
+              placeholder="还有哪些待拍板或待验项"
+              value={hOpen}
+              onChange={(e) => setHOpen(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label>建议下一步</label>
+            <input
+              className="input"
+              placeholder="下次会话接续后第一步做什么"
+              value={hNext}
+              onChange={(e) => setHNext(e.target.value)}
+            />
+          </div>
+        </Modal>
       )}
 
       {addOpen && (

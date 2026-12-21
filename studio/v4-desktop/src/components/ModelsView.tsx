@@ -62,7 +62,11 @@ export function ModelsView({
     return snapshot.models
       .filter((m) => selectedHost === '全部' || m.host === selectedHost)
       .map((m) => ({ model: m, res: getModelDimScore(m, selectedDim) }))
-      .sort((a, b) => (b.res.total ?? -1) - (a.res.total ?? -1));
+      .sort((a, b) => {
+        const diff = (b.res.total ?? -1) - (a.res.total ?? -1);
+        if (diff !== 0) return diff;
+        return (b.model.usageStats?.totalTokens ?? 0) - (a.model.usageStats?.totalTokens ?? 0);
+      });
   }, [snapshot.models, selectedHost, selectedDim]);
 
   const picked = useMemo(
@@ -343,10 +347,14 @@ export function ModelsView({
                   >
                     <div className="row-flex" style={{ gap: 6 }}>
                       <span style={{ fontWeight: 600, fontSize: 13.5 }}>{m.name}</span>
-                      {res.preliminary && <span className="tag warn">初步估计</span>}
+                      {res.total === null && (m.usageStats?.count ?? 0) > 0 && <span className="tag">已使用 · 待评分</span>}
+                      {res.total !== null && res.preliminary && <span className="tag warn">初步估计</span>}
                     </div>
-                    <div className="muted">
-                      {m.host} · {res.totalSamples} 条实测样本
+                    <div className="muted num">
+                      {m.host} · {res.totalSamples} 条评分样本
+                      {(m.usageStats?.count ?? 0) > 0
+                        ? ` · 历史调用 ${m.usageStats!.count} 次（${(m.usageStats!.totalTokens / 1_000_000).toFixed(2)}M Token）`
+                        : ''}
                     </div>
                   </button>
                   <div>
@@ -367,8 +375,15 @@ export function ModelsView({
                     style={{ textAlign: 'right' }}
                     onClick={() => setInspectTarget({ modelId: m.id, dimId: selectedDim })}
                   >
-                    <span className="num" style={{ fontSize: 18, fontWeight: 750, color: 'var(--accent)' }}>
-                      {res.total !== null ? res.total.toFixed(1) : '—'}
+                    <span
+                      className="num"
+                      style={{
+                        fontSize: res.total !== null ? 18 : 13,
+                        fontWeight: 700,
+                        color: res.total !== null ? 'var(--accent)' : 'var(--ink-3)',
+                      }}
+                    >
+                      {res.total !== null ? res.total.toFixed(1) : '待评分'}
                     </span>
                     <span className="muted"> ›</span>
                   </button>

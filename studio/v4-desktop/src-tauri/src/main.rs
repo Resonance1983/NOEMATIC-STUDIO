@@ -1,3 +1,5 @@
+#![windows_subsystem = "windows"]
+
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
@@ -8,15 +10,16 @@ use std::{
     path::{Path, PathBuf, Prefix, Component},
     process::{Child, Command, Stdio},
     ptr,
-    sync::{mpsc, Arc, Mutex},
+    sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-    WindowEvent,
+    window::Color,
+    AppHandle, Emitter, Manager, PhysicalPosition, State, Theme, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 
 const MAX_FRAME: usize = 512 * 1024;
@@ -66,6 +69,12 @@ extern "system" {
     fn SetInformationJobObject(job: Handle, class: i32, info: Handle, length: u32) -> i32;
     fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
     fn CloseHandle(handle: Handle) -> i32;
+    fn CreateMutexW(attrs: Handle, initial_owner: i32, name: *const u16) -> Handle;
+    fn GetLastError() -> u32;
+    fn CreateEventW(attrs: Handle, manual_reset: i32, initial_state: i32, name: *const u16) -> Handle;
+    fn OpenEventW(desired_access: u32, inherit: i32, name: *const u16) -> Handle;
+    fn SetEvent(handle: Handle) -> i32;
+    fn WaitForSingleObject(handle: Handle, millis: u32) -> u32;
     fn GlobalAlloc(flags: u32, bytes: usize) -> Handle;
     fn GlobalLock(memory: Handle) -> Handle;
     fn GlobalUnlock(memory: Handle) -> i32;
@@ -78,6 +87,33 @@ extern "system" {
     fn SetClipboardData(format: u32, memory: Handle) -> Handle;
     fn CloseClipboard() -> i32;
     fn SystemParametersInfoW(action: u32, param: u32, data: Handle, flags: u32) -> i32;
+}
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(hwnd: Handle, attribute: u32, value: *const c_void, size: u32) -> i32;
+}
+
+fn apply_window_theme(win: &WebviewWindow, dark: bool) {
+    let _ = win.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
+    let bg = if dark { Color(15, 18, 24, 255) } else { Color(249, 250, 252, 255) };
+    let _ = win.set_background_color(Some(bg));
+    if let Ok(hwnd) = win.hwnd() {
+        let raw = hwnd.0 as Handle;
+        let dark_flag: i32 = if dark { 1 } else { 0 };
+        // COLORREF uses 0x00BBGGRR layout:
+        // Obsidian: #0f1218 caption, #1e242d border, #f3f5f8 text
+        // Frost:    #f9fafc caption, #dadfe5 border, #0f172a text
+        let caption: u32 = if dark { 0x0018120F } else { 0x00FCFAF9 };
+        let border: u32 = if dark { 0x002D241E } else { 0x00E5DFDA };
+        let text: u32 = if dark { 0x00F8F5F3 } else { 0x002A170F };
+        unsafe {
+            let _ = DwmSetWindowAttribute(raw, 20, (&dark_flag as *const i32).cast(), 4);
+            let _ = DwmSetWindowAttribute(raw, 19, (&dark_flag as *const i32).cast(), 4);
+            let _ = DwmSetWindowAttribute(raw, 35, (&caption as *const u32).cast(), 4);
+            let _ = DwmSetWindowAttribute(raw, 34, (&border as *const u32).cast(), 4);
+            let _ = DwmSetWindowAttribute(raw, 36, (&text as *const u32).cast(), 4);
+        }
+    }
 }
 
 // Store the owned, non-inheritable kernel handle as an integer so the bridge is Send.
@@ -133,6 +169,77 @@ fn home_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "HOME_NOT_FOUND".into())
 }
 
+struct KernelHandle(usize);
+impl Drop for KernelHandle {
+    fn drop(&mut self) { unsafe { CloseHandle(self.0 as Handle); } }
+}
+struct InstanceGuard {
+    _mutex: KernelHandle,
+    wake: Arc<KernelHandle>,
+    stop: Arc<AtomicBool>,
+    listener: Mutex<Option<thread::JoinHandle<()>>>,
+}
+impl InstanceGuard {
+    // None means a primary instance already exists for this home.
+    fn acquire(home: &Path) -> Result<Option<Self>, String> {
+        let home = home.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+        let suffix = home.trim_end_matches('\\').bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+        });
+        let mutex_name: Vec<u16> = format!("Local\\NoematicStudioV4Mutex_{suffix:016x}\0").encode_utf16().collect();
+        let wake_name: Vec<u16> = format!("Local\\NoematicStudioV4Wake_{suffix:016x}\0").encode_utf16().collect();
+        unsafe {
+            let handle = CreateMutexW(ptr::null_mut(), 0, mutex_name.as_ptr());
+            let already_exists = GetLastError() == 183; // ERROR_ALREADY_EXISTS
+            if handle.is_null() { return Err("INSTANCE_MUTEX_FAILED".into()); }
+            let mutex = KernelHandle(handle as usize);
+            if already_exists {
+                // The primary may still be between CreateMutexW and CreateEventW.
+                for _ in 0..50 {
+                    let event = OpenEventW(0x0002, 0, wake_name.as_ptr()); // EVENT_MODIFY_STATE
+                    if !event.is_null() {
+                        SetEvent(event);
+                        CloseHandle(event);
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                return Ok(None);
+            }
+            let event = CreateEventW(ptr::null_mut(), 0, 0, wake_name.as_ptr());
+            if event.is_null() { return Err("INSTANCE_EVENT_FAILED".into()); }
+            Ok(Some(Self { _mutex: mutex, wake: Arc::new(KernelHandle(event as usize)),
+                stop: Arc::new(AtomicBool::new(false)), listener: Mutex::new(None) }))
+        }
+    }
+    fn listen(&self, app: AppHandle) {
+        let wake = self.wake.clone();
+        let stop = self.stop.clone();
+        let listener = thread::spawn(move || {
+            while unsafe { WaitForSingleObject(wake.0 as Handle, 0xffffffff) } == 0 {
+                if stop.load(Ordering::Acquire) { break; }
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let state = handle.state::<AppState>();
+                    let _ = perform_window_action(&handle, &state, "open_main");
+                    let _ = handle.emit("studio:wakeup", ());
+                });
+            }
+        });
+        *self.listener.lock().expect("wake listener lock") = Some(listener);
+    }
+    fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+        unsafe { SetEvent(self.wake.0 as Handle); }
+        if let Ok(mut listener) = self.listener.lock() {
+            if let Some(listener) = listener.take() { let _ = listener.join(); }
+        }
+    }
+}
+impl Drop for InstanceGuard {
+    fn drop(&mut self) { self.stop(); }
+}
+
 type ReplySender = mpsc::Sender<Result<Value, String>>;
 struct DaemonBridge {
     child: Child,
@@ -141,6 +248,7 @@ struct DaemonBridge {
     next_id: u128,
     // Keep recent diagnostics bounded without forwarding potentially sensitive stderr to the UI.
     _stderr: Arc<Mutex<VecDeque<String>>>,
+    stderr_done: mpsc::Receiver<()>,
     stopped: Option<bool>,
 }
 impl DaemonBridge {
@@ -163,6 +271,7 @@ impl DaemonBridge {
         let stderr = child.stderr.take().expect("piped stderr");
         let ring = Arc::new(Mutex::new(VecDeque::with_capacity(32)));
         let buffer = ring.clone();
+        let (stderr_tx, stderr_done) = mpsc::channel();
         thread::spawn(move || {
             let mut line = Vec::new();
             // Truncate individual lines too, while always consuming through newline.
@@ -175,6 +284,13 @@ impl DaemonBridge {
                     line.clear();
                 } else if line.len() < 4096 { line.push(byte); }
             }
+            if !line.is_empty() {
+                if let Ok(mut lines) = buffer.lock() {
+                    if lines.len() == 32 { lines.pop_front(); }
+                    lines.push_back(String::from_utf8_lossy(&line).into_owned());
+                }
+            }
+            let _ = stderr_tx.send(());
         });
         let (tx, rx) = mpsc::channel::<(Vec<u8>, ReplySender)>();
         // Blocking pipes live on a worker so the bridge can enforce RPC and exit deadlines.
@@ -192,12 +308,39 @@ impl DaemonBridge {
                 if failed { break; }
             }
         });
-        Ok(Self { child, job: Some(job), requests: Some(tx),
+        let mut bridge = Self { child, job: Some(job), requests: Some(tx),
             next_id: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos(),
-            _stderr: ring, stopped: None })
+            _stderr: ring, stderr_done, stopped: None };
+        match bridge.request("health", json!({}), Duration::from_secs(5)) {
+            Ok(health) if health["healthy"] == true => {}
+            Ok(_) => return Err(bridge.diagnostic("DAEMON_UNHEALTHY".into())),
+            Err(error) if bridge.requests.is_some() => return Err(bridge.diagnostic(error)),
+            Err(error) => return Err(error),
+        }
+        Ok(bridge)
+    }
+    fn diagnostic(&self, fallback: String) -> String {
+        // stderr is read on an independent pipe; allow its final line to arrive after EOF.
+        let _ = self.stderr_done.recv_timeout(Duration::from_millis(200));
+        const KNOWN_CODES: &[&str] = &["DAEMON_ALREADY_RUNNING", "PRIVATE_DIRECTORY_REQUIRED",
+            "UNSAFE_PATH", "STORAGE_PROJECT_OVERLAP", "UNSUPPORTED_SCHEMA", "DAEMON_START_FAILED"];
+        if let Ok(lines) = self._stderr.lock() {
+            for line in lines.iter().rev() {
+                for token in line.split(|c: char| !c.is_ascii_uppercase() && !c.is_ascii_digit() && c != '_') {
+                    if KNOWN_CODES.contains(&token) { return token.to_string(); }
+                }
+            }
+        }
+        fallback
     }
     fn rpc(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        self.request(method, params, Duration::from_secs(15))
+        let timeout = match method {
+            "coldstart.run_extract" => Duration::from_secs(55),
+            "coldstart.preview_usage" | "coldstart.import_usage" | "coldstart.preview_local_snippets" => Duration::from_secs(30),
+            "apis.test" | "quotas.refresh" => Duration::from_secs(25),
+            _ => Duration::from_secs(15),
+        };
+        self.request(method, params, timeout)
     }
     fn request(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
         self.next_id += 1;
@@ -207,13 +350,17 @@ impl DaemonBridge {
         if frame.len() > MAX_FRAME { return Err("MESSAGE_TOO_LARGE".into()); }
         frame.push(b'\n');
         let (tx, rx) = mpsc::channel();
-        self.requests.as_ref().ok_or("DAEMON_STOPPED")?.send((frame, tx)).map_err(|_| "IPC_WRITE_FAILED")?;
+        if self.requests.as_ref().ok_or("DAEMON_STOPPED")?.send((frame, tx)).is_err() {
+            self.requests.take();
+            let _ = self.child.kill();
+            return Err(self.diagnostic("IPC_WRITE_FAILED".into()));
+        }
         let response = match rx.recv_timeout(timeout) {
             Ok(Ok(value)) => value,
             other => {
                 self.requests.take();
                 let _ = self.child.kill();
-                return Err(match other { Ok(Err(error)) => error, _ => "IPC_TIMEOUT".into() });
+                return Err(self.diagnostic(match other { Ok(Err(error)) => error, _ => "IPC_TIMEOUT".into() }));
             }
         };
         if response["protocolVersion"] != 1 || response["requestId"] != id {
@@ -249,10 +396,18 @@ impl Drop for DaemonBridge {
     fn drop(&mut self) { self.shutdown(); }
 }
 
-struct AppState { daemon: Mutex<DaemonBridge>, check: bool, home: PathBuf }
+struct AppState { daemon: Mutex<DaemonBridge>, check: bool, home: PathBuf, instance: Option<InstanceGuard> }
 impl AppState {
     fn rpc(&self, method: &str, params: Value) -> Result<Value, String> {
-        self.daemon.lock().map_err(|_| "IPC_LOCK_FAILED")?.rpc(method, params)
+        let mut daemon = self.daemon.lock().map_err(|_| "IPC_LOCK_FAILED")?;
+        if daemon.requests.is_none() && daemon.stopped.is_none() && !self.check {
+            let _ = daemon.child.wait();
+            daemon.job.take();
+            if let Ok(restarted) = DaemonBridge::start() {
+                *daemon = restarted;
+            }
+        }
+        daemon.rpc(method, params)
     }
     fn shutdown(&self) -> bool { self.daemon.lock().map(|mut daemon| daemon.shutdown()).unwrap_or(false) }
 }
@@ -289,7 +444,7 @@ fn perform_window_action(app: &AppHandle, state: &AppState, action: &str) -> Res
     match action {
         action if !state.check && (action == "open_main" || action.starts_with("open_main:")) => {
             let nav = action.strip_prefix("open_main:");
-            if nav.is_some_and(|value| !["projects", "models", "preferences", "usage", "settings"].contains(&value)) {
+            if nav.is_some_and(|value| !["projects", "models", "preferences", "usage", "settings", "onboarding"].contains(&value)) {
                 return Err("INVALID_WINDOW_ACTION".into());
             }
             window(app, "tray")?.hide().map_err(|_| "WINDOW_HIDE_FAILED")?;
@@ -371,6 +526,21 @@ fn copy_to_clipboard(window: WebviewWindow, text: String) -> Result<(), String> 
     }
 }
 #[tauri::command]
+fn set_window_theme(app: AppHandle, theme: String) -> Result<(), String> {
+    let dark = match theme.as_str() {
+        "obsidian" => true,
+        "frost" => false,
+        _ => return Err("INVALID_THEME".into()),
+    };
+    if let Some(main) = app.get_webview_window("main") {
+        apply_window_theme(&main, dark);
+    }
+    if let Some(tray) = app.get_webview_window("tray") {
+        apply_window_theme(&tray, dark);
+    }
+    Ok(())
+}
+#[tauri::command]
 fn report_check(app: AppHandle, window: WebviewWindow, state: State<'_, AppState>, ok: bool, note: String) {
     if state.check && window.label() == "main" {
         eprintln!("WEBVIEW_CHECK={ok} {}", note.replace(['\r', '\n'], " "));
@@ -383,6 +553,13 @@ fn report_check(app: AppHandle, window: WebviewWindow, state: State<'_, AppState
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let check = env::args().any(|arg| arg == "--check");
     let minimized = env::args().any(|arg| arg == "--tray");
+    let home = home_dir()?;
+    let instance = if check { None } else {
+        match InstanceGuard::acquire(&home)? {
+            Some(guard) => Some(guard),
+            None => return Ok(()),
+        }
+    };
     if check {
         // A hard deadline also covers a stalled WebView/event loop or blocked startup.
         thread::spawn(|| {
@@ -393,15 +570,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut daemon = DaemonBridge::start()?;
     if check {
-        let health = daemon.rpc("health", json!({}))?;
-        if health["healthy"] != true { return Err("DAEMON_UNHEALTHY".into()); }
         daemon.rpc("workspace.snapshot", json!({}))?;
     }
-    let state = AppState { daemon: Mutex::new(daemon), check, home: home_dir()? };
+    let state = AppState { daemon: Mutex::new(daemon), check, home, instance };
     let app = tauri::Builder::default().manage(state).setup(move |app| {
         let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html?view=main".into()))
             .title("NOEMATIC STUDIO").inner_size(1240., 820.).min_inner_size(980., 680.)
+            .theme(Some(Theme::Dark)).background_color(Color(15, 18, 24, 255))
             .visible(!check && !minimized).build()?;
+        apply_window_theme(&main, true);
         let main_handle = main.clone();
         main.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -412,8 +589,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Only the hidden main webview runs the frontend check, avoiding competing reports.
         if check { return Ok(()); }
         let tray = WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("index.html?view=tray".into()))
-            .title("NOEMATIC STUDIO").inner_size(368., 540.).decorations(false).always_on_top(true)
+            .title("NOEMATIC STUDIO TRAY").inner_size(368., 540.).decorations(false).always_on_top(true)
+            .theme(Some(Theme::Dark)).background_color(Color(15, 18, 24, 255))
             .skip_taskbar(true).resizable(false).visible(false).build()?;
+        apply_window_theme(&tray, true);
         let tray_handle = tray.clone();
         tray.on_window_event(move |event| match event {
             WindowEvent::Focused(false) if !check => { let _ = tray_handle.hide(); }
@@ -435,11 +614,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = perform_window_action(app, &app.state::<AppState>(), "toggle_tray");
                 }
             }).build(app)?;
+        if let Some(instance) = &app.state::<AppState>().instance {
+            instance.listen(app.handle().clone());
+        }
         Ok(())
-    }).invoke_handler(tauri::generate_handler![studio_rpc, app_env, window_action, open_project_docs, copy_to_clipboard, report_check])
+    }).invoke_handler(tauri::generate_handler![studio_rpc, app_env, window_action, open_project_docs, copy_to_clipboard, set_window_theme, report_check])
         .build(tauri::generate_context!())?;
     app.run(|app, event| {
-        if let tauri::RunEvent::Exit = event { app.state::<AppState>().shutdown(); }
+        if let tauri::RunEvent::Exit = event {
+            let state = app.state::<AppState>();
+            if let Some(instance) = &state.instance { instance.stop(); }
+            state.shutdown();
+        }
     });
     Ok(())
 }

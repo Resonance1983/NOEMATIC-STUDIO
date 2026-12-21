@@ -83,6 +83,15 @@ export async function copyToClipboard(text: string): Promise<void> {
   }
 }
 
+export async function setWindowTheme(theme: 'obsidian' | 'frost'): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await tauriInvoke<void>('set_window_theme', { theme });
+  } catch {
+    // ignore if unavailable
+  }
+}
+
 export async function reportCheck(ok: boolean, note: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await tauriInvoke<void>('report_check', { ok, note });
@@ -157,13 +166,40 @@ export function createEmptySnapshot(): WorkspaceSnapshot {
       capabilities: [],
     },
     settings: {
-      appearance: 'system',
+      appearance: 'obsidian',
       paused: false,
+      onboardingDismissed: false,
       weights: { authority: 40, recent: 20, history: 40 },
       effortWeights: { High: 100, Medium: 70, Low: 45, unknown: 60 },
       apis: {
-        primary: { name: '常规采集 API', provider: '未配置', endpoint: '', status: 'down' },
-        privateBackup: { name: '私密专用 API（兼备用）', provider: '未配置', endpoint: '', status: 'down' },
+        primary: {
+          name: '常规采集 API',
+          provider: '未配置',
+          endpoint: '',
+          model: '',
+          enabled: false,
+          status: 'down',
+          hasKey: false,
+          maskedKey: null,
+          lastTestedAt: null,
+          lastTestOk: null,
+          lastTestMessage: null,
+          lastLatencyMs: null,
+        },
+        privateBackup: {
+          name: '私密专用 API（兼备用）',
+          provider: '未配置',
+          endpoint: '',
+          model: '',
+          enabled: false,
+          status: 'down',
+          hasKey: false,
+          maskedKey: null,
+          lastTestedAt: null,
+          lastTestOk: null,
+          lastTestMessage: null,
+          lastLatencyMs: null,
+        },
       },
       apiBudget: { currency: 'USD', limit: 40 },
     },

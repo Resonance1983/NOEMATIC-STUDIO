@@ -4,13 +4,15 @@ import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {check,defaultGuards,dimensionNames,sourceNames,getSetting,setSetting,homes,now,openV4Db,safeText,transaction,withIdempotentTx} from './db.mjs';
-import {bindProject,requireBoundProject,setProjectPrivacy} from './policy.mjs';
+import {bindProject,readContract,requireBoundProject,setProjectPrivacy} from './policy.mjs';
 import {getGuards,setGuards} from './guards.mjs';
-import {applyConnection,previewConnection,uninstallConnection} from './global-connect.mjs';
+import {applyConnection,previewConnection,uninstallConnection,detectHostEnvironment,detectAllHosts} from './global-connect.mjs';
+import {clearApiKey,createLiveExtractorTransport,getApiKey,getSecretStatus,setApiKey,testApiEndpoint,validateApiEndpoint} from './secrets.mjs';
 import {computeModelScore,modelScores,recommendTeam,recordRatingEvent,revokeRatingEvent,roles,summarizeProjectRoles} from './scoring.mjs';
 import {decidePreference,listPreferences,MAX_MESSAGE,resume,saveHandoff,serveLines} from './mcp.mjs';
+import {refreshConnectedQuotas} from './quotas.mjs';
 import {arbiterStatus,enqueueJob,drainQueue,purgeQueue} from './arbiter.mjs';
-import {previewUsageImport,importUsageBatch,previewExtraction,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
+import {previewUsageImport,importUsageBatch,previewExtraction,previewLocalSnippets,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
 
 function projectId(db,args,{optional=false}={}) {
   if(args.projectRoot) return requireBoundProject(db,args.projectRoot).id;
@@ -30,19 +32,39 @@ function camel(row) {
   return Object.fromEntries(Object.entries(row).map(([key,value])=>[key.replace(/_([a-z0-9])/g,(_,c)=>c.toUpperCase()),value]));
 }
 const defaultApis={
-  primary:{name:'常规采集 API',provider:'未配置',endpoint:'',status:'down'},
-  privateBackup:{name:'私密专用 API（兼备用）',provider:'未配置',endpoint:'',status:'down'}
+  primary:{name:'常规采集 API',provider:'未配置',endpoint:'',model:'',enabled:false,status:'down',lastTestedAt:null,lastTestOk:null,lastTestMessage:null,lastLatencyMs:null},
+  privateBackup:{name:'私密专用 API（兼备用）',provider:'未配置',endpoint:'',model:'',enabled:false,status:'down',lastTestedAt:null,lastTestOk:null,lastTestMessage:null,lastLatencyMs:null}
 };
 const defaultBudget={currency:'USD',limit:40};
-function settings(db) {
+function apiSettings(db) {
   const stored=getSetting(db,'apis')??{};
+  return Object.fromEntries(Object.entries(defaultApis).map(([key,defaults])=>[key,{
+    ...Object.fromEntries(Object.entries(defaults).map(([field,fallback])=>[field,stored[key]?.[field]??fallback])),
+    enabled:stored[key]?.enabled??(stored[key]?.status==='online')
+  }]));
+}
+function settings(db) {
+  const apis=apiSettings(db),secrets=getSecretStatus(db);
   return {
-    appearance:getSetting(db,'appearance')??'system',paused:!!getSetting(db,'paused'),
+    appearance:getSetting(db,'appearance')??'obsidian',paused:!!getSetting(db,'paused'),
+    onboardingDismissed:!!getSetting(db,'onboardingDismissed'),
     weights:getSetting(db,'weights'),effortWeights:getSetting(db,'effortWeights'),
-    apis:Object.fromEntries(Object.entries(defaultApis).map(([key,defaults])=>[key,Object.fromEntries(Object.entries(defaults).map(([field,fallback])=>[field,stored[key]?.[field]??fallback]))])),
+    apis:Object.fromEntries(Object.entries(apis).map(([key,api])=>[key,{...api,hasKey:secrets[key].hasKey,maskedKey:secrets[key].masked}])),
     apiBudget:getSetting(db,'apiBudget')??defaultBudget
   };
 }
+function validateEndpoint(value,{allowEmpty=true}={}) {
+  safeText(value);
+  const base=validateApiEndpoint(value,{allowEmpty,errorCode:'INVALID_APIS'});
+  if(base) {
+    let decodedPath;
+    try {decodedPath=decodeURIComponent(new URL(base).pathname);} catch {check(false,'INVALID_APIS');}
+    safeText(decodedPath);
+  }
+  return base;
+}
+function apiChannel(channel) {check(Object.hasOwn(defaultApis,channel),'INVALID_CHANNEL');return channel;}
+function bumpEndpointRev(db) {setSetting(db,'endpointRev',(getSetting(db,'endpointRev')??1)+1);}
 function validateWeights(value,keys,predicate) {
   check(object(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key)&&predicate(value[key])),'INVALID_WEIGHTS');
 }
@@ -54,6 +76,7 @@ function updateSettings(db,args) {
       patch.appearance=args.appearance;
     }
     if(args.paused!==undefined) patch.paused=boolean(args.paused);
+    if(args.onboardingDismissed!==undefined) patch.onboardingDismissed=boolean(args.onboardingDismissed);
     if(args.weights!==undefined) {
       validateWeights(args.weights,['authority','recent','history'],value=>percentage(value)&&value>0);
       check(Math.abs(Object.values(args.weights).reduce((a,b)=>a+b,0)-100)<1e-8,'INVALID_WEIGHTS');
@@ -65,24 +88,24 @@ function updateSettings(db,args) {
     }
     if(args.apis!==undefined) {
       check(object(args.apis),'INVALID_APIS');
-      patch.apis=structuredClone(current.apis);
+      const stored=apiSettings(db);
+      patch.apis=structuredClone(stored);
       for(const [channel,metadata] of Object.entries(args.apis)) {
         check(Object.hasOwn(defaultApis,channel)&&object(metadata),'INVALID_APIS');
+        const next=patch.apis[channel];
         for(const [key,value] of Object.entries(metadata)) {
-          check(Object.hasOwn(defaultApis[channel],key),'INVALID_APIS');
+          check(['name','provider','endpoint','model','enabled','status'].includes(key),'INVALID_APIS');
           if(key==='status') check(['online','down'].includes(value),'INVALID_APIS');
-          safeText(value);
-          if(key==='endpoint'&&value!=='') {
-            let url,decodedPath;
-            try {url=new URL(value);decodedPath=decodeURIComponent(url.pathname);} catch {check(false,'INVALID_APIS');}
-            check(['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.search&&!url.hash,'INVALID_APIS');
-            safeText(decodedPath);
-          }
-          patch.apis[channel][key]=value;
+          else if(key==='enabled') boolean(value);
+          else if(key==='endpoint') {next[key]=validateEndpoint(value);continue;}
+          else safeText(value);
+          next[key]=value;
         }
-        check(patch.apis[channel].status!=='online'||patch.apis[channel].endpoint.trim().length>0,'INVALID_APIS');
+        next.enabled=metadata.enabled??(metadata.status!==undefined?metadata.status==='online':next.enabled);
+        check(!next.enabled||next.endpoint.trim().length>0,'INVALID_APIS');
+        next.status=next.enabled?'online':'down';
       }
-      if(JSON.stringify(patch.apis)!==JSON.stringify(current.apis)) setSetting(db,'endpointRev',(getSetting(db,'endpointRev')??1)+1);
+      if(JSON.stringify(patch.apis)!==JSON.stringify(stored)) bumpEndpointRev(db);
     }
     if(args.apiBudget!==undefined) {
       check(object(args.apiBudget)&&Object.keys(args.apiBudget).every(key=>Object.hasOwn(defaultBudget,key)),'INVALID_BUDGET');
@@ -93,6 +116,53 @@ function updateSettings(db,args) {
     for(const [key,value] of Object.entries(patch)) setSetting(db,key,value);
     return settings(db);
   });
+}
+function saveApi(db,args) {
+  const channel=apiChannel(args.channel);
+  transaction(db,()=>{
+    const apis=apiSettings(db),current=apis[channel],next={...current};
+    if(args.provider!==undefined) next.provider=safeText(args.provider);
+    if(args.endpoint!==undefined) next.endpoint=validateEndpoint(args.endpoint);
+    if(args.model!==undefined) next.model=safeText(args.model);
+    next.enabled=args.enabled!==undefined?Boolean(args.enabled):next.endpoint.trim().length>0;
+    next.status=next.enabled&&next.endpoint.trim().length>0?'online':'down';
+    const hasNewKey=typeof args.apiKey==='string'&&!!args.apiKey.trim();
+    const changeKey=hasNewKey||args.clearKey===true;
+    const previousKey=changeKey?getApiKey(db,channel):null;
+    const nextKey=hasNewKey?args.apiKey.trim():null;
+    apis[channel]=next;
+    setSetting(db,'apis',apis);
+    if(['endpoint','model','enabled'].some(field=>current[field]!==next[field])||(changeKey&&previousKey!==nextKey)) bumpEndpointRev(db);
+    if(hasNewKey) setApiKey(db,channel,args.apiKey);
+    else if(args.clearKey===true) clearApiKey(db,channel);
+  });
+  return settings(db);
+}
+function toggleApi(db,args) {
+  const channel=apiChannel(args.channel),enabled=boolean(args.enabled);
+  return transaction(db,()=>{
+    const apis=apiSettings(db);
+    check(!enabled||apis[channel].endpoint.trim().length>0,'ENDPOINT_REQUIRED');
+    apis[channel]={...apis[channel],enabled,status:enabled?'online':'down'};
+    setSetting(db,'apis',apis);
+    bumpEndpointRev(db);
+    return settings(db);
+  });
+}
+async function testApi(db,args,fetchFn) {
+  const channel=apiChannel(args.channel),saved=apiSettings(db)[channel];
+  const endpoint=validateEndpoint(args.endpoint??saved.endpoint,{allowEmpty:false});
+  const provider=safeText(args.provider??saved.provider),model=safeText(args.model??saved.model);
+  const apiKey=args.apiKey?.trim()||getApiKey(db,channel);
+  const result=await testApiEndpoint({provider,endpoint,model,apiKey},{fetchFn});
+  transaction(db,()=>{
+    const apis=apiSettings(db);
+    if((apis[channel].endpoint.trim()&&validateEndpoint(apis[channel].endpoint)===endpoint)||args.saveResult!==false) {
+      apis[channel]={...apis[channel],lastTestedAt:now(),lastTestOk:result.ok,lastTestMessage:result.message,lastLatencyMs:result.latencyMs};
+      setSetting(db,'apis',apis);
+    }
+  });
+  return result;
 }
 function dimension(row) {
   return {id:row.id,name:row.name===row.id?(dimensionNames[row.id]??row.name):row.name,sources:JSON.parse(row.sources_json),builtin:!!row.builtin,archived:!!row.archived};
@@ -118,11 +188,17 @@ function addDimension(db,{name,sources=[]}) {
 function projectView(db,p) {
   let gitChanged=false;
   try {if(fs.existsSync(path.join(p.root_path,'.git'))) gitChanged=resume(db,{projectRoot:p.root_path}).gitChanged;} catch { /* missing or changed binding */ }
+  let contract={};
+  try {contract=readContract(p.root_path);} catch { /* missing or invalid contract */ }
+  const contractRoles=Object.fromEntries(roles.filter(role=>object(contract.roles?.[role])).map(role=>{
+    const {mode,model,cli,effort,hostModel,note}=contract.roles[role];
+    return [role,{mode,model,cli,effort,hostModel,note}];
+  }));
   return {
     id:p.id,name:p.name,rootPath:p.root_path,privacyMode:p.privacy_mode,collectPerf:!!p.collect_perf,collectPref:!!p.collect_pref,
     savedPerf:!!p.saved_perf,savedPref:!!p.saved_pref,teamMode:p.team_mode,lockedRoles:JSON.parse(p.locked_roles_json),stage:p.stage,lane:p.lane,gitChanged,
     handoffs:db.prepare('SELECT id,version,from_host,goal,architecture,done,open_items,next_step,created_at FROM handoffs WHERE project_id=? ORDER BY version DESC').all(p.id).map(camel),
-    roles:desktopRoles(db,p.id)
+    roles:desktopRoles(db,p.id),contractRoles
   };
 }
 function desktopRoles(db,id) {
@@ -179,9 +255,10 @@ function upsertQuota(db,args) {
     return quotaView(db.prepare('SELECT * FROM quota_snapshots WHERE host=?').get(args.host));
   });
 }
-function usage(db,{host=null,source=null}={}) {
+function usage(db,{host=null,source=null,limit=null}={}) {
   optionalText(host);optionalText(source);
-  return db.prepare('SELECT id,host,source,project_id,label,tokens,observed_at,batch_id FROM usage_entries WHERE (? IS NULL OR host=?) AND (? IS NULL OR source=?) ORDER BY observed_at DESC,id').all(host,host,source,source).map(camel);
+  const sql='SELECT id,host,source,project_id,label,tokens,observed_at,batch_id FROM usage_entries WHERE (? IS NULL OR host=?) AND (? IS NULL OR source=?) ORDER BY observed_at DESC,id'+(Number.isSafeInteger(limit)&&limit>0?' LIMIT '+limit:'');
+  return db.prepare(sql).all(host,host,source,source).map(camel);
 }
 function preferenceView(db,row) {
   const {batch_id,...fields}=row;
@@ -251,21 +328,44 @@ function workspaceSnapshot(db) {
   db.exec('BEGIN');
   try {
     const dimensions=db.prepare('SELECT * FROM dimensions WHERE archived=0 ORDER BY sort_order,id').all().map(dimension);
-    const models=db.prepare('SELECT model_id FROM rating_events UNION SELECT model_id FROM auth_scores UNION SELECT actual_model FROM role_runs WHERE actual_model IS NOT NULL ORDER BY model_id').all().filter(row=>row.model_id!==null).map(({model_id:id})=>{
-      const host=db.prepare(`SELECT host FROM (SELECT host,created_at AS at FROM rating_events WHERE model_id=? UNION ALL SELECT host,created_at AS at FROM role_runs WHERE actual_model=?) WHERE host IS NOT NULL AND host<>'' ORDER BY at DESC LIMIT 1`).get(id,id)?.host??'Unknown';
+    const observed=new Map();
+    for(const row of db.prepare('SELECT label,tokens,host FROM usage_entries ORDER BY observed_at DESC,id').iterate()) {
+      const id=/^([A-Za-z0-9][A-Za-z0-9._:-]{2,60})\s*·/.exec(row.label)?.[1];
+      if(!id) continue;
+      const stats=observed.get(id)??{count:0,totalTokens:0,host:null};
+      stats.count++;
+      stats.totalTokens+=row.tokens??0;
+      stats.host ||= row.host;
+      observed.set(id,stats);
+    }
+    const modelIds=new Set(db.prepare('SELECT model_id FROM rating_events UNION SELECT model_id FROM auth_scores UNION SELECT actual_model FROM role_runs WHERE actual_model IS NOT NULL').all().map(row=>row.model_id).filter(id=>id!==null));
+    for(const id of observed.keys()) modelIds.add(id);
+    const hostNames={codex:'Codex',antigravity:'Antigravity',claude:'Claude Code'};
+    const models=[...modelIds].sort().map(id=>{
+      const {count,totalTokens,host:usageHost}=observed.get(id)??{count:0,totalTokens:0,host:null};
+      const host=db.prepare(`SELECT host FROM (SELECT host,created_at AS at FROM rating_events WHERE model_id=? UNION ALL SELECT host,created_at AS at FROM role_runs WHERE actual_model=?) WHERE host IS NOT NULL AND host<>'' ORDER BY at DESC LIMIT 1`).get(id,id)?.host??(Object.hasOwn(hostNames,usageHost)?hostNames[usageHost]:usageHost??'Unknown');
       const authScores=Object.fromEntries(db.prepare('SELECT source_id,score,verified,raw_metric,unit FROM auth_scores WHERE model_id=?').all(id).map(({source_id,...row})=>[source_id,{...camel(row),verified:!!row.verified}]));
       const ratings=db.prepare(`SELECT r.id,r.event_id,r.dim_id,r.score,e.effort,r.split_weight,r.confidence,e.origin,e.recent_eligible,e.observed_at,e.project_id,r.reason FROM model_ratings r JOIN rating_events e ON e.event_id=r.event_id WHERE e.model_id=? AND e.revoked=0 AND r.revoked=0 ORDER BY e.observed_at DESC,e.created_at DESC,r.id`).all(id).map(row=>({...camel(row),recentEligible:!!row.recent_eligible}));
-      return {id,name:id,host,authScores,overall:computeModelScore(db,id,'all'),byDim:Object.fromEntries(dimensions.map(d=>[d.id,computeModelScore(db,id,d.id)])),ratings};
+      return {id,name:id,host,usageStats:{count,totalTokens},authScores,overall:computeModelScore(db,id,'all'),byDim:Object.fromEntries(dimensions.map(d=>[d.id,computeModelScore(db,id,d.id)])),ratings};
     });
     const result={projects:db.prepare('SELECT * FROM projects WHERE root_path IS NOT NULL ORDER BY name,id').all().map(p=>projectView(db,p)),dimensions,
-      authSources:db.prepare('SELECT * FROM auth_sources ORDER BY id').all().map(authSource),models,preferences:preferences(db),quotas:quotas(db),usage:usage(db),guards:guardView(db),settings:settings(db),
+      authSources:db.prepare('SELECT * FROM auth_sources ORDER BY id').all().map(authSource),models,preferences:preferences(db),quotas:quotas(db),usage:usage(db,{limit:200}),guards:guardView(db),settings:settings(db),
       arbiter:arbiterStatus(db),importBatches:listImportBatches(db),
       diagnostics:{protocolVersion:1,schemaVersion:db.prepare('PRAGMA user_version').get().user_version,dbPath:path.join(homes.get(db),'studio-v4.sqlite'),pid:process.pid,nodeVersion:process.version}};
     db.exec('COMMIT');
     return result;
   } catch(error) {db.exec('ROLLBACK');throw error;}
 }
-export function createDispatcher(db) {
+function syncConnectionQuota(db,result) {
+  const host={antigravity:'Antigravity',codex:'Codex',claude:'Claude Code'}[result.host];
+  if(result.state==='installed') {
+    db.prepare(`INSERT INTO quota_snapshots(host,connected,billing_kind,stale,fetched_at) VALUES(?,1,'unknown',1,?)
+      ON CONFLICT(host) DO UPDATE SET connected=1`).run(host,now());
+  } else if(result.state==='unlinked') {
+    db.prepare('UPDATE quota_snapshots SET connected=0 WHERE host=? OR (?=\'Antigravity\' AND host=\'Antigravity · Claude\')').run(host,host);
+  }
+}
+export function createDispatcher(db,{fetchFn=globalThis.fetch}={}) {
   const previews=new Map();
   return (method,args={})=>{
     switch(method) {
@@ -278,11 +378,18 @@ export function createDispatcher(db) {
       case 'coldstart.preview_usage': return previewUsageImport(db,args);
       case 'coldstart.import_usage': return importUsageBatch(db,args);
       case 'coldstart.preview_extract': return previewExtraction(db,args);
-      case 'coldstart.run_extract': return runExtractionBatch(db,{...args,transport:undefined});
+      case 'coldstart.preview_local_snippets': return previewLocalSnippets(db,args);
+      case 'coldstart.run_extract': {
+        const useLive=args.liveExtract===true&&args.enqueueOnly!==true&&process.env.STUDIO_OFFLINE_ONLY!=='1';
+        return runExtractionBatch(db,{...args,transport:useLive?createLiveExtractorTransport(db,{fetchFn}):undefined});
+      }
       case 'coldstart.quick_calibrate': return quickCalibrate(db,args);
       case 'coldstart.batches': return listImportBatches(db);
       case 'coldstart.revert': return revertImportBatch(db,args);
       case 'settings.set': return updateSettings(db,args);
+      case 'apis.save': return saveApi(db,args);
+      case 'apis.toggle': return toggleApi(db,args);
+      case 'apis.test': return testApi(db,args,fetchFn);
       case 'dimensions.add': return addDimension(db,args);
       case 'auth_sources.toggle': {
         check(['online','down','unknown'].includes(args.status),'INVALID_SOURCE_STATUS');
@@ -293,6 +400,7 @@ export function createDispatcher(db) {
       case 'role_runs.record': return recordRole(db,args);
       case 'quotas.list': return quotas(db);
       case 'quotas.upsert': return upsertQuota(db,args);
+      case 'quotas.refresh': return refreshConnectedQuotas(db).map(quotaView);
       case 'usage.list': return usage(db,args);
       case 'preferences.revise': return changePreference(db,args,'revise');
       case 'preferences.verify': return changePreference(db,args,'verify');
@@ -311,6 +419,10 @@ export function createDispatcher(db) {
       case 'preferences.decide': return decidePreference(db,args);
       case 'guards.get': return getGuards(db,{projectDir:args.projectRoot});
       case 'guards.set': return updateGuards(db,args.guards??args);
+      case 'connect.detect': {
+        const options={homeDir:homes.get(db)};
+        return args.host===undefined?detectAllHosts(options):{hosts:[detectHostEnvironment(args.host,options)]};
+      }
       case 'connect.preview': {
         const preview=previewConnection(args.host,{...args,homeDir:homes.get(db)});
         if(preview.state!=='previewed') return preview;
@@ -323,10 +435,15 @@ export function createDispatcher(db) {
         const preview=previews.get(args.previewId);
         check(preview,'PREVIEW_REQUIRED');
         const result=applyConnection(preview,args);
+        syncConnectionQuota(db,result);
         if(result.state==='installed'||result.state==='unlinked') previews.delete(args.previewId);
         return result;
       }
-      case 'connect.uninstall': return uninstallConnection(args.host,{...args,homeDir:homes.get(db)});
+      case 'connect.uninstall': {
+        const result=uninstallConnection(args.host,{...args,homeDir:homes.get(db)});
+        syncConnectionQuota(db,result);
+        return result;
+      }
       case 'shutdown': return {shutdown:true};
       default:check(false,'METHOD_NOT_FOUND');
     }

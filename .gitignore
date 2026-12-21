@@ -17,6 +17,7 @@
 node_modules/
 dist/
 target/
+*.lnk
 .cache/
 .gemini/
 .codex/

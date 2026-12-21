@@ -1,20 +1,26 @@
 import { useState } from 'react';
-import { studioRpc } from '../lib/rpc';
+import { isTauriRuntime, studioRpc } from '../lib/rpc';
 import type {
-  ApiEndpointMeta,
   AppearanceMode,
   ConnectPreviewResult,
   GuardConfig,
+  HostDetection,
   WorkspaceSnapshot,
 } from '../lib/types';
+import { ApiConfigModal } from './ApiConfigModal';
+import { HistoryImportModal } from './HistoryImportModal';
 import { Modal } from './Modal';
 
 interface SettingsViewProps {
   snapshot: WorkspaceSnapshot;
+  hostDetections: HostDetection[];
+  activeProjectId: string;
+  onRefreshHosts: () => Promise<void>;
+  onOpenOnboarding: () => void;
   onSetAppearance: (mode: AppearanceMode) => Promise<void>;
   onTogglePause: () => Promise<void>;
   onSaveGuards: (guards: GuardConfig) => Promise<void>;
-  onSaveApi: (channel: 'primary' | 'privateBackup', meta: ApiEndpointMeta) => Promise<void>;
+  onToggleApi: (channel: 'primary' | 'privateBackup', enabled: boolean) => Promise<void>;
   onReload: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -41,48 +47,74 @@ const COVERAGE_TEXT: Record<string, string> = {
   budget: '对话水位与效能提醒',
 };
 
-type HostKey = 'antigravity' | 'codex' | 'claude';
-
-const HOST_META: Array<{ key: HostKey; label: string; entry: string; cfgHint: string; skillHint: string }> = [
+const FALLBACK_HOSTS: HostDetection[] = [
   {
-    key: 'antigravity',
+    host: 'antigravity',
     label: 'Antigravity',
     entry: '显式入口 /noematic-studio',
-    cfgHint: '例如：C:\\Users\\<用户>\\.gemini\\antigravity\\mcp_config.json',
-    skillHint: '例如：C:\\Users\\<用户>\\.gemini\\config\\skills\\noematic-studio\\SKILL.md',
+    installed: false,
+    connected: false,
+    conflict: false,
+    status: 'not_installed',
+    configPath: '',
+    skillPath: '',
+    configExists: false,
+    skillExists: false,
+    cliFound: false,
+    usageHintDir: null,
   },
   {
-    key: 'codex',
+    host: 'codex',
     label: 'Codex',
     entry: '显式入口 $noematic-studio',
-    cfgHint: '例如：C:\\Users\\<用户>\\.codex\\config.toml',
-    skillHint: '例如：C:\\Users\\<用户>\\.codex\\skills\\noematic-studio\\SKILL.md',
+    installed: false,
+    connected: false,
+    conflict: false,
+    status: 'not_installed',
+    configPath: '',
+    skillPath: '',
+    configExists: false,
+    skillExists: false,
+    cliFound: false,
+    usageHintDir: null,
   },
   {
-    key: 'claude',
+    host: 'claude',
     label: 'Claude Code',
     entry: '显式入口 /noematic-studio',
-    cfgHint: '例如：C:\\Users\\<用户>\\.claude.json',
-    skillHint: '例如：C:\\Users\\<用户>\\.claude\\skills\\noematic-studio\\SKILL.md',
+    installed: false,
+    connected: false,
+    conflict: false,
+    status: 'not_installed',
+    configPath: '',
+    skillPath: '',
+    configExists: false,
+    skillExists: false,
+    cliFound: false,
+    usageHintDir: null,
   },
 ];
 
 export function SettingsView({
   snapshot,
+  hostDetections,
+  activeProjectId,
+  onRefreshHosts,
+  onOpenOnboarding,
   onSetAppearance,
   onTogglePause,
   onSaveGuards,
-  onSaveApi,
+  onToggleApi,
   onReload,
   onToast,
 }: SettingsViewProps) {
   const [guardModal, setGuardModal] = useState<'safety' | 'efficiency' | 'quality' | null>(null);
   const [guardDraft, setGuardDraft] = useState<GuardConfig>(snapshot.guards.config);
   const [apiModal, setApiModal] = useState<'primary' | 'privateBackup' | null>(null);
-  const [apiDraft, setApiDraft] = useState<ApiEndpointMeta>(snapshot.settings.apis.primary);
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
-  // Connect wizard modal
-  const [connectHost, setConnectHost] = useState<HostKey | null>(null);
+  // Auto-matched Connect wizard modal
+  const [connectTarget, setConnectTarget] = useState<HostDetection | null>(null);
   const [connectCfgPath, setConnectCfgPath] = useState('');
   const [connectSkillPath, setConnectSkillPath] = useState('');
   const [connectUninstall, setConnectUninstall] = useState(false);
@@ -92,6 +124,7 @@ export function SettingsView({
   const g = snapshot.guards.config;
   const { primary, privateBackup } = snapshot.settings.apis;
   const arbiter = snapshot.arbiter;
+  const hosts = hostDetections.length ? hostDetections : FALLBACK_HOSTS;
 
   const safeSum = g.safety.enabled
     ? `拦截高危推送 · 小改动上限 ${g.safety.greenMaxFiles} 文件 · 只读目录受保护`
@@ -108,14 +141,6 @@ export function SettingsView({
     setGuardModal(kind);
   };
 
-  const openConnect = (host: HostKey) => {
-    setConnectHost(host);
-    setConnectCfgPath('');
-    setConnectSkillPath('');
-    setConnectUninstall(false);
-    setConnectPreview(null);
-  };
-
   const runBusy = async (fn: () => Promise<void>) => {
     setBusy(true);
     try {
@@ -127,14 +152,35 @@ export function SettingsView({
     }
   };
 
+  const openConnect = async (det: HostDetection) => {
+    const defaultUninstall = det.connected;
+    setConnectTarget(det);
+    setConnectCfgPath(det.configPath);
+    setConnectSkillPath(det.skillPath);
+    setConnectUninstall(defaultUninstall);
+    setConnectPreview(null);
+    if (!isTauriRuntime() || !det.configPath || !det.skillPath) return;
+    await runBusy(async () => {
+      const res = await studioRpc<ConnectPreviewResult>('connect.preview', {
+        host: det.host,
+        uninstall: defaultUninstall,
+        targetPaths: {
+          configPath: det.configPath,
+          skillPath: det.skillPath,
+        },
+      });
+      setConnectPreview(res);
+    });
+  };
+
   const handleConnectPreview = () =>
     runBusy(async () => {
-      if (!connectHost || !connectCfgPath.trim() || !connectSkillPath.trim()) {
-        onToast('请显式填写配置文件路径与技能文件路径');
+      if (!connectTarget || !connectCfgPath.trim() || !connectSkillPath.trim()) {
+        onToast('请确认配置文件路径与技能文件路径');
         return;
       }
       const res = await studioRpc<ConnectPreviewResult>('connect.preview', {
-        host: connectHost,
+        host: connectTarget.host,
         uninstall: connectUninstall,
         targetPaths: {
           configPath: connectCfgPath.trim(),
@@ -146,16 +192,21 @@ export function SettingsView({
 
   const handleConnectApply = () =>
     runBusy(async () => {
-      if (!connectHost || !connectPreview?.previewId) return;
+      if (!connectTarget || !connectPreview?.previewId) return;
       const res = await studioRpc<{ state: string; code?: string }>('connect.apply', {
         previewId: connectPreview.previewId,
         confirm: true,
       });
+      await onRefreshHosts();
       await onReload();
       if (res.state === 'installed' || res.state === 'unlinked') {
-        setConnectHost(null);
+        setConnectTarget(null);
         setConnectPreview(null);
-        onToast(res.state === 'installed' ? '已授权写入托管段，待宿主重启加载验证' : '已安全卸载托管段');
+        onToast(
+          res.state === 'installed'
+            ? '已授权写入托管段，待宿主新开会话加载验证'
+            : '已安全卸载托管段',
+        );
       } else {
         onToast(`接入未应用：${res.code ?? res.state}`);
       }
@@ -215,8 +266,6 @@ export function SettingsView({
     );
   };
 
-  const activeHostMeta = HOST_META.find((h) => h.key === connectHost) ?? null;
-
   return (
     <div className="settings-wrap">
       <div className="page-head" style={{ marginBottom: 0 }}>
@@ -234,7 +283,7 @@ export function SettingsView({
           <div className="group-row">
             <div>
               <strong style={{ fontSize: 13 }}>外观主题</strong>
-              <div className="muted">切换白天 Frost、黑夜 Obsidian 或跟随系统</div>
+              <div className="muted">默认黑夜 Obsidian，窗口边框与滚动条随主题同步切换</div>
             </div>
             <div className="seg">
               {(
@@ -267,30 +316,83 @@ export function SettingsView({
               aria-label="切换全局自动采集"
             />
           </div>
+          <div className="group-row interactive" onClick={() => onOpenOnboarding()}>
+            <div>
+              <strong style={{ fontSize: 13 }}>重新打开初始化向导</strong>
+              <div className="muted">按引导步骤重新检查工具接入与 AI 摘要助手</div>
+            </div>
+            <span className="muted">打开 ›</span>
+          </div>
+          <div className="group-row interactive" onClick={() => setImportModalOpen(true)}>
+            <div>
+              <div className="row-flex" style={{ gap: 7 }}>
+                <strong style={{ fontSize: 13 }}>历史数据冷启动</strong>
+                {(snapshot.importBatches ?? []).some((b) => b.status === 'active') && (
+                  <span className="tag ok">
+                    已导入 {(snapshot.importBatches ?? []).filter((b) => b.status === 'active').length} 批
+                  </span>
+                )}
+              </div>
+              <div className="muted">按需导入历史对话用量、协作任务、个人偏好与模型初评（支持一键撤回）</div>
+            </div>
+            <span className="muted">导入 / 管理 ›</span>
+          </div>
         </div>
       </div>
 
       <div>
-        <div className="eyebrow">开发工具连接（先预览差异再授权写入；未接入平台不在托盘显示）</div>
+        <div className="between" style={{ marginBottom: 6 }}>
+          <span className="eyebrow" style={{ margin: 0 }}>
+            开发工具连接（自动识别匹配本机配置，预览确认后写入）
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm btn-quiet"
+            disabled={busy}
+            onClick={() => void runBusy(onRefreshHosts)}
+          >
+            ↻ 重新探测本机
+          </button>
+        </div>
         <div className="group-box">
-          {HOST_META.map(({ key: hostKey, label, entry }) => {
-            const quotaRow = snapshot.quotas.find(
-              (q) => q.host.toLowerCase() === label.toLowerCase() || q.host.toLowerCase() === hostKey,
-            );
-            const connected = !!quotaRow?.connected;
+          {hosts.map((det) => {
+            const statusText =
+              det.status === 'connected'
+                ? '已接入'
+                : det.status === 'conflict'
+                ? '配置冲突'
+                : det.status === 'detected'
+                ? '已检测到 · 未接入'
+                : '本机未安装';
+            const tagCls =
+              det.status === 'connected'
+                ? 'ok'
+                : det.status === 'conflict'
+                ? 'bad'
+                : det.status === 'detected'
+                ? 'warn'
+                : '';
             return (
-              <div className="group-row interactive" key={hostKey} onClick={() => openConnect(hostKey)}>
+              <div className="group-row interactive" key={det.host} onClick={() => void openConnect(det)}>
                 <div className="row-flex" style={{ gap: 10 }}>
-                  <span className={`dot ${connected ? '' : 'muted'}`} />
+                  <span
+                    className={`dot ${
+                      det.status === 'connected' ? '' : det.status === 'detected' ? 'warn' : 'muted'
+                    }`}
+                  />
                   <div>
-                    <strong style={{ fontSize: 13 }}>{label}</strong>
+                    <strong style={{ fontSize: 13 }}>{det.label}</strong>
                     <div className="muted">
-                      {connected ? `已全局接入 · ${entry}` : `未接入 · ${entry} · 需显式路径预览授权`}
+                      {det.status === 'connected'
+                        ? `已全局接入 · ${det.entry}`
+                        : det.installed
+                        ? `已自动匹配路径 · ${det.entry}`
+                        : `未检测到安装目录 · ${det.entry}`}
                     </div>
                   </div>
                 </div>
                 <div className="row-flex" style={{ gap: 8 }}>
-                  <span className={`tag ${connected ? 'ok' : ''}`}>{connected ? '已接入' : '未接入'}</span>
+                  <span className={`tag ${tagCls}`}>{statusText}</span>
                   <span className="muted">配置 ›</span>
                 </div>
               </div>
@@ -300,49 +402,60 @@ export function SettingsView({
       </div>
 
       <div>
-        <div className="eyebrow">专用采集 API 与单向容灾（仅存端点元信息，绝不明文落密钥）</div>
+        <div className="eyebrow">专用采集 API 与单向容灾（API Key 经 Windows DPAPI 加密托管）</div>
         <div className="notice-strip" style={{ marginBottom: 8 }}>
           <span>⚠</span>
           <span>提醒：采集分析片段可能包含敏感信息。常规失效自动切私密备用；私密失效绝不回退常规。</span>
         </div>
         <div className="group-box">
-          <div
-            className="group-row interactive"
-            onClick={() => {
-              setApiDraft({ ...primary });
-              setApiModal('primary');
-            }}
-          >
-            <div>
-              <div className="row-flex">
-                <strong style={{ fontSize: 13 }}>常规采集 API（主通道）</strong>
-                <span className={`tag ${primary.status === 'online' && primary.endpoint.trim() ? 'ok' : 'bad'}`}>
-                  {primary.status === 'online' && primary.endpoint.trim() ? '正常' : '未配置 / 失效'}
-                </span>
+          {(
+            [
+              ['primary', '常规采集 API（主通道）', '服务「标准」项目', primary],
+              ['privateBackup', '私密专用 API（敏感通道 & 备用）', '服务「私密」项目及故障备份', privateBackup],
+            ] as const
+          ).map(([ch, title, roleDesc, meta]) => {
+            const active = meta.enabled && !!meta.endpoint.trim();
+            return (
+              <div className="group-row" key={ch}>
+                <div style={{ minWidth: 0 }}>
+                  <div className="row-flex" style={{ gap: 7, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 13 }}>{title}</strong>
+                    <span className={`tag ${active ? 'ok' : ''}`}>
+                      {active ? '已生效' : meta.endpoint ? '已暂停' : '未配置'}
+                    </span>
+                    {meta.model && <span className="tag mono">{meta.model}</span>}
+                    {meta.hasKey && <span className="tag mono">{meta.maskedKey}</span>}
+                    {meta.lastTestOk === true && (
+                      <span className="tag ok">
+                        ✓ 已连通{meta.lastLatencyMs ? ` ${meta.lastLatencyMs}ms` : ''}
+                      </span>
+                    )}
+                    {meta.lastTestOk === false && <span className="tag bad">✕ 连通失败</span>}
+                  </div>
+                  <div className="muted" style={{ marginTop: 2 }}>
+                    {meta.endpoint ? `${meta.provider} · ${meta.endpoint}` : `${meta.provider} · ${roleDesc}`}
+                  </div>
+                </div>
+                <div className="row-flex" style={{ gap: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-quiet"
+                    onClick={() => setApiModal(ch)}
+                  >
+                    配置 / 测试 ›
+                  </button>
+                  <button
+                    type="button"
+                    className={`switch ${active ? 'on' : ''}`}
+                    disabled={!meta.endpoint.trim()}
+                    onClick={() => void onToggleApi(ch, !active)}
+                    aria-label={`启停${title}`}
+                    title={meta.endpoint.trim() ? '开关采集通道' : '请先点击配置端点与模型'}
+                  />
+                </div>
               </div>
-              <div className="muted">{primary.provider} · 服务「标准」项目</div>
-            </div>
-            <span className="muted">配置 ›</span>
-          </div>
-
-          <div
-            className="group-row interactive"
-            onClick={() => {
-              setApiDraft({ ...privateBackup });
-              setApiModal('privateBackup');
-            }}
-          >
-            <div>
-              <div className="row-flex">
-                <strong style={{ fontSize: 13 }}>私密专用 API（敏感通道 & 备用）</strong>
-                <span className={`tag ${privateBackup.status === 'online' && privateBackup.endpoint.trim() ? 'ok' : 'bad'}`}>
-                  {privateBackup.status === 'online' && privateBackup.endpoint.trim() ? '正常' : '未配置 · 禁回退'}
-                </span>
-              </div>
-              <div className="muted">{privateBackup.provider} · 服务「私密」项目及故障备份</div>
-            </div>
-            <span className="muted">配置 ›</span>
-          </div>
+            );
+          })}
 
           {arbiter && (
             <div className="group-row">
@@ -426,16 +539,31 @@ export function SettingsView({
         </div>
       </div>
 
-      {activeHostMeta && (
+      {importModalOpen && (
+        <HistoryImportModal
+          snapshot={snapshot}
+          hostDetections={hostDetections}
+          activeProjectId={activeProjectId}
+          onClose={() => setImportModalOpen(false)}
+          onReload={onReload}
+          onToast={onToast}
+        />
+      )}
+
+      {connectTarget && (
         <Modal
-          title={`${activeHostMeta.label} · 托管接入与卸载预览`}
-          infoOnly
-          onClose={() => setConnectHost(null)}
+          title={`${connectTarget.label} · 托管接入与卸载预览`}
+          hideFooter
+          onClose={() => setConnectTarget(null)}
         >
           <div className="stack-sm">
             <div className="notice-strip">
               <span>✦</span>
-              <span>严禁静默修改全局配置。请显式填入目标文件路径，先预览变更差异与哈希，再手动授权写入或卸载。</span>
+              <span>
+                {connectTarget.installed
+                  ? '已自动识别匹配本机配置路径并生成预览（可按需微调），确认无误后再授权写入。'
+                  : '本机未检测到默认安装目录；如果你安装在自定义位置，可手动填写路径后预览。'}
+              </span>
             </div>
             <div className="seg" style={{ width: 'fit-content' }}>
               <button
@@ -460,10 +588,9 @@ export function SettingsView({
               </button>
             </div>
             <div className="field">
-              <label>目标配置文件路径</label>
+              <label>目标配置文件路径（已自动匹配）</label>
               <input
                 className="input mono"
-                placeholder={activeHostMeta.cfgHint}
                 value={connectCfgPath}
                 onChange={(e) => {
                   setConnectCfgPath(e.target.value);
@@ -475,7 +602,6 @@ export function SettingsView({
               <label>目标技能文件路径（必须以 noematic-studio\SKILL.md 结尾）</label>
               <input
                 className="input mono"
-                placeholder={activeHostMeta.skillHint}
                 value={connectSkillPath}
                 onChange={(e) => {
                   setConnectSkillPath(e.target.value);
@@ -502,23 +628,28 @@ export function SettingsView({
                         {item.section ? ` · ${item.section}` : ''}
                       </div>
                     </div>
-                    <span className="tag">{item.changed === false ? '无变化' : '待变更'}</span>
+                    <span className="tag">{item.changed === false ? '已一致' : '待变更'}</span>
                   </div>
                 ))}
               </div>
             )}
-            <div className="row-flex" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+            <div className="between" style={{ marginTop: 8 }}>
               <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleConnectPreview()}>
-                探测并预览差异
+                重新预览差异
               </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={busy || connectPreview?.state !== 'previewed' || !connectPreview.previewId}
-                onClick={() => void handleConnectApply()}
-              >
-                {connectUninstall ? '确认安全卸载' : '确认授权写入'}
-              </button>
+              <div className="row-flex" style={{ gap: 8 }}>
+                <button type="button" className="btn btn-sm btn-quiet" onClick={() => setConnectTarget(null)}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy || connectPreview?.state !== 'previewed' || !connectPreview.previewId}
+                  onClick={() => void handleConnectApply()}
+                >
+                  {connectUninstall ? '确认安全卸载' : '确认授权写入'}
+                </button>
+              </div>
             </div>
           </div>
         </Modal>
@@ -702,46 +833,13 @@ export function SettingsView({
       )}
 
       {apiModal && (
-        <Modal
-          title={`配置 ${apiModal === 'primary' ? '常规采集 API' : '私密专用 API（兼备用）'}`}
+        <ApiConfigModal
+          channel={apiModal}
+          initial={snapshot.settings.apis[apiModal]}
           onClose={() => setApiModal(null)}
-          onConfirm={async () => {
-            await onSaveApi(apiModal, apiDraft);
-            setApiModal(null);
-          }}
-        >
-          <div className="notice-strip" style={{ marginBottom: 12 }}>
-            <span>⚠</span>
-            <span>提醒：采集分析片段可能包含敏感信息，请仅填入信任端点；密钥由系统凭证管理器隔离保管，切勿在此粘贴密钥。</span>
-          </div>
-          <div className="field">
-            <label>服务名称</label>
-            <input
-              className="input"
-              value={apiDraft.provider}
-              onChange={(e) => setApiDraft({ ...apiDraft, provider: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>端点地址（不含密钥）</label>
-            <input
-              className="input mono"
-              value={apiDraft.endpoint}
-              onChange={(e) => setApiDraft({ ...apiDraft, endpoint: e.target.value })}
-            />
-          </div>
-          <div className="field">
-            <label>通道状态</label>
-            <select
-              className="select"
-              value={apiDraft.status}
-              onChange={(e) => setApiDraft({ ...apiDraft, status: e.target.value })}
-            >
-              <option value="online">已就绪</option>
-              <option value="down">未启用 / 暂不可用</option>
-            </select>
-          </div>
-        </Modal>
+          onSaved={onReload}
+          onToast={onToast}
+        />
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {assertLocalPath,check,resolveHome,sha} from './db.mjs';
@@ -269,4 +270,37 @@ export function verifyConnection(preview,{hostDiscovered=false,toolCallVerified=
 export function uninstallConnection(host,options={}) {
   const preview=previewConnection(host,{...options,uninstall:true});
   return preview.state==='previewed'?applyConnection(preview,options):preview;
+}
+
+export function detectHostEnvironment(host,{homeDir,userHome=os.homedir()}={}) {
+  check(validHosts.includes(host),'UNSUPPORTED_HOST');
+  const gemini=path.join(userHome,'.gemini'),codex=path.join(userHome,'.codex'),claude=path.join(userHome,'.claude');
+  const claudeConfig=path.join(userHome,'.claude.json');
+  const metadata={
+    antigravity:{label:'Antigravity',entry:'显式入口 /noematic-studio',configPath:path.join(gemini,'config','mcp_config.json'),
+      skillPath:path.join(gemini,'config','skills','noematic-studio','SKILL.md'),installPaths:[path.join(gemini,'config'),path.join(gemini,'antigravity')],usageDir:path.join(gemini,'antigravity','brain')},
+    codex:{label:'Codex',entry:'显式入口 $noematic-studio',configPath:path.join(codex,'config.toml'),
+      skillPath:path.join(codex,'skills','noematic-studio','SKILL.md'),installPaths:[codex],usageDir:path.join(codex,'sessions')},
+    claude:{label:'Claude Code',entry:'显式入口 /noematic-studio',configPath:claudeConfig,
+      skillPath:path.join(claude,'skills','noematic-studio','SKILL.md'),installPaths:[claude,claudeConfig],usageDir:path.join(claude,'projects')}
+  };
+  const {label,entry,configPath,skillPath,installPaths,usageDir}=metadata[host];
+  const installed=installPaths.some(dir=>fs.existsSync(dir));
+  const configExists=fs.existsSync(configPath),skillExists=fs.existsSync(skillPath);
+  let connected=false,conflict=false;
+  try {
+    const preview=previewConnection(host,{targetPaths:{configPath,skillPath},homeDir,uninstall:false});
+    conflict=preview.state==='conflict';
+    connected=preview.state==='previewed'&&preview.diff.every(d=>d.changed===false);
+  } catch(error) {
+    // An unsafe or inaccessible config requires manual review, just like a conflicting entry.
+    if(error.studioCode!=='UNSAFE_PATH'&&!['EACCES','EPERM','ENOTDIR'].includes(error.code)) throw error;
+    conflict=true;
+  }
+  const status=conflict?'conflict':connected?'connected':installed?'detected':'not_installed';
+  return {host,label,entry,installed,connected,conflict,status,configPath,skillPath,configExists,skillExists,cliFound:installed,usageHintDir:fs.existsSync(usageDir)?usageDir:null};
+}
+
+export function detectAllHosts(options={}) {
+  return {hosts:validHosts.map(host=>detectHostEnvironment(host,options))};
 }
