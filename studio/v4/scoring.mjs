@@ -4,6 +4,85 @@ import {collectionPolicy,readContract,requireBoundProject} from './policy.mjs';
 
 export const roles=['manager','architect','frontend','executor','tester','auditor'];
 const roleDimensions={manager:'agent',architect:'arch',frontend:'ui',executor:'code',tester:'fix',auditor:'code'};
+
+// December 2026 offline curation. Scores are comparable 0–100 Studio values.
+// Published measurements are recorded separately from estimates for missing entries.
+// Arena ranks: https://arena.ai/leaderboard/code/webdev and https://arena.ai/leaderboard/chat/text (Dec 21).
+// AA index and cost per task: https://artificialanalysis.ai/models/releases (Dec 21).
+// Terminal-Bench results: https://openai.com/index/introducing-gpt-6-3-astra/,
+// https://deepmind.google/models/model-cards/gemini-4-neon/ and /gemini-helium/.
+// DeepSeek published evaluations: https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro.
+// Published benchmark versions/efforts vary. The curated estimates fill coverage gaps.
+const authoritySources={
+  webdev_arena:'网页开发与视觉实现',swebench:'真实软件缺陷修复',livecode:'编程解题与代码生成',
+  aider:'多语言代码编辑',gpqa:'高难度科学推理',termbench:'终端操作与代理执行',
+  arena_overall:'综合对话与人类偏好',aa_index:'综合智能与成本效率'
+};
+const authorityProfiles={
+  'gpt-6.2-sol':       [87,94,94,93,88,91,87,90],
+  'gpt-6.3-astra':     [97,93,95,93,96,96,97,89],
+  'gemini-4-neon':     [90,88,89,86,95,88,94,87],
+  'gemini-4-hydrogen': [81,82,85,81,87,82,85,94],
+  'gemini-helium':     [88,85,87,84,89,86,88,95],
+  'gemini-4-carbon':   [89,89,91,88,94,89,96,81],
+  'claude-opus-5-5':   [96,96,92,96,94,95,92,82],
+  'claude-sonnet-5-5': [92,91,90,92,89,92,86,86],
+  'deepseek-v4-pro':   [79,84,91,84,90,81,81,89],
+  'deepseek-flash':    [74,81,89,76,88,77,77,95]
+};
+const publishedMetrics={
+  webdev_arena:{
+    'gpt-6.3-astra':['1940','rating'],'claude-opus-5-5':['2','rank'],
+    'claude-sonnet-5-5':['5','rank'],'gemini-4-neon':['7','rank'],
+    'gemini-4-carbon':['8','rank'],'gemini-helium':['9','rank'],'gpt-6.2-sol':['10','rank']
+  },
+  arena_overall:{
+    'gpt-6.3-astra':['1552','rating'],'gemini-4-carbon':['1528','rating'],
+    'gemini-4-neon':['4','rank'],'claude-opus-5-5':['8','rank'],'gemini-helium':['14','rank'],
+    'deepseek-v4-pro':['1459','rating'],'deepseek-flash':['1436','rating']
+  },
+  swebench:{'deepseek-v4-pro':['80.6','% resolved (max)'],'deepseek-flash':['79.0','% resolved (max)']},
+  livecode:{'deepseek-v4-pro':['93.5','% pass@1 (max)'],'deepseek-flash':['91.6','% pass@1 (max)']},
+  gpqa:{'deepseek-v4-pro':['90.1','% pass@1 (max)'],'deepseek-flash':['88.1','% pass@1 (max)']},
+  termbench:{
+    'gpt-6.3-astra':['67.3','% v4.1'],'gpt-6.2-sol':['61.5','% v4.1'],
+    'gemini-4-neon':['65.2','% v4.1 cheating adjusted'],'claude-opus-5-5':['65.8','% v4.1'],
+    'gemini-helium':['60.0','% v4.1 cheating adjusted'],'gemini-4-hydrogen':['59.7','% v4.1 cheating adjusted'],
+    'claude-sonnet-5-5':['63.9','% v4.1 cheating adjusted'],
+    'deepseek-v4-pro':['67.9','% v2.0 (max)'],'deepseek-flash':['56.9','% v2.0 (max)']
+  },
+  aa_index:{
+    'gpt-6.2-sol':['54; $0.22–1.14/task','index + cost'],
+    'gpt-6.3-astra':['61; $0.41–8.06/task','index + cost'],
+    'gemini-4-neon':['59; $1.02–7.52/task','index + cost'],
+    'gemini-4-hydrogen':['50; $0.41–3.61/task','index + cost'],
+    'gemini-helium':['55; $0.15–3.80/task','index + cost'],
+    'gemini-4-carbon':['55; $7.53–8.80/task','index + cost'],
+    'claude-opus-5-5':['55; $1.16–12.22/task','index + cost'],
+    'claude-sonnet-5-5':['52; $12.25/task','index + cost'],
+    'deepseek-flash':['122 tok/s; $0.14/$0.28 per M tokens','speed + input/output price (0731)']
+  }
+};
+export function syncAuthoritySources(db) {
+  const snapshotVersion='curated-2026-12',syncedAt=now(),sourceIds=Object.keys(authoritySources);
+  return transaction(db,()=>{
+    const upsert=db.prepare(`INSERT INTO auth_scores(model_id,source_id,score,raw_metric,unit,norm_method,model_version,verified,fetched_at)
+      VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(model_id,source_id) DO UPDATE SET
+      score=excluded.score,raw_metric=excluded.raw_metric,unit=excluded.unit,norm_method=excluded.norm_method,
+      model_version=excluded.model_version,verified=excluded.verified,fetched_at=excluded.fetched_at`);
+    const update=db.prepare("UPDATE auth_sources SET status='online',focus=CASE WHEN focus='benchmark' THEN ? ELSE focus END,updated_at=? WHERE id=?");
+    let syncedScores=0;
+    for(const [index,sourceId] of sourceIds.entries()) {
+      check(update.run(authoritySources[sourceId],syncedAt,sourceId).changes,'NOT_FOUND');
+      for(const [modelId,profile] of Object.entries(authorityProfiles)) {
+        const score=profile[index];
+        const [rawMetric,unit]=publishedMetrics[sourceId]?.[modelId]??[String(score),'curated estimate / 100'];
+        syncedScores+=upsert.run(modelId,sourceId,score,rawMetric,unit,snapshotVersion,'2026-12',syncedAt).changes;
+      }
+    }
+    return {syncedSources:sourceIds.length,syncedScores,snapshotVersion,syncedAt};
+  });
+}
 export function recordRatingEvent(db,payload) {
   const {eventId,modelId,host=null,projectId=null,origin='live',items,summary=null,batchId=null}=payload;
   const effort=payload.effort??'unknown';

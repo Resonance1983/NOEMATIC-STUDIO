@@ -845,7 +845,9 @@ try {
     const batch=importUsageBatch(db,{...args,confirm:true});assert.equal(batch.inserted,1);
     assert.equal(importUsageBatch(db,{...args,confirm:true}).skippedDuplicates,1);
     const snippets=previewLocalSnippets(db,args);
-    assert.deepEqual(snippets.items,[{text:'[Antigravity · invalid-date] 上轮模型回复：Synthetic assistant output ｜ 用户反馈：Prefer concise replies: [REDACTED:email]',redactions:['email'],model:'invalid-date'}]);
+    assert.deepEqual(snippets.items.map(({text,redactions,model})=>({text,redactions,model})),[{text:'[Antigravity · invalid-date] 上轮模型回复：Synthetic assistant output ｜ 用户反馈：Prefer concise replies: [REDACTED:email]',redactions:['email'],model:'invalid-date'}]);
+    assert.equal(snippets.items[0].sourceKind,'chat');
+    assert.deepEqual(snippets.items[0].turns.map(t=>t.body),['Synthetic assistant output','Prefer concise replies: [REDACTED:email]']);
     const model=createDispatcher(db)('workspace.snapshot').models.find(m=>m.id==='gemini-4-neon');
     assert.equal(model.host,'Antigravity');assert.deepEqual(model.usageStats,{count:1,totalTokens:32});
     revertImportBatch(db,{batchId:batch.batchId,confirm:true});
@@ -915,7 +917,7 @@ try {
         const rows=[context(model),context(model),context('minor-model'),user(`Prefer concise feedback for fixture${i}@example.invalid`),user(`Avoid unnecessary layout changes in fixture ${i}`),user(`Neutral synthetic command ${i}`),user('继续'),user('You are a synthetic subagent; follow this brief'),user('# Phase 4 automated brief')];
         fs.writeFileSync(path.join(folder,host==='antigravity'?'transcript.jsonl':`rollout-${i}.jsonl`),rows.map(row=>JSON.stringify(row)).join('\n'));
       }
-      const args={host,sourceDir},preview=previewLocalSnippets(db,args);
+      const args={host,sourceDir},preview=previewLocalSnippets(db,{...args,limit:24});
       assert.equal(preview.filesScanned,12);assert.equal(preview.conversationsSampled,12);assert.equal(preview.snippetCount,24);
       assert.equal(preview.redactedCount,12);
       assert.equal(new Set(preview.items.slice(0,12).map(item=>item.model)).size,12);
@@ -925,6 +927,7 @@ try {
         assert(items.some(item=>item.text.includes('[REDACTED:email]')));assert(items.some(item=>item.text.includes('Avoid unnecessary layout changes')));
       }
       const small=previewLocalSnippets(db,{...args,limit:4});assert.equal(small.conversationsSampled,4);assert.equal(small.snippetCount,4);
+      assert.equal(previewLocalSnippets(db,args).snippetCount,30);
     }
   });
   await test('v4.8 global MCP resume returns only globally visible preferences and guards',()=>{
@@ -970,8 +973,8 @@ try {
     }});
     const snippets=Array.from({length:37},(_,i)=>`[Codex · fixture-model] Synthetic preference fixture ${i+1}`);
     const result=await transport('primary',{endpoint:'https://fixture.invalid/v1',model:'fixture'},{snippets});
-    assert.deepEqual(result,{ok:true,data:{preferences:[],ratings:[]}});
-    for(const phrase of ['审美风格','交互直觉','协作节奏','沟通习惯','4–6 条','跨项目长期','15–48 字','严禁出现项目名','最多 8 条','85–94','75–84','55–72','modelId','ui|code|fix|arch|agent|cn|speed']) assert(prompt.includes(phrase),phrase);
+    assert.deepEqual(result,{ok:true,data:{extractorModel:'fixture',preferences:[],ratings:[]}});
+    for(const phrase of ['审美风格','交互直觉','协作节奏','沟通习惯','4–6 条','跨项目长期','15–46 字','严禁出现项目名','最多 10 条','85–94','78–85','72–79','55–70','modelId','ui|code|fix|arch|agent|cn|speed','委派交付','snippetIndex','narrative','brief','confidence']) assert(prompt.includes(phrase),phrase);
     assert(prompt.includes('[36] '+snippets[35]));assert(!prompt.includes('[37] '+snippets[36]));
   });
   await test('v4.10 canonical model references, legacy usage and calibration effort',()=>{
@@ -1089,6 +1092,160 @@ try {
       revertImportBatch(apiDb,{batchId:deferred.batchId,confirm:true});
       assert.equal(apiDb.prepare('PRAGMA user_version').get().user_version,1);
     } finally {apiDb.close();}
+  });
+  await test('v4.11 16 MiB conversation coverage and expanded redaction',()=>{
+    const secrets=['eyJabcdefghijk.abcdefghijklmnop.abcdefghijklmn','postgresql://fixture:pass@db.invalid/schema','192.0.2.10:443','13800138000','D:\\fixture\\private\\notes.txt','file:///E:/fixture/private/notes.txt'];
+    const redacted=redactText(secrets.join(' '));
+    for(const type of ['jwt','db_uri','ip_addr','phone','local_path']) assert(redacted.text.includes('[REDACTED:'+type+']'),type);
+    for(const secret of secrets) assert(!redacted.text.includes(secret));
+    assert.equal(redactText('v1.2.3.4 [REDACTED:user_path]').text,'v1.2.3.4 [REDACTED:user_path]');
+    for(const host of ['antigravity','codex']) {
+      const agy=host==='antigravity',sourceDir=path.join(lab,'large-'+host),at='2026-12-21T00:00:00Z';
+      fs.mkdirSync(sourceDir);
+      const rows=agy?[
+        {type:'USER_INPUT',content:'Always provide clear offline test evidence'},
+        {type:'PLANNER_RESPONSE',model:'gemini-4-neon-high',content:'Synthetic visible response',input_tokens:20,created_at:at}
+      ]:[
+        {type:'turn_context',payload:{model:'gpt-6.2-sol'}},
+        {type:'event_msg',payload:{type:'user_message',message:'Always provide clear offline test evidence'}},
+        {type:'event_msg',timestamp:at,payload:{type:'token_count',info:{last_token_usage:{total_tokens:20}}}}
+      ];
+      rows.splice(1,0,{type:'synthetic_padding',content:'x'.repeat(3*1024*1024)});
+      fs.writeFileSync(path.join(sourceDir,agy?'transcript.jsonl':'rollout-large.jsonl'),rows.map(r=>JSON.stringify(r)).join('\n'));
+      fs.writeFileSync(path.join(sourceDir,'oversized.json'),JSON.stringify({tokens:99,timestamp:at,content:'x'.repeat(2*1024*1024)}));
+      const args={host,sourceDir},usage=previewUsageImport(db,args),preview=previewLocalSnippets(db,args);
+      assert.equal(usage.itemCount,1);assert.equal(usage.skippedFiles,1);assert.equal(usage.totalTokens,20);
+      assert.equal(preview.filesScanned,1);assert.equal(preview.snippetCount,1);
+      const oversized=path.join(sourceDir,agy?'transcript.jsonl':'rollout-large.jsonl');
+      fs.truncateSync(oversized,16*1024*1024+1);
+      assert.equal(previewLocalSnippets(db,args).filesScanned,0);
+      assert.equal(previewUsageImport(db,args).skippedFiles,2);
+    }
+  });
+  await test('v4.11 samples distinct delegated deliveries alongside implicit-positive chat turns',()=>{
+    const sourceDir=path.join(lab,'dual-signal');fs.mkdirSync(sourceDir);
+    const user=message=>({type:'event_msg',payload:{type:'user_message',message}});
+    const assistant=message=>({type:'event_msg',payload:{type:'agent_message',message}});
+    const context=model=>({type:'turn_context',payload:{model}});
+    const write=(name,rows)=>fs.writeFileSync(path.join(sourceDir,'rollout-'+name+'.jsonl'),rows.map(r=>JSON.stringify(r)).join('\n'));
+    const outcome='Completed normalization and offline tests.\n\nAll synthetic tests passed. '+ 'Evidence of correct behavior. '.repeat(12)+'fixture@example.invalid';
+    write('task',[context('gpt-6.2-sol'),user('# v4.11 Backend Implementation Brief\nNormalize paths in D:\\fixture\\data\\test.json'),assistant('Intermediate response should not be used'),assistant(outcome),assistant(' ')]);
+    const reply='Implemented the requested changes with all verification details.\n\n\n\n'+ 'Readable supporting detail. '.repeat(12)+' password=fixture-pass';
+    const feedback='继续\n'+Array.from({length:12},(_,i)=>'验收下一步 '+i+'：保留证据').join('\n')+' 13800138000';
+    write('chat',[context('gemini-4-neon-high'),user('Please implement a compact offline workflow'),assistant(reply),user(feedback),assistant(reply),user('好的')]);
+    const preview=previewLocalSnippets(db,{host:'codex',sourceDir,limit:3});
+    assert.equal(preview.conversationsSampled,2);assert.equal(preview.snippetCount,3);
+    const task=preview.items.find(i=>i.sourceKind==='task'),chats=preview.items.filter(i=>i.sourceKind==='chat');
+    assert(task.text.startsWith('[委派交付 · Codex · gpt-6.2-sol] 任务目标：'));assert.equal(task.effort,'unknown');
+    assert(task.turns[0].body.includes('[REDACTED:local_path]'));assert(task.turns[1].body.includes('All synthetic tests passed'));
+    assert(task.turns[1].body.length>200);assert(task.turns[1].body.includes('[REDACTED:email]'));
+    assert(!JSON.stringify(task).includes('Intermediate response'));
+    const pair=chats.find(i=>i.turns[1]?.body.includes('验收下一步'));
+    assert(pair.turns[0].body.length>300);assert(pair.turns[0].body.includes('\n\n\n'));assert(!pair.turns[0].body.includes('\n\n\n\n'));
+    assert(pair.turns[1].body.includes('[REDACTED:phone]'));assert(pair.turns[0].body.includes('[REDACTED:credential]'));
+    assert(chats.some(i=>i.turns[1]?.body==='好的'));
+    for(const value of ['fixture-pass','fixture@example.invalid','13800138000','D:\\fixture']) assert(!JSON.stringify(preview).includes(value));
+    const agyDir=path.join(lab,'delegated-agy');fs.mkdirSync(agyDir);
+    fs.writeFileSync(path.join(agyDir,'transcript.jsonl'),[
+      {type:'SYSTEM_MESSAGE',content:'You are the subagent tasked with validating synthetic regression evidence.'},
+      {type:'PLANNER_RESPONSE',model:'gemini-4-neon-high',content:outcome}
+    ].map(r=>JSON.stringify(r)).join('\n'));
+    const agy=previewLocalSnippets(db,{host:'antigravity',sourceDir:agyDir});
+    assert.equal(agy.snippetCount,1);assert.equal(agy.items[0].sourceKind,'task');assert.equal(agy.items[0].effort,'High');
+  });
+  await test('v4.11 structured provenance round-trips through live mock, deferred queue and legacy snapshot',async()=>{
+    const isolated=openV4Db(path.join(lab,'v411-provenance'));
+    try {
+      const dispatch=createDispatcher(isolated),bound=bindProject(isolated,root,{confirm:true});
+      const meta={endpoint:'https://fixture.invalid/v1',provider:'Fixture Provider',model:'extractor-model'};
+      dispatch('settings.set',{apis:{primary:{...meta,status:'online'}}});
+      const snippets=[
+        {text:'[Codex · fixture-model] 用户需求：Synthetic first snippet',turns:[{role:'你的需求（脱敏）',kind:'user',body:'first source'}]},
+        {text:'[委派交付 · Codex · gpt-6.2-sol] task outcome fixture',sourceKind:'task',turns:[{role:'委派任务目标 fixture@example.invalid',kind:'user',body:'Task goal\n'+ '目标'.repeat(400)},{role:'模型交付结果',kind:'assistant',body:'Delivered all tests. password=fixture-pass'}]}
+      ];
+      const data={ratings:[{modelId:'gpt-6.2-sol',effort:'unknown',dimId:'code',score:89,confidence:0.75,sourceTag:'委派交付',brief:'单测验证一次全部通过',narrative:'完成委派测试，交付结果满足要求。',relatedPref:'重视测试证据',snippetIndex:2}],
+        preferences:[{category:'协作节奏',text:'提供完整可复查的测试证据',narrative:'用户习惯在交付时确认测试证据。',snippetIndex:2}]};
+      let prompt;
+      const transport=createLiveExtractorTransport(isolated,{fetchFn:async(url,options)=>{
+        assert.equal(url,meta.endpoint+'/chat/completions');prompt=JSON.parse(options.body).messages.at(-1).content;
+        return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify(data)}}]}));
+      }});
+      const args={host:'codex',snippets,confirm:true};
+      const preview=previewExtraction(isolated,args);assert.equal(preview.items[1].turns[0].body.length,700);
+      assert(!JSON.stringify(preview).includes('fixture-pass'));assert(!JSON.stringify(preview).includes('fixture@example.invalid'));
+      const immediate=await runExtractionBatch(isolated,{...args,transport});
+      assert.equal(immediate.ratingsImported,1);assert.equal(immediate.preferencesPending,1);
+      assert(prompt.includes('[2] '+snippets[1].text));assert(!prompt.includes('fixture-pass'));
+      const queued=await runExtractionBatch(isolated,{...args,projectId:bound.id,enqueueOnly:true});
+      const job=isolated.prepare('SELECT * FROM collector_queue').get();
+      assert.deepEqual(decryptQueuePayloadForTest(isolated,job).snippetTurns[1],preview.items[1].turns);
+      assert.equal(queued.queuedCount,1);assert.equal((await drainQueue(isolated,{transport})).delivered,1);
+      recordRatingEvent(isolated,{eventId:'legacy-rating',modelId:'legacy-model',summary:'Legacy summary',items:[{dimId:'code',score:75,reason:'Legacy reason'}]});
+      quickCalibrate(isolated,{confirm:true,preferences:[{text:'Legacy preference',rationale:'Legacy rationale'}]});
+      let snap=dispatch('workspace.snapshot');
+      const imported=snap.models.find(m=>m.id==='gpt-6.2-sol').ratings;
+      assert.equal(imported.length,2);
+      for(const rating of imported) {
+        const {brief,narrative,sourceTag,relatedPref,confidence}=data.ratings[0];
+        assert.deepEqual({brief:rating.brief,narrative:rating.narrative,sourceTag:rating.sourceTag,relatedPref:rating.relatedPref,confidence:rating.confidence},{brief,narrative,sourceTag,relatedPref,confidence});
+        assert.equal(rating.extractorModel,'Fixture Provider · extractor-model');assert.equal(rating.reason,brief);
+        assert.deepEqual(rating.turns,preview.items[1].turns);
+      }
+      for(const p of snap.preferences.pending) {
+        assert.equal(p.rationale,data.preferences[0].narrative);assert.equal(p.narrative,p.rationale);
+        assert.equal(p.extractorModel,'Fixture Provider · extractor-model');assert.deepEqual(p.turns,preview.items[1].turns);
+      }
+      const accepted=snap.preferences.pending[0].id;
+      dispatch('preferences.decide',{id:accepted,status:'active'});
+      snap=dispatch('workspace.snapshot');
+      assert.deepEqual(snap.preferences.history.find(p=>p.id===accepted).turns,preview.items[1].turns);
+      assert.equal(snap.preferences.history.find(p=>p.text==='Legacy preference').rationale,'Legacy rationale');
+      assert.equal(snap.models.find(m=>m.id==='legacy-model').ratings[0].narrative,'Legacy summary');
+      assert.equal(snap.diagnostics.schemaVersion,1);assert(Buffer.byteLength(JSON.stringify(snap))<440*1024);
+      const longTurns=[{role:'任务目标',kind:'user',body:'目标'.repeat(350)},{role:'交付结果',kind:'assistant',body:'完成'.repeat(350)}];
+      const many=await runExtractionBatch(isolated,{host:'codex',confirm:true,snippets:[{text:snippets[1].text,turns:longTurns}],
+        transport:()=>({ok:true,data:{ratings:Array.from({length:110},()=>({...data.ratings[0],snippetIndex:1}))}})});
+      assert.equal(many.ratingsImported,110);
+      snap=dispatch('workspace.snapshot');
+      assert(Buffer.byteLength(JSON.stringify(snap))<450*1024);
+      assert(snap.diagnostics.provenanceTurnsOmitted>0);
+      assert(snap.models.find(m=>m.id==='gpt-6.2-sol').ratings.some(r=>r.turns?.[0].body===longTurns[0].body));
+    } finally {isolated.close();}
+  });
+  await test('v4.11 authority sync is idempotent and confirmed reset is atomic',async()=>{
+    const isolatedHome=path.join(lab,'v411-reset'),isolated=openV4Db(isolatedHome);
+    try {
+      const dispatch=createDispatcher(isolated),bound=bindProject(isolated,root,{confirm:true});
+      dispatch('settings.set',{appearance:'frost'});
+      setApiKey(isolated,'primary','fixture-vault-key');
+      const authority=dispatch('auth_sources.sync');
+      assert.equal(authority.syncedSources,8);assert.equal(authority.syncedScores,80);assert.equal(authority.snapshotVersion,'curated-2026-12');
+      assert.equal(dispatch('auth_sources.sync').syncedScores,80);
+      let snap=dispatch('workspace.snapshot');
+      assert.equal(snap.authSources.length,8);assert(snap.authSources.every(s=>s.modelCount===10&&s.status==='online'&&s.focus!=='benchmark'));
+      assert.equal(snap.models.length,10);assert(snap.models.every(m=>m.overall.buckets.authority.score>0));
+      assert.equal(dispatch('auth_sources.toggle',{id:'swebench',status:'down'}).modelCount,10);
+      dispatch('auth_sources.sync');
+      const batch=quickCalibrate(isolated,{confirm:true,ratings:[{modelId:'fixture',dimId:'code',score:80}],preferences:['Fixture preference']});
+      dispatch('preferences.revise',{id:isolated.prepare('SELECT id FROM preferences').get().id,text:'Revised fixture preference'});
+      isolated.prepare('INSERT INTO usage_entries(id,host,source,label,tokens,observed_at) VALUES(?,?,?,?,?,?)').run('fixture-usage','codex','history','fixture',20,'2026-12-21T00:00:00Z');
+      const eventId=isolated.prepare('SELECT event_id FROM rating_events WHERE batch_id=?').get(batch.batchId).event_id;
+      enqueueJob(isolated,{kind:'perf',privacyClass:'standard',eventId,payload:{fixture:true}});
+      const tables=['model_ratings','rating_events','preference_revisions','preferences','usage_entries','import_batches','collector_queue'];
+      const counts=()=>tables.map(t=>isolated.prepare('SELECT COUNT(*) n FROM '+t).get().n);
+      const before=counts();assert(before.every(n=>n===1));
+      code(()=>dispatch('studio.reset_data',{confirm:'true'}),'CONFIRMATION_REQUIRED');assert.deepEqual(counts(),before);
+      isolated.exec("CREATE TRIGGER fixture_abort BEFORE DELETE ON usage_entries BEGIN SELECT RAISE(ABORT,'fixture reset failure'); END");
+      assert.throws(()=>dispatch('studio.reset_data',{confirm:true}));assert.deepEqual(counts(),before);
+      isolated.exec('DROP TRIGGER fixture_abort');
+      assert.deepEqual(dispatch('studio.reset_data',{confirm:true}),{reset:true,removedRatings:1,removedPreferences:1,removedUsage:1,removedBatches:1,removedQueue:1});
+      assert(counts().every(n=>n===0));
+      snap=dispatch('workspace.snapshot');
+      assert.equal(snap.settings.appearance,'frost');assert(snap.projects.some(p=>p.id===bound.id));assert.equal(getApiKey(isolated,'primary'),'fixture-vault-key');
+      assert.equal(snap.authSources.length,8);assert.equal(snap.models.length,10);assert.equal(snap.diagnostics.schemaVersion,1);
+      assert.equal(isolated.prepare('SELECT count(*) n FROM auth_scores').get().n,80);
+      assert(isolated.prepare('SELECT count(*) n FROM receipts').get().n>0);
+    } finally {isolated.close();}
   });
 } finally {
   db?.close();

@@ -21,6 +21,7 @@ interface SettingsViewProps {
   onTogglePause: () => Promise<void>;
   onSaveGuards: (guards: GuardConfig) => Promise<void>;
   onToggleApi: (channel: 'primary' | 'privateBackup', enabled: boolean) => Promise<void>;
+  onResetStudioData: () => Promise<void>;
   onReload: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -105,6 +106,7 @@ export function SettingsView({
   onTogglePause,
   onSaveGuards,
   onToggleApi,
+  onResetStudioData,
   onReload,
   onToast,
 }: SettingsViewProps) {
@@ -112,6 +114,8 @@ export function SettingsView({
   const [guardDraft, setGuardDraft] = useState<GuardConfig>(snapshot.guards.config);
   const [apiModal, setApiModal] = useState<'primary' | 'privateBackup' | null>(null);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [resetAck, setResetAck] = useState(false);
 
   // Auto-matched Connect wizard modal
   const [connectTarget, setConnectTarget] = useState<HostDetection | null>(null);
@@ -333,9 +337,25 @@ export function SettingsView({
                   </span>
                 )}
               </div>
-              <div className="muted">按需导入历史对话用量、协作任务、个人偏好与模型初评（支持一键撤回）</div>
+              <div className="muted">按需导入历史对话用量、协作任务、个人偏好与模型历史评分（支持一键撤回）</div>
             </div>
             <span className="muted">导入 / 管理 ›</span>
+          </div>
+          <div className="group-row">
+            <div>
+              <strong style={{ fontSize: 13, color: 'var(--danger)' }}>清空所有 Studio 采集数据</strong>
+              <div className="muted">一键清空模型评价、个人偏好、历史用量与批次记录（保留工具连接、API 密钥与外观设置）</div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={() => {
+                setResetAck(false);
+                setResetModalOpen(true);
+              }}
+            >
+              一键清空…
+            </button>
           </div>
         </div>
       </div>
@@ -548,6 +568,88 @@ export function SettingsView({
           onReload={onReload}
           onToast={onToast}
         />
+      )}
+
+      {resetModalOpen && (
+        <Modal
+          title="清空所有 Studio 采集数据"
+          hideFooter
+          closeDisabled={busy}
+          onClose={() => setResetModalOpen(false)}
+        >
+          <div className="eyebrow">将被清空</div>
+          <div className="group-box" style={{ marginBottom: 12 }}>
+            <div className="group-row" style={{ padding: '8px 13px' }}>
+              <span>模型历史评价</span>
+              <strong className="num">
+                {snapshot.models.reduce((sum, m) => sum + m.ratings.length, 0)} 条
+              </strong>
+            </div>
+            <div className="group-row" style={{ padding: '8px 13px' }}>
+              <span>个人偏好与修订记录</span>
+              <strong className="num">
+                {snapshot.preferences.pending.length + snapshot.preferences.history.length} 条
+              </strong>
+            </div>
+            <div className="group-row" style={{ padding: '8px 13px' }}>
+              <span>历史对话与任务用量</span>
+              <strong className="num">{snapshot.usage.length} 场</strong>
+            </div>
+            <div className="group-row" style={{ padding: '8px 13px' }}>
+              <span>导入批次与容灾队列</span>
+              <strong className="num">
+                {(snapshot.importBatches ?? []).filter((b) => b.status === 'active').length} 批 /{' '}
+                {(snapshot.arbiter?.queued ?? 0) + (snapshot.arbiter?.failed ?? 0)} 项
+              </strong>
+            </div>
+          </div>
+
+          <div
+            className="focus-card"
+            style={{ padding: '10px 13px', marginBottom: 14, background: 'var(--surface-subtle)' }}
+          >
+            <strong style={{ fontSize: 12, color: 'var(--accent)' }}>✓ 保留基础配置（无需重配）</strong>
+            <div className="muted" style={{ marginTop: 2 }}>
+              开发工具连接、API 密钥、已绑定项目、权威基准源、主题与工程守卫。
+            </div>
+          </div>
+
+          <label className="confirm-check-box">
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={resetAck}
+              onChange={(e) => setResetAck(e.target.checked)}
+            />
+            <span style={{ fontSize: 12.5, fontWeight: 550, color: 'var(--danger)' }}>
+              确认清空以上全部采集数据（清空后不可恢复）
+            </span>
+          </label>
+
+          <div className="between">
+            <button
+              type="button"
+              className="btn btn-sm btn-quiet"
+              disabled={busy}
+              onClick={() => setResetModalOpen(false)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger-solid"
+              disabled={busy || !resetAck}
+              onClick={() =>
+                void runBusy(async () => {
+                  await onResetStudioData();
+                  setResetModalOpen(false);
+                })
+              }
+            >
+              {busy ? '正在清空…' : '确认清空'}
+            </button>
+          </div>
+        </Modal>
       )}
 
       {connectTarget && (

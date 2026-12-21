@@ -205,7 +205,7 @@ export function HistoryImportModal({
             const s = await studioRpc<LocalSnippetsPreviewResult>('coldstart.preview_local_snippets', {
               host: t.host,
               sourceDir: t.dir,
-              limit: 24,
+              limit: 36,
             });
             snippetsByHost.push({ host: t.host, dir: t.dir, preview: s });
             totalSnippets += s.snippetCount;
@@ -270,7 +270,25 @@ export function HistoryImportModal({
       const usageJobs = wantUsage ? preview.usageByHost.filter((e) => e.preview.itemCount > 0) : [];
       const snippetJobs =
         wantPrefs || wantRatings ? preview.snippetsByHost.filter((e) => e.preview.items.length > 0) : [];
-      const totalWeight = usageJobs.length * 1 + snippetJobs.length * 3 + 1;
+      const chunkSize = 18;
+      const snippetChunks: Array<{
+        host: 'antigravity' | 'codex' | 'claude';
+        items: LocalSnippetsPreviewResult['items'];
+        chunkIndex: number;
+        chunkTotal: number;
+      }> = [];
+      for (const entry of snippetJobs) {
+        const totalChunks = Math.max(1, Math.ceil(entry.preview.items.length / chunkSize));
+        for (let c = 0; c < totalChunks; c += 1) {
+          snippetChunks.push({
+            host: entry.host,
+            items: entry.preview.items.slice(c * chunkSize, (c + 1) * chunkSize),
+            chunkIndex: c + 1,
+            chunkTotal: totalChunks,
+          });
+        }
+      }
+      const totalWeight = usageJobs.length * 1 + snippetChunks.length * 3 + 1;
       let doneWeight = 0;
 
       let importedUsage = 0;
@@ -298,20 +316,20 @@ export function HistoryImportModal({
         doneWeight += 1;
       }
 
-      if (snippetJobs.length > 0) {
+      if (snippetChunks.length > 0) {
         const targetProject = activeProjectId || snapshot.projects[0]?.id || undefined;
-        for (let idx = 0; idx < snippetJobs.length; idx += 1) {
-          const entry = snippetJobs[idx];
-          const label = HOST_LABELS[entry.host] ?? entry.host;
+        for (const chunk of snippetChunks) {
+          const label = HOST_LABELS[chunk.host] ?? chunk.host;
+          const batchSuffix = chunk.chunkTotal > 1 ? `（第 ${chunk.chunkIndex}/${chunk.chunkTotal} 批）` : '';
           const basePct = Math.max(25, Math.round((doneWeight / totalWeight) * 90));
           const capPct = Math.min(94, Math.round(((doneWeight + 2.7) / totalWeight) * 95));
           setProgress({
             pct: basePct,
             stage: apiReady
-              ? `正在调用 AI 摘要助手提炼 ${label} 偏好与历史模型评分…`
-              : `正在将 ${label} 脱敏片段放入本地加密队列…`,
+              ? `正在调用 AI 摘要助手提炼 ${label} 偏好与历史模型评分${batchSuffix}…`
+              : `正在将 ${label} 脱敏片段放入本地加密队列${batchSuffix}…`,
             detail: apiReady
-              ? `分析 ${entry.preview.items.length} 条跨对话脱敏片段（通常需要 5–15 秒）`
+              ? `分析 ${chunk.items.length} 条对话与交付脱敏片段（含完整上下文，约 10–20 秒）`
               : '配置 AI 摘要助手后可自动巡检提炼',
             active: true,
           });
@@ -323,8 +341,12 @@ export function HistoryImportModal({
             lastError?: string | null;
           }>('coldstart.run_extract', {
             projectId: targetProject,
-            host: entry.host,
-            snippets: entry.preview.items.map((i) => ({ text: i.text })),
+            host: chunk.host,
+            snippets: chunk.items.map((i) => ({
+              text: i.text,
+              turns: i.turns,
+              sourceKind: i.sourceKind,
+            })),
             confirm: true,
             enqueueOnly: !apiReady,
             liveExtract: apiReady,
@@ -334,7 +356,7 @@ export function HistoryImportModal({
           ratingsImported += res.ratingsImported ?? 0;
           preferencesPending += res.preferencesPending ?? 0;
           if (res.lastError) {
-            extractErrors.push(`${label}（${res.lastError}）`);
+            extractErrors.push(`${label}${batchSuffix}（${res.lastError}）`);
           }
           doneWeight += 3;
         }

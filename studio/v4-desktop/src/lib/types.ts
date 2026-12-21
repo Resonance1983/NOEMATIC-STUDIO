@@ -79,6 +79,7 @@ export interface AuthSourceItem {
   focus: string;
   status: string;
   updatedAt: string;
+  modelCount?: number;
 }
 
 export interface BucketSummary {
@@ -109,6 +110,12 @@ export interface ScoreResult {
   nEff: number;
 }
 
+export interface EvidenceTurn {
+  role: string;
+  kind: 'user' | 'assistant';
+  body: string;
+}
+
 export interface RatingEntry {
   id: string;
   eventId: string;
@@ -122,6 +129,12 @@ export interface RatingEntry {
   observedAt: string;
   projectId: string | null;
   reason: string | null;
+  brief?: string | null;
+  narrative?: string | null;
+  sourceTag?: string | null;
+  extractorModel?: string | null;
+  relatedPref?: string | null;
+  turns?: EvidenceTurn[] | null;
 }
 
 export interface ModelView {
@@ -140,6 +153,9 @@ export interface PendingPreference {
   category: string;
   text: string;
   rationale: string | null;
+  narrative?: string | null;
+  extractorModel?: string | null;
+  turns?: EvidenceTurn[] | null;
   sourceProject: string | null;
   privacyClass: 'standard' | 'project_only';
   createdAt: string;
@@ -159,6 +175,9 @@ export interface HistoryPreference {
   category: string;
   text: string;
   rationale: string | null;
+  narrative?: string | null;
+  extractorModel?: string | null;
+  turns?: EvidenceTurn[] | null;
   sourceProject: string | null;
   verifiedAt: string | null;
   createdAt: string;
@@ -256,7 +275,14 @@ export interface LocalSnippetsPreviewResult {
   conversationsSampled?: number;
   snippetCount: number;
   redactedCount: number;
-  items: Array<{ text: string; redactions: string[] }>;
+  items: Array<{
+    text: string;
+    redactions: string[];
+    turns?: EvidenceTurn[];
+    sourceKind?: 'chat' | 'task';
+    model?: string | null;
+    effort?: string;
+  }>;
 }
 
 export interface HostDetection {

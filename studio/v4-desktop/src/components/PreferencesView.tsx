@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { HistoryPreference, PendingPreference, WorkspaceSnapshot } from '../lib/types';
 import { Modal } from './Modal';
 
@@ -11,7 +11,11 @@ interface PreferencesViewProps {
   onRemove: (id: string) => Promise<void>;
 }
 
-const CATEGORIES = ['全部', '视觉审美', '交互体验', '协作风格', '表达习惯'];
+const BASE_CATEGORIES = ['全部', '审美风格', '交互直觉', '协作节奏', '沟通习惯'];
+
+type DetailTarget =
+  | { kind: 'pending'; item: PendingPreference }
+  | { kind: 'history'; item: HistoryPreference };
 
 export function PreferencesView({
   snapshot,
@@ -22,13 +26,19 @@ export function PreferencesView({
   onRemove,
 }: PreferencesViewProps) {
   const [filter, setFilter] = useState('全部');
+  const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
   const [editingPending, setEditingPending] = useState<PendingPreference | null>(null);
   const [editingHistory, setEditingHistory] = useState<HistoryPreference | null>(null);
   const [draftText, setDraftText] = useState('');
   const [draftReason, setDraftReason] = useState('');
 
-  const projectNames = new Map(snapshot.projects.map((p) => [p.id, p.name]));
-  const projectLabel = (id: string | null) => (id ? projectNames.get(id) ?? `${id.slice(0, 8)}…` : null);
+  const categories = useMemo(() => {
+    const set = new Set(BASE_CATEGORIES);
+    for (const p of snapshot.preferences.history) {
+      if (p.status !== 'ignored' && p.category) set.add(p.category);
+    }
+    return Array.from(set);
+  }, [snapshot.preferences.history]);
 
   const historyList = snapshot.preferences.history.filter(
     (p) => p.status !== 'ignored' && (filter === '全部' || p.category === filter),
@@ -40,7 +50,7 @@ export function PreferencesView({
         <div>
           <h2 className="page-title">个人偏好</h2>
           <p className="sub" style={{ marginTop: 3 }}>
-            对话中零打扰，候选偏好静默汇总于此供你确认与定期纠偏
+            列表保持极简，点击任意条目查看完整提炼总结与脱敏原始对话
           </p>
         </div>
       </div>
@@ -52,19 +62,17 @@ export function PreferencesView({
           </div>
           <div className="group-box" style={{ borderColor: 'rgba(245, 158, 11, 0.30)' }}>
             {snapshot.preferences.pending.map((it) => (
-              <div className="group-row" key={it.id} style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: 260 }}>
-                  <div className="row-flex" style={{ gap: 6, marginBottom: 4 }}>
-                    <span style={{ fontSize: 13.5, fontWeight: 600 }}>“{it.text}”</span>
+              <div className="p-line" key={it.id}>
+                <div className="p-main" onClick={() => setDetailTarget({ kind: 'pending', item: it })}>
+                  <div className="p-text">“{it.text}”</div>
+                  <div className="row-flex" style={{ gap: 8, marginTop: 4 }}>
+                    <span className="tag">{it.category}</span>
                     {it.privacyClass === 'project_only' && <span className="tag warn">仅限原项目</span>}
-                  </div>
-                  <div className="muted">
-                    {it.category}
-                    {it.sourceProject ? ` · 来自 ${projectLabel(it.sourceProject)}` : ''}
-                    {it.rationale ? ` · ${it.rationale}` : ''}
+                    <span className="muted num">{it.createdAt.slice(5, 10)}</span>
+                    <span className="muted">详情 ›</span>
                   </div>
                 </div>
-                <div className="row-flex">
+                <div className="row-flex" style={{ flexShrink: 0 }}>
                   <button
                     type="button"
                     className="btn btn-sm btn-primary"
@@ -100,7 +108,7 @@ export function PreferencesView({
         <div className="between" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
           <span className="eyebrow" style={{ margin: 0 }}>入库历史（定期翻阅与纠偏）</span>
           <div className="row-flex" style={{ gap: 4 }}>
-            {CATEGORIES.map((c) => (
+            {categories.map((c) => (
               <button
                 type="button"
                 key={c}
@@ -118,20 +126,18 @@ export function PreferencesView({
             historyList.map((it) => {
               const active = it.status === 'active';
               return (
-                <div className="group-row" key={it.id} style={{ opacity: active ? 1 : 0.48, flexWrap: 'wrap' }}>
-                  <div style={{ flex: 1, minWidth: 260 }}>
-                    <div className="row-flex" style={{ gap: 6, marginBottom: 3 }}>
-                      <span style={{ fontSize: 13 }}>{it.text}</span>
+                <div className="p-line" key={it.id} style={{ opacity: active ? 1 : 0.48 }}>
+                  <div className="p-main" onClick={() => setDetailTarget({ kind: 'history', item: it })}>
+                    <div className="p-text" style={{ fontWeight: 550 }}>{it.text}</div>
+                    <div className="row-flex" style={{ gap: 8, marginTop: 4 }}>
+                      <span className="tag">{it.category}</span>
                       {it.privacyClass === 'project_only' && <span className="tag warn">仅限原项目</span>}
-                      {it.revisions.length > 0 && <span className="tag">已修订 {it.revisions.length} 次</span>}
-                    </div>
-                    <div className="muted">
-                      {it.category}
-                      {it.sourceProject ? ` · ${projectLabel(it.sourceProject)}` : ''} · 收录于 {it.createdAt.slice(0, 10)} ·{' '}
-                      {it.verifiedAt ? `上次核验 ${it.verifiedAt.slice(0, 10)}` : '待核验'}
+                      {it.revisions.length > 0 && <span className="tag">修订 {it.revisions.length}</span>}
+                      <span className="muted num">{it.createdAt.slice(5, 10)}</span>
+                      <span className="muted">详情 ›</span>
                     </div>
                   </div>
-                  <div className="row-flex" style={{ gap: 4 }}>
+                  <div className="row-flex" style={{ gap: 4, flexShrink: 0 }}>
                     <button type="button" className="btn btn-sm btn-quiet" onClick={() => onVerify(it.id)}>
                       依然符合
                     </button>
@@ -168,6 +174,108 @@ export function PreferencesView({
           )}
         </div>
       </div>
+
+      {/* ==================== MODAL: PREFERENCE DETAIL (Level 2) ==================== */}
+      {detailTarget && (
+        <Modal
+          title="个人偏好提炼详情"
+          wide
+          hideFooter
+          onClose={() => setDetailTarget(null)}
+        >
+          <div className="detail-section">
+            <div className="row-flex" style={{ gap: 8, marginBottom: 8 }}>
+              <span className="tag">{detailTarget.item.category}</span>
+              {detailTarget.item.privacyClass === 'project_only' && (
+                <span className="tag warn">仅限原项目</span>
+              )}
+              <span className="muted num">{detailTarget.item.createdAt.slice(0, 10)}</span>
+            </div>
+            <div style={{ fontSize: 15, fontWeight: 650, color: 'var(--ink)', lineHeight: 1.5 }}>
+              “{detailTarget.item.text}”
+            </div>
+          </div>
+
+          <div className="detail-section">
+            <div className="eyebrow">采集模型总结</div>
+            <div className="summary-prose selectable">
+              {detailTarget.item.narrative || detailTarget.item.rationale || '暂无详细提炼总结'}
+            </div>
+          </div>
+
+          <div className="detail-section">
+            <div className="eyebrow">脱敏原始对话</div>
+            {detailTarget.item.turns && detailTarget.item.turns.length > 0 ? (
+              <div className="transcript-box selectable">
+                {detailTarget.item.turns.map((t, i) => (
+                  <div className={`turn ${t.kind}`} key={i}>
+                    <div className="turn-role">{t.role}</div>
+                    <div className="turn-body">{t.body}</div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="summary-prose muted">
+                该条偏好未附带原始对话片段（来自手动录入或早期批次）。
+              </div>
+            )}
+          </div>
+
+          <div className="meta-footer">
+            <span>
+              采集模型：
+              <strong style={{ color: 'var(--ink-2)' }}>
+                {detailTarget.item.extractorModel || '历史提炼'}
+              </strong>{' '}
+              · {detailTarget.item.createdAt.slice(0, 10)}
+            </span>
+            {detailTarget.kind === 'pending' ? (
+              <div className="row-flex" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  onClick={async () => {
+                    await onDecidePending(detailTarget.item.id, 'ignored');
+                    setDetailTarget(null);
+                  }}
+                >
+                  忽略
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    const p = detailTarget.item;
+                    setDetailTarget(null);
+                    setEditingPending(p);
+                    setDraftText(p.text);
+                  }}
+                >
+                  改写
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={async () => {
+                    await onDecidePending(detailTarget.item.id, 'active');
+                    setDetailTarget(null);
+                  }}
+                >
+                  确认收录
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                onClick={() => setDetailTarget(null)}
+              >
+                关闭
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {editingPending && (
         <Modal

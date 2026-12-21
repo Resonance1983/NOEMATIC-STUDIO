@@ -1,14 +1,25 @@
 import { useMemo, useState } from 'react';
-import type { ModelView, ScoreResult, WorkspaceSnapshot } from '../lib/types';
+import type { ModelView, RatingEntry, ScoreResult, WorkspaceSnapshot } from '../lib/types';
 import { Modal } from './Modal';
 
 interface ModelsViewProps {
   snapshot: WorkspaceSnapshot;
-  onSaveRules: (weights: { authority: number; recent: number; history: number }, effortWeights: { High: number; Medium: number; Low: number; unknown: number }) => Promise<void>;
+  onSaveRules: (
+    weights: { authority: number; recent: number; history: number },
+    effortWeights: { High: number; Medium: number; Low: number; unknown: number },
+  ) => Promise<void>;
   onAddDimension: (name: string) => Promise<void>;
-  onAddRating: (payload: { modelId: string; host: string; dimId: string; effort: 'High' | 'Medium' | 'Low'; score: number; reason: string }) => Promise<void>;
+  onAddRating: (payload: {
+    modelId: string;
+    host: string;
+    dimId: string;
+    effort: 'High' | 'Medium' | 'Low';
+    score: number;
+    reason: string;
+  }) => Promise<void>;
   onRevokeRating: (eventId: string) => Promise<void>;
   onToggleAuthSource: (id: string, status: 'online' | 'down') => Promise<void>;
+  onSyncAuthSources: () => Promise<void>;
 }
 
 const RADAR_COLORS = ['var(--accent)', 'var(--indigo)', 'var(--violet)', 'var(--amber)'];
@@ -18,6 +29,18 @@ function getModelDimScore(model: ModelView, dimId: string): ScoreResult {
   return model.byDim[dimId] ?? model.overall;
 }
 
+function ratingSourceMeta(r: RatingEntry): { label: string; cls: string } {
+  if (r.sourceTag === '委派交付') return { label: '委派交付', cls: 'indigo' };
+  if (r.origin === 'manual') return { label: '人工录入', cls: '' };
+  if (r.score < 70) return { label: '对话实测', cls: 'bad' };
+  return { label: r.sourceTag || '对话实测', cls: 'ok' };
+}
+
+function ratingBriefText(r: RatingEntry): string {
+  const raw = (r.brief || r.reason || r.narrative || '历史评价记录').trim();
+  return raw.length > 26 ? `${raw.slice(0, 24)}…` : raw;
+}
+
 export function ModelsView({
   snapshot,
   onSaveRules,
@@ -25,17 +48,22 @@ export function ModelsView({
   onAddRating,
   onRevokeRating,
   onToggleAuthSource,
+  onSyncAuthSources,
 }: ModelsViewProps) {
-  const [tab, setTab] = useState<'board' | 'compare' | 'sources'>('board');
+  const [tab, setTab] = useState<'board' | 'sources'>('board');
   const [selectedDim, setSelectedDim] = useState<string>('all');
   const [selectedHost, setSelectedHost] = useState<string>('全部');
-  const [compareIds, setCompareIds] = useState<string[]>(() =>
-    snapshot.models.slice(0, 3).map((m) => m.id),
-  );
+  const [compareMode, setCompareMode] = useState(false);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [radarOpen, setRadarOpen] = useState(false);
+
   const [inspectTarget, setInspectTarget] = useState<{ modelId: string; dimId: string } | null>(null);
+  const [detailRating, setDetailRating] = useState<RatingEntry | null>(null);
+
   const [rulesOpen, setRulesOpen] = useState(false);
   const [dimOpen, setDimOpen] = useState(false);
   const [ratingOpen, setRatingOpen] = useState(false);
+  const [syncingAuth, setSyncingAuth] = useState(false);
 
   const [wAuth, setWAuth] = useState(snapshot.settings.weights.authority);
   const [wRec, setWRec] = useState(snapshot.settings.weights.recent);
@@ -51,6 +79,11 @@ export function ModelsView({
   const [rateEffort, setRateEffort] = useState<'High' | 'Medium' | 'Low'>('High');
   const [rateScore, setRateScore] = useState(92);
   const [rateReason, setRateReason] = useState('');
+
+  const dimNameMap = useMemo(
+    () => new Map(snapshot.dimensions.map((d) => [d.id, d.name])),
+    [snapshot.dimensions],
+  );
 
   const hosts = useMemo(() => {
     const s = new Set<string>(snapshot.models.map((m) => m.host));
@@ -84,16 +117,55 @@ export function ModelsView({
   const inspectRes =
     inspectModel && inspectTarget ? getModelDimScore(inspectModel, inspectTarget.dimId) : null;
 
+  const togglePick = (id: string) => {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 4) return prev;
+      return [...prev, id];
+    });
+  };
+
+  const toggleCompareMode = () => {
+    setCompareMode((prev) => {
+      if (prev) setCompareIds([]);
+      return !prev;
+    });
+  };
+
+  const handleSyncAuth = async () => {
+    setSyncingAuth(true);
+    try {
+      await onSyncAuthSources();
+    } finally {
+      setSyncingAuth(false);
+    }
+  };
+
+  const filteredRatings = inspectModel && inspectTarget
+    ? inspectModel.ratings.filter(
+        (r) => inspectTarget.dimId === 'all' || r.dimId === inspectTarget.dimId,
+      )
+    : [];
+
   return (
     <div className="stack">
       <div className="page-head" style={{ marginBottom: 0 }}>
         <div>
           <h2 className="page-title">模型经验</h2>
           <p className="sub" style={{ marginTop: 3 }}>
-            点击任意模型查看加权公式、多源权威依据与历史评价明细
+            综合多源权威基准与个人历史实测，点击任意模型查看得分构成与历史评价
           </p>
         </div>
         <div className="row-flex">
+          {tab === 'board' && (
+            <button
+              type="button"
+              className={`btn btn-sm ${compareMode ? 'btn-active-mode' : ''}`}
+              onClick={toggleCompareMode}
+            >
+              {compareMode ? '✕ 退出对比' : '⇄ 模型对比'}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm btn-quiet"
@@ -107,7 +179,7 @@ export function ModelsView({
               setRulesOpen(true);
             }}
           >
-            ⚙ 评分与档位规则
+            ⚙ 规则
           </button>
           <button type="button" className="btn btn-sm" onClick={() => setDimOpen(true)}>
             + 维度
@@ -116,7 +188,7 @@ export function ModelsView({
             type="button"
             className="btn btn-sm btn-primary"
             onClick={() => {
-              setRateModel(snapshot.models[0]?.id ?? 'gemini-neon');
+              setRateModel(snapshot.models[0]?.id ?? 'gemini-4-neon');
               setRateHost(snapshot.models[0]?.host ?? 'Antigravity');
               setRateDim(snapshot.dimensions[0]?.id ?? 'ui');
               setRateEffort('High');
@@ -140,141 +212,66 @@ export function ModelsView({
         </button>
         <button
           type="button"
-          className={`tab-btn ${tab === 'compare' ? 'active' : ''}`}
-          onClick={() => setTab('compare')}
-        >
-          雷达对比 ({picked.length})
-        </button>
-        <button
-          type="button"
           className={`tab-btn ${tab === 'sources' ? 'active' : ''}`}
-          onClick={() => setTab('sources')}
+          onClick={() => {
+            setCompareMode(false);
+            setCompareIds([]);
+            setTab('sources');
+          }}
         >
           权威来源 ({onlineAuthCount}/{snapshot.authSources.length})
         </button>
       </div>
 
       {tab === 'sources' && (
-        <div className="group-box">
-          {snapshot.authSources.map((s) => {
-            const online = ['online', 'healthy', 'ok', 'available'].includes(s.status);
-            return (
-              <div className="group-row" key={s.id}>
-                <div>
-                  <strong style={{ fontSize: 13 }}>{s.name}</strong>
-                  <div className="muted">
-                    {s.focus} · 状态 {online ? '在线' : s.status === 'down' ? '暂不可用' : '待同步'}
+        <div className="stack-sm">
+          <div className="focus-card between" style={{ padding: '14px 16px' }}>
+            <div>
+              <strong style={{ fontSize: 13.5 }}>
+                多源权威基准（{onlineAuthCount}/{snapshot.authSources.length} 已生效）
+              </strong>
+              <div className="muted" style={{ marginTop: 2 }}>
+                同步已核验公开基准快照以稳固 40% 权威桶分值；未收录模型自动归一化跳过，绝不编分
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={syncingAuth}
+              onClick={() => void handleSyncAuth()}
+            >
+              {syncingAuth ? '同步中…' : '↻ 同步权威基准'}
+            </button>
+          </div>
+          <div className="group-box">
+            {snapshot.authSources.map((s) => {
+              const online = ['online', 'healthy', 'ok', 'available'].includes(s.status);
+              return (
+                <div className="group-row" key={s.id}>
+                  <div>
+                    <div className="row-flex" style={{ gap: 7 }}>
+                      <strong style={{ fontSize: 13 }}>{s.name}</strong>
+                      <span className={`tag ${online ? 'ok' : s.status === 'down' ? 'bad' : ''}`}>
+                        {online ? '已生效' : s.status === 'down' ? '已停用' : '待同步'}
+                      </span>
+                      {(s.modelCount ?? 0) > 0 && (
+                        <span className="tag mono">{s.modelCount} 个模型</span>
+                      )}
+                    </div>
+                    <div className="muted" style={{ marginTop: 2 }}>
+                      {s.focus} · {s.updatedAt.slice(0, 10)}
+                    </div>
                   </div>
-                </div>
-                <div className="row-flex">
-                  <span className={`tag ${online ? 'ok' : s.status === 'down' ? 'bad' : ''}`}>
-                    {online ? '正常' : s.status === 'down' ? '已失效' : '未同步'}
-                  </span>
                   <button
                     type="button"
                     className="btn btn-sm btn-quiet"
                     onClick={() => onToggleAuthSource(s.id, online ? 'down' : 'online')}
                   >
-                    {online ? '模拟失效' : '标为正常'}
+                    {online ? '模拟失效' : '恢复生效'}
                   </button>
                 </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {tab === 'compare' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
-          <div className="focus-card">
-            <div className="row-flex" style={{ marginBottom: 10 }}>
-              {picked.map((m, i) => (
-                <span key={m.id} className="tag" style={{ color: RADAR_COLORS[i % 4] }}>
-                  {m.name}
-                </span>
-              ))}
-            </div>
-            {picked.length >= 2 && snapshot.dimensions.length >= 3 ? (
-              <svg viewBox="0 0 320 280" style={{ width: '100%', maxWidth: 340, display: 'block', margin: '0 auto' }}>
-                {[25, 50, 75, 100].map((v) => {
-                  const pts = snapshot.dimensions
-                    .map((_, i) => {
-                      const a = (Math.PI * 2 * i) / snapshot.dimensions.length - Math.PI / 2;
-                      return `${160 + Math.cos(a) * (v / 100) * 94},${140 + Math.sin(a) * (v / 100) * 94}`;
-                    })
-                    .join(' ');
-                  return <polygon key={v} points={pts} fill="none" stroke="var(--line-strong)" />;
-                })}
-                {snapshot.dimensions.map((d, i) => {
-                  const a = (Math.PI * 2 * i) / snapshot.dimensions.length - Math.PI / 2;
-                  const x = 160 + Math.cos(a) * 94;
-                  const y = 140 + Math.sin(a) * 94;
-                  const lx = 160 + Math.cos(a) * 118;
-                  const ly = 140 + Math.sin(a) * 118;
-                  return (
-                    <g key={d.id}>
-                      <line x1={160} y1={140} x2={x} y2={y} stroke="var(--line)" />
-                      <text x={lx} y={ly} fill="var(--ink-2)" fontSize={11} textAnchor="middle" dominantBaseline="middle">
-                        {d.name}
-                      </text>
-                    </g>
-                  );
-                })}
-                {picked.map((m, mi) => {
-                  const pts = snapshot.dimensions
-                    .map((d, i) => {
-                      const val = getModelDimScore(m, d.id).total ?? 0;
-                      const a = (Math.PI * 2 * i) / snapshot.dimensions.length - Math.PI / 2;
-                      return `${160 + Math.cos(a) * (val / 100) * 94},${140 + Math.sin(a) * (val / 100) * 94}`;
-                    })
-                    .join(' ');
-                  return (
-                    <polygon
-                      key={m.id}
-                      points={pts}
-                      fill={RADAR_COLORS[mi % 4]}
-                      fillOpacity={0.14}
-                      stroke={RADAR_COLORS[mi % 4]}
-                      strokeWidth={2}
-                    />
-                  );
-                })}
-              </svg>
-            ) : (
-              <p className="sub">请在能力排行中勾选至少 2 个模型进行雷达对比。</p>
-            )}
-          </div>
-          <div className="group-box">
-            {snapshot.dimensions.map((d) => (
-              <div className="group-row" key={d.id} style={{ display: 'block' }}>
-                <div className="between" style={{ marginBottom: 6 }}>
-                  <strong style={{ fontSize: 12.5 }}>{d.name}</strong>
-                  <div className="row-flex" style={{ gap: 10 }}>
-                    {picked.map((m, i) => {
-                      const sc = getModelDimScore(m, d.id).total;
-                      return (
-                        <button
-                          type="button"
-                          key={m.id}
-                          className="num"
-                          style={{ fontSize: 12, fontWeight: 650, color: RADAR_COLORS[i % 4] }}
-                          onClick={() => setInspectTarget({ modelId: m.id, dimId: d.id })}
-                        >
-                          {m.name.split(' ')[0]} {sc !== null ? sc.toFixed(1) : '—'}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  {picked.map((m, i) => (
-                    <div className="bar" key={m.id}>
-                      <i style={{ width: `${getModelDimScore(m, d.id).total ?? 0}%`, background: RADAR_COLORS[i % 4] }} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -301,179 +298,458 @@ export function ModelsView({
                 </button>
               ))}
             </div>
-            <select
-              className="select"
-              style={{ width: 'auto', padding: '4px 9px', fontSize: 12 }}
-              value={selectedHost}
-              onChange={(e) => setSelectedHost(e.target.value)}
-            >
-              {hosts.map((h) => (
-                <option key={h} value={h}>
-                  平台：{h}
-                </option>
-              ))}
-            </select>
+            <div className="row-flex" style={{ gap: 10 }}>
+              <span className="muted">
+                <span className="dot" style={{ background: 'var(--indigo)', marginRight: 3 }} />
+                权威 ·{' '}
+                <span className="dot" style={{ marginRight: 3 }} />
+                近期 ·{' '}
+                <span className="dot violet" style={{ marginRight: 3 }} />
+                历史
+              </span>
+              <select
+                className="select"
+                style={{ width: 'auto', padding: '4px 9px', fontSize: 12 }}
+                value={selectedHost}
+                onChange={(e) => setSelectedHost(e.target.value)}
+              >
+                {hosts.map((h) => (
+                  <option key={h} value={h}>
+                    平台：{h}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
-          <div className="group-box">
+          <div className={`group-box ${compareMode ? 'lb-compare' : ''}`}>
             <div className="lb-head">
-              <span>对比</span>
+              {compareMode && <span>选</span>}
               <span style={{ textAlign: 'center' }}>#</span>
               <span>模型</span>
               <span>得分构成</span>
               <span style={{ textAlign: 'right' }}>综合分</span>
             </div>
             {ranked.length ? (
-              ranked.map(({ model: m, res }, idx) => (
-                <div className="lb-item" key={m.id}>
-                  <input
-                    type="checkbox"
-                    checked={compareIds.includes(m.id)}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        if (compareIds.length < 4) setCompareIds([...compareIds, m.id]);
+              ranked.map(({ model: m, res }, idx) => {
+                const isPicked = compareIds.includes(m.id);
+                const authScore = res.buckets.authority.score;
+                const barTitle = `权威 ${Math.round(res.normalized.authority * 100)}% · 近期 ${Math.round(
+                  res.normalized.recent * 100,
+                )}% · 历史 ${Math.round(res.normalized.history * 100)}%`;
+                return (
+                  <div
+                    className={`lb-item ${compareMode && isPicked ? 'selected' : ''}`}
+                    key={m.id}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => {
+                      if (compareMode) {
+                        togglePick(m.id);
                       } else {
-                        setCompareIds(compareIds.filter((id) => id !== m.id));
+                        setDetailRating(null);
+                        setInspectTarget({ modelId: m.id, dimId: selectedDim });
                       }
                     }}
-                  />
-                  <span className="num muted" style={{ textAlign: 'center', fontWeight: 650 }}>
-                    {idx + 1}
-                  </span>
-                  <button
-                    type="button"
-                    style={{ textAlign: 'left' }}
-                    onClick={() => setInspectTarget({ modelId: m.id, dimId: selectedDim })}
                   >
-                    <div className="row-flex" style={{ gap: 6 }}>
-                      <span style={{ fontWeight: 600, fontSize: 13.5 }}>{m.name}</span>
-                      {res.total === null && (m.usageStats?.count ?? 0) > 0 && <span className="tag">已使用 · 待评分</span>}
-                      {res.total !== null && res.preliminary && <span className="tag warn">初步估计</span>}
+                    {compareMode && (
+                      <input
+                        type="checkbox"
+                        className="lb-check"
+                        checked={isPicked}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => togglePick(m.id)}
+                      />
+                    )}
+                    <span className="num muted" style={{ textAlign: 'center', fontWeight: 650 }}>
+                      {idx + 1}
+                    </span>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="row-flex" style={{ gap: 6 }}>
+                        <span style={{ fontWeight: 600, fontSize: 13.5 }}>{m.name}</span>
+                        <span className="tag">{m.host}</span>
+                        {res.total === null && (m.usageStats?.count ?? 0) > 0 && (
+                          <span className="tag">待评分</span>
+                        )}
+                      </div>
+                      <div className="muted num" style={{ marginTop: 2 }}>
+                        {authScore !== null ? `权威 ${authScore.toFixed(1)} · ` : ''}
+                        {res.totalSamples} 条评价
+                        {(m.usageStats?.count ?? 0) > 0
+                          ? ` · ${m.usageStats!.count} 场调用（${(m.usageStats!.totalTokens / 1_000_000).toFixed(2)}M Token）`
+                          : ''}
+                      </div>
                     </div>
-                    <div className="muted num">
-                      {m.host} · {res.totalSamples} 条评分样本
-                      {(m.usageStats?.count ?? 0) > 0
-                        ? ` · 历史调用 ${m.usageStats!.count} 次（${(m.usageStats!.totalTokens / 1_000_000).toFixed(2)}M Token）`
-                        : ''}
+                    <div title={barTitle}>
+                      <div className="stack-bar">
+                        {res.normalized.authority > 0 && (
+                          <span
+                            style={{ width: `${res.normalized.authority * 100}%`, background: 'var(--indigo)' }}
+                          />
+                        )}
+                        {res.normalized.recent > 0 && (
+                          <span
+                            style={{ width: `${res.normalized.recent * 100}%`, background: 'var(--accent)' }}
+                          />
+                        )}
+                        {res.normalized.history > 0 && (
+                          <span
+                            style={{ width: `${res.normalized.history * 100}%`, background: 'var(--violet)' }}
+                          />
+                        )}
+                      </div>
                     </div>
-                  </button>
-                  <div>
-                    <div className="stack-bar">
-                      {res.normalized.authority > 0 && (
-                        <span style={{ width: `${res.normalized.authority * 100}%`, background: 'var(--indigo)' }} />
-                      )}
-                      {res.normalized.recent > 0 && (
-                        <span style={{ width: `${res.normalized.recent * 100}%`, background: 'var(--accent)' }} />
-                      )}
-                      {res.normalized.history > 0 && (
-                        <span style={{ width: `${res.normalized.history * 100}%`, background: 'var(--violet)' }} />
-                      )}
+                    <div style={{ textAlign: 'right' }}>
+                      <span
+                        className="num"
+                        style={{
+                          fontSize: res.total !== null ? 18 : 13,
+                          fontWeight: 700,
+                          color: res.total !== null ? 'var(--accent)' : 'var(--ink-3)',
+                        }}
+                      >
+                        {res.total !== null ? res.total.toFixed(1) : '待评分'}
+                      </span>
+                      <span className="muted"> ›</span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    style={{ textAlign: 'right' }}
-                    onClick={() => setInspectTarget({ modelId: m.id, dimId: selectedDim })}
-                  >
-                    <span
-                      className="num"
-                      style={{
-                        fontSize: res.total !== null ? 18 : 13,
-                        fontWeight: 700,
-                        color: res.total !== null ? 'var(--accent)' : 'var(--ink-3)',
-                      }}
-                    >
-                      {res.total !== null ? res.total.toFixed(1) : '待评分'}
-                    </span>
-                    <span className="muted"> ›</span>
-                  </button>
-                </div>
-              ))
+                );
+              })
             ) : (
               <div className="group-row">
-                <span className="muted">尚无模型评分记录。点击右上角「+ 录入评价」或通过显式对话积累实测数据。</span>
+                <span className="muted">
+                  尚无模型记录。可在「权威来源」同步基准，或在「连接与设置 → 历史数据冷启动」导入。
+                </span>
               </div>
             )}
           </div>
+
+          {compareMode && (
+            <div className="compare-dock">
+              <div className="row-flex">
+                <span className="tag indigo">对比模式</span>
+                <span className="sub">
+                  已选 <strong className="num">{picked.length}</strong> / 4 个模型（勾选 2–4 个展开雷达对比）
+                </span>
+              </div>
+              <div className="row-flex">
+                <button type="button" className="btn btn-sm btn-quiet" onClick={toggleCompareMode}>
+                  退出对比
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={picked.length < 2}
+                  onClick={() => setRadarOpen(true)}
+                >
+                  查看雷达对比 ›
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
+      {/* ==================== MODAL: MODEL DETAIL (Level 1 1-line <-> Level 2 Drill-down) ==================== */}
       {inspectModel && inspectRes && inspectTarget && (
         <Modal
-          title={`${inspectModel.name} · ${
-            inspectTarget.dimId === 'all'
-              ? '综合维度'
-              : snapshot.dimensions.find((d) => d.id === inspectTarget.dimId)?.name ?? inspectTarget.dimId
-          }`}
-          infoOnly
-          onClose={() => setInspectTarget(null)}
+          title={
+            detailRating
+              ? `${inspectModel.name} · ${dimNameMap.get(detailRating.dimId) ?? detailRating.dimId}`
+              : `${inspectModel.name} · ${
+                  inspectTarget.dimId === 'all'
+                    ? '综合维度'
+                    : dimNameMap.get(inspectTarget.dimId) ?? inspectTarget.dimId
+                }`
+          }
+          wide
+          hideFooter
+          onClose={() => {
+            setDetailRating(null);
+            setInspectTarget(null);
+          }}
         >
-          <div className="between" style={{ marginBottom: 12 }}>
+          {!detailRating ? (
             <div>
-              <span className="num" style={{ fontSize: 28, fontWeight: 750, color: 'var(--accent)' }}>
-                {inspectRes.total !== null ? inspectRes.total.toFixed(1) : '—'}
-              </span>
-              <span className="muted" style={{ marginLeft: 8 }}>
-                有效样本 {inspectRes.nEff.toFixed(2)} {inspectRes.preliminary ? '· 初步估计' : '· 证据充分'}
-              </span>
-            </div>
-          </div>
-
-          <div className="group-box" style={{ marginBottom: 14 }}>
-            {(
-              [
-                ['多源权威', inspectRes.buckets.authority, inspectRes.normalized.authority, 'var(--indigo)'],
-                ['近 5 条评价', inspectRes.buckets.recent, inspectRes.normalized.recent, 'var(--accent)'],
-                ['更早历史', inspectRes.buckets.history, inspectRes.normalized.history, 'var(--violet)'],
-              ] as const
-            ).map(([label, b, eff, color]) => (
-              <div className="group-row" key={label} style={{ padding: '9px 12px' }}>
-                <div className="row-flex">
-                  <span className="dot" style={{ background: color }} />
-                  <strong style={{ fontSize: 12.5 }}>{label}</strong>
-                  <span className="muted">样本 {b.samples}</span>
+              <div className="hero-score-card">
+                <div className="hero-score-left">
+                  <div className="muted">综合得分</div>
+                  <div className="hero-score-num num">
+                    {inspectRes.total !== null ? inspectRes.total.toFixed(1) : '—'}
+                  </div>
+                  <div className="muted num" style={{ marginTop: 4 }}>
+                    {inspectRes.totalSamples} 条评价
+                    {(inspectModel.usageStats?.count ?? 0) > 0
+                      ? ` · ${inspectModel.usageStats!.count} 场`
+                      : ''}
+                  </div>
                 </div>
-                <span className="num" style={{ fontSize: 12.5 }}>
-                  {b.score !== null ? `${b.score.toFixed(1)} 分 · 生效权重 ${(eff * 100).toFixed(0)}%` : '暂无数据（已自动归一化）'}
+                <div>
+                  {(
+                    [
+                      ['权威基准', inspectRes.buckets.authority.score, inspectRes.normalized.authority, 'var(--indigo)'],
+                      ['近 5 条', inspectRes.buckets.recent.score, inspectRes.normalized.recent, 'var(--accent)'],
+                      ['历史实测', inspectRes.buckets.history.score, inspectRes.normalized.history, 'var(--violet)'],
+                    ] as const
+                  ).map(([label, score, weight, color]) => (
+                    <div className="weight-row" key={label}>
+                      <span className="row-flex" style={{ gap: 5 }}>
+                        <span className="dot" style={{ background: color }} />
+                        <span>{label}</span>
+                      </span>
+                      <div className="bar">
+                        <i style={{ width: `${score ?? 0}%`, background: color }} />
+                      </div>
+                      <span className="num muted" style={{ textAlign: 'right' }}>
+                        {score !== null ? (
+                          <>
+                            <strong style={{ color: 'var(--ink)' }}>{score.toFixed(1)}</strong> ·{' '}
+                            {Math.round(weight * 100)}%
+                          </>
+                        ) : (
+                          '暂无 · 0%'
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="eyebrow">历史评价（点击任意一行查看完整总结与脱敏原文）</div>
+              <div className="group-box">
+                {filteredRatings.length ? (
+                  filteredRatings.map((r) => {
+                    const scoreCls = r.score >= 80 ? '' : r.score >= 70 ? 'mid' : 'low';
+                    const src = ratingSourceMeta(r);
+                    return (
+                      <button
+                        type="button"
+                        className="r-line"
+                        key={r.id}
+                        onClick={() => setDetailRating(r)}
+                      >
+                        <span className={`r-score num ${scoreCls}`}>{Math.round(r.score)}</span>
+                        <strong style={{ fontSize: 12.5 }}>
+                          {dimNameMap.get(r.dimId) ?? r.dimId}
+                        </strong>
+                        <span className={`tag ${src.cls}`}>{src.label}</span>
+                        <span className="r-brief">{ratingBriefText(r)}</span>
+                        <span className="muted num" style={{ textAlign: 'right' }}>
+                          {r.observedAt.slice(5, 10)}
+                        </span>
+                        <span className="muted" style={{ textAlign: 'right' }}>
+                          详情 ›
+                        </span>
+                      </button>
+                    );
+                  })
+                ) : (
+                  <div className="group-row">
+                    <span className="muted">该维度暂无历史评价明细。</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div>
+              <div className="between" style={{ marginBottom: 14 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  style={{ padding: '4px 8px' }}
+                  onClick={() => setDetailRating(null)}
+                >
+                  ← 返回列表
+                </button>
+                <span className="muted num">{detailRating.observedAt.slice(0, 10)}</span>
+              </div>
+
+              <div className="row-flex" style={{ gap: 9, marginBottom: 14 }}>
+                <span
+                  className={`r-score num ${
+                    detailRating.score >= 80 ? '' : detailRating.score >= 70 ? 'mid' : 'low'
+                  }`}
+                  style={{ fontSize: 24 }}
+                >
+                  {Math.round(detailRating.score)}
+                </span>
+                <strong style={{ fontSize: 15 }}>
+                  {dimNameMap.get(detailRating.dimId) ?? detailRating.dimId}
+                </strong>
+                <span className={`tag ${ratingSourceMeta(detailRating).cls}`}>
+                  {ratingSourceMeta(detailRating).label}
                 </span>
               </div>
-            ))}
-          </div>
 
-          <div className="eyebrow">历史评价依据（支持事件级撤销）</div>
-          <div className="group-box">
-            {inspectModel.ratings
-              .filter((r) => inspectTarget.dimId === 'all' || r.dimId === inspectTarget.dimId)
-              .map((r) => (
-                <div className="group-row" key={r.id} style={{ padding: '9px 12px' }}>
-                  <div>
-                    <div className="row-flex" style={{ gap: 6 }}>
-                      <strong className="num" style={{ fontSize: 13 }}>{r.score}</strong>
-                      <span className="tag">{r.effort}</span>
-                      {r.splitWeight < 1 && (
-                        <span className="tag">拆分 {Math.round(r.splitWeight * 100)}%</span>
-                      )}
-                      {r.origin === 'import' && <span className="tag">历史导入</span>}
-                    </div>
-                    <div className="muted" style={{ marginTop: 2 }}>
-                      {r.reason || '结构化实测记录'} · {r.observedAt.slice(0, 10)}
+              <div className="detail-section">
+                <div className="eyebrow">采集模型总结</div>
+                <div className="summary-prose selectable">
+                  {detailRating.narrative || detailRating.reason || '暂无详细总结'}
+                </div>
+                {detailRating.relatedPref && (
+                  <div className="row-flex" style={{ marginTop: 8, gap: 6 }}>
+                    <span className="tag ok">同片段提炼偏好</span>
+                    <span style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>
+                      “{detailRating.relatedPref}”
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="detail-section">
+                <div className="eyebrow">脱敏原始记录</div>
+                {detailRating.turns && detailRating.turns.length > 0 ? (
+                  <div className="transcript-box selectable">
+                    {detailRating.turns.map((t, i) => (
+                      <div className={`turn ${t.kind}`} key={i}>
+                        <div className="turn-role">{t.role}</div>
+                        <div className="turn-body">{t.body}</div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="summary-prose muted">
+                    该条评价为人工录入或早期导入记录，未附带原始对话片段。
+                  </div>
+                )}
+              </div>
+
+              <div className="meta-footer">
+                <span>
+                  采集模型：
+                  <strong style={{ color: 'var(--ink-2)' }}>
+                    {detailRating.extractorModel || (detailRating.origin === 'manual' ? '手动录入' : '历史导入')}
+                  </strong>{' '}
+                  · 思考档位 {detailRating.effort} · 归属
+                  {detailRating.recentEligible ? '近 5 条' : '更早历史'}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  style={{ color: 'var(--danger)' }}
+                  onClick={async () => {
+                    await onRevokeRating(detailRating.eventId);
+                    setDetailRating(null);
+                  }}
+                >
+                  撤销此条评价
+                </button>
+              </div>
+            </div>
+          )}
+        </Modal>
+      )}
+
+      {/* ==================== MODAL: RADAR COMPARE ==================== */}
+      {radarOpen && (
+        <Modal
+          title="多模型能力雷达对比"
+          wide
+          infoOnly
+          onClose={() => setRadarOpen(false)}
+        >
+          <div style={{ display: 'grid', gridTemplateColumns: '290px 1fr', gap: 18, alignItems: 'center' }}>
+            <div className="focus-card" style={{ padding: 14, textAlign: 'center' }}>
+              <div className="row-flex" style={{ justifyContent: 'center', marginBottom: 8 }}>
+                {picked.map((m, i) => (
+                  <span key={m.id} className="tag" style={{ color: RADAR_COLORS[i % 4] }}>
+                    {m.name}
+                  </span>
+                ))}
+              </div>
+              {picked.length >= 2 && snapshot.dimensions.length >= 3 ? (
+                <svg viewBox="0 0 320 280" style={{ width: '100%', maxWidth: 270, display: 'block', margin: '0 auto' }}>
+                  {[25, 50, 75, 100].map((v) => {
+                    const pts = snapshot.dimensions
+                      .map((_, i) => {
+                        const a = (Math.PI * 2 * i) / snapshot.dimensions.length - Math.PI / 2;
+                        return `${160 + Math.cos(a) * (v / 100) * 94},${140 + Math.sin(a) * (v / 100) * 94}`;
+                      })
+                      .join(' ');
+                    return <polygon key={v} points={pts} fill="none" stroke="var(--line-strong)" />;
+                  })}
+                  {snapshot.dimensions.map((d, i) => {
+                    const a = (Math.PI * 2 * i) / snapshot.dimensions.length - Math.PI / 2;
+                    return (
+                      <g key={d.id}>
+                        <line
+                          x1={160}
+                          y1={140}
+                          x2={160 + Math.cos(a) * 94}
+                          y2={140 + Math.sin(a) * 94}
+                          stroke="var(--line)"
+                        />
+                        <text
+                          x={160 + Math.cos(a) * 118}
+                          y={140 + Math.sin(a) * 118}
+                          fill="var(--ink-2)"
+                          fontSize={11}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                        >
+                          {d.name}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {picked.map((m, mi) => {
+                    const pts = snapshot.dimensions
+                      .map((d, i) => {
+                        const val = getModelDimScore(m, d.id).total ?? 0;
+                        const a = (Math.PI * 2 * i) / snapshot.dimensions.length - Math.PI / 2;
+                        return `${160 + Math.cos(a) * (val / 100) * 94},${140 + Math.sin(a) * (val / 100) * 94}`;
+                      })
+                      .join(' ');
+                    return (
+                      <polygon
+                        key={m.id}
+                        points={pts}
+                        fill={RADAR_COLORS[mi % 4]}
+                        fillOpacity={0.15}
+                        stroke={RADAR_COLORS[mi % 4]}
+                        strokeWidth={2}
+                      />
+                    );
+                  })}
+                </svg>
+              ) : (
+                <p className="sub">请至少勾选 2 个模型进行雷达对比。</p>
+              )}
+            </div>
+            <div className="group-box">
+              {snapshot.dimensions.map((d) => (
+                <div className="group-row" key={d.id} style={{ display: 'block', padding: '9px 13px' }}>
+                  <div className="between" style={{ marginBottom: 5 }}>
+                    <strong style={{ fontSize: 12 }}>{d.name}</strong>
+                    <div className="row-flex" style={{ gap: 10 }}>
+                      {picked.map((m, i) => {
+                        const sc = getModelDimScore(m, d.id).total;
+                        return (
+                          <span
+                            key={m.id}
+                            className="num"
+                            style={{ fontSize: 11.5, fontWeight: 650, color: RADAR_COLORS[i % 4] }}
+                          >
+                            {m.name} {sc !== null ? sc.toFixed(1) : '—'}
+                          </span>
+                        );
+                      })}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-quiet"
-                    style={{ color: 'var(--danger)' }}
-                    onClick={() => onRevokeRating(r.eventId)}
-                  >
-                    撤销
-                  </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {picked.map((m, i) => (
+                      <div className="bar" key={m.id}>
+                        <i
+                          style={{
+                            width: `${getModelDimScore(m, d.id).total ?? 0}%`,
+                            background: RADAR_COLORS[i % 4],
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ))}
-            {inspectModel.ratings.filter((r) => inspectTarget.dimId === 'all' || r.dimId === inspectTarget.dimId).length === 0 && (
-              <div className="group-row">
-                <span className="muted">该维度暂无人工或对话评价明细。</span>
-              </div>
-            )}
+            </div>
           </div>
         </Modal>
       )}
@@ -573,7 +849,7 @@ export function ModelsView({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div className="field">
               <label>模型标识</label>
-              <input className="input" value={rateModel} onChange={(e) => setRateModel(e.target.value)} placeholder="gemini-neon" />
+              <input className="input" value={rateModel} onChange={(e) => setRateModel(e.target.value)} placeholder="gemini-4-neon" />
             </div>
             <div className="field">
               <label>所属平台</label>

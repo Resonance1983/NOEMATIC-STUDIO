@@ -511,7 +511,12 @@ export function App() {
               onToggleAuthSource={async (id, status) =>
                 runMutation(async () => {
                   await studioRpc('auth_sources.toggle', { id, status });
-                }, status === 'online' ? '权威源已标为在线' : '已模拟权威源失效（自动容错重算）')
+                }, status === 'online' ? '权威源已标为生效' : '已模拟权威源失效（自动容错重算）')
+              }
+              onSyncAuthSources={async () =>
+                runMutation(async () => {
+                  await studioRpc('auth_sources.sync', {});
+                }, '已同步 8 个权威基准源并重算模型分')
               }
             />
           )}
@@ -598,6 +603,11 @@ export function App() {
                 }, '已保存工程守卫设置')
               }
               onToggleApi={handleToggleApi}
+              onResetStudioData={async () =>
+                runMutation(async () => {
+                  await studioRpc('studio.reset_data', { confirm: true });
+                }, '已清空所有 Studio 采集数据（已保留工具连接与密钥）')
+              }
               onReload={() => loadSnapshot(false)}
               onToast={showToast}
             />

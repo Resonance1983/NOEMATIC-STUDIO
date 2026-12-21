@@ -8,11 +8,11 @@ import {bindProject,readContract,requireBoundProject,setProjectPrivacy} from './
 import {getGuards,setGuards} from './guards.mjs';
 import {applyConnection,previewConnection,uninstallConnection,detectHostEnvironment,detectAllHosts} from './global-connect.mjs';
 import {clearApiKey,createLiveExtractorTransport,getApiKey,getSecretStatus,setApiKey,testApiEndpoint,validateApiEndpoint} from './secrets.mjs';
-import {computeModelScore,modelScores,recommendTeam,recordRatingEvent,revokeRatingEvent,roles,summarizeProjectRoles} from './scoring.mjs';
+import {computeModelScore,modelScores,recommendTeam,recordRatingEvent,revokeRatingEvent,roles,summarizeProjectRoles,syncAuthoritySources} from './scoring.mjs';
 import {decidePreference,listPreferences,MAX_MESSAGE,resume,saveHandoff,serveLines} from './mcp.mjs';
 import {refreshConnectedQuotas} from './quotas.mjs';
 import {arbiterStatus,enqueueJob,drainQueue,purgeQueue} from './arbiter.mjs';
-import {normalizeModelRef,previewUsageImport,importUsageBatch,previewExtraction,previewLocalSnippets,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
+import {normalizeModelRef,previewUsageImport,importUsageBatch,previewExtraction,previewLocalSnippets,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch,resetStudioData} from './coldstart.mjs';
 
 function projectId(db,args,{optional=false}={}) {
   if(args.projectRoot) return requireBoundProject(db,args.projectRoot).id;
@@ -167,8 +167,9 @@ async function testApi(db,args,fetchFn) {
 function dimension(row) {
   return {id:row.id,name:row.name===row.id?(dimensionNames[row.id]??row.name):row.name,sources:JSON.parse(row.sources_json),builtin:!!row.builtin,archived:!!row.archived};
 }
-function authSource(row) {
-  return {...camel(row),name:row.name===row.id?(sourceNames[row.id]??row.name):row.name};
+function authSource(db,row) {
+  return {...camel(row),name:row.name===row.id?(sourceNames[row.id]??row.name):row.name,
+    modelCount:db.prepare('SELECT COUNT(*) n FROM auth_scores WHERE source_id=?').get(row.id).n};
 }
 function addDimension(db,{name,sources=[]}) {
   nonempty(name);
@@ -260,13 +261,32 @@ function usage(db,{host=null,source=null,limit=null}={}) {
   const sql='SELECT id,host,source,project_id,label,tokens,observed_at,batch_id FROM usage_entries WHERE (? IS NULL OR host=?) AND (? IS NULL OR source=?) ORDER BY observed_at DESC,id'+(Number.isSafeInteger(limit)&&limit>0?' LIMIT '+limit:'');
   return db.prepare(sql).all(host,host,source,source).map(camel);
 }
+function parseProvenance(value) {
+  const parse=raw=>{try {return typeof raw==='string'?JSON.parse(raw):raw;} catch {return null;}};
+  let parsed=parse(value);
+  if(parsed?.localOnly===true) {
+    value=parsed.summary;
+    parsed=parse(value);
+  }
+  const text=raw=>typeof raw==='string'?raw:null;
+  if(parsed?.v!==2) return {brief:null,narrative:text(value),sourceTag:null,extractorModel:null,relatedPref:null,turns:null};
+  const turns=Array.isArray(parsed.turns)?parsed.turns.slice(0,2).filter(turn=>object(turn)&&
+    typeof turn.role==='string'&&typeof turn.body==='string'&&['user','assistant'].includes(turn.kind))
+    .map(({role,kind,body})=>({role:role.slice(0,160),kind,body:body.slice(0,700)})):null;
+  return {brief:text(parsed.brief),narrative:text(parsed.narrative),sourceTag:text(parsed.sourceTag),
+    extractorModel:text(parsed.extractorModel),relatedPref:text(parsed.relatedPref),turns};
+}
+function preferenceProvenance(row) {
+  const {narrative,extractorModel,turns}=parseProvenance(row.rationale);
+  return {...camel(row),rationale:narrative,narrative,extractorModel,turns};
+}
 function preferenceView(db,row) {
   const {batch_id,...fields}=row;
-  return {...camel(fields),revisions:db.prepare('SELECT id,revision,text,reason,created_at FROM preference_revisions WHERE preference_id=? ORDER BY revision DESC').all(row.id).map(camel)};
+  return {...preferenceProvenance(fields),revisions:db.prepare('SELECT id,revision,text,reason,created_at FROM preference_revisions WHERE preference_id=? ORDER BY revision DESC').all(row.id).map(camel)};
 }
 function preferences(db) {
   const rows=db.prepare('SELECT * FROM preferences ORDER BY updated_at DESC,id').all();
-  return {pending:rows.filter(p=>p.status==='pending').map(({id,category,text,rationale,source_project,privacy_class,created_at})=>camel({id,category,text,rationale,source_project,privacy_class,created_at})),
+  return {pending:rows.filter(p=>p.status==='pending').map(({id,category,text,rationale,source_project,privacy_class,created_at})=>preferenceProvenance({id,category,text,rationale,source_project,privacy_class,created_at})),
     history:rows.filter(p=>p.status!=='pending').map(p=>preferenceView(db,p))};
 }
 function changePreference(db,args,action) {
@@ -346,13 +366,42 @@ function workspaceSnapshot(db) {
       const {count,totalTokens,host:usageHost}=observed.get(id)??{count:0,totalTokens:0,host:null};
       const host=db.prepare(`SELECT host FROM (SELECT host,created_at AS at FROM rating_events WHERE model_id=? UNION ALL SELECT host,created_at AS at FROM role_runs WHERE actual_model=?) WHERE host IS NOT NULL AND host<>'' ORDER BY at DESC LIMIT 1`).get(id,id)?.host??(Object.hasOwn(hostNames,usageHost)?hostNames[usageHost]:usageHost??'Unknown');
       const authScores=Object.fromEntries(db.prepare('SELECT source_id,score,verified,raw_metric,unit FROM auth_scores WHERE model_id=?').all(id).map(({source_id,...row})=>[source_id,{...camel(row),verified:!!row.verified}]));
-      const ratings=db.prepare(`SELECT r.id,r.event_id,r.dim_id,r.score,e.effort,r.split_weight,r.confidence,e.origin,e.recent_eligible,e.observed_at,e.project_id,r.reason FROM model_ratings r JOIN rating_events e ON e.event_id=r.event_id WHERE e.model_id=? AND e.revoked=0 AND r.revoked=0 ORDER BY e.observed_at DESC,e.created_at DESC,r.id`).all(id).map(row=>({...camel(row),recentEligible:!!row.recent_eligible}));
+      const ratings=db.prepare(`SELECT r.id,r.event_id,r.dim_id,r.score,e.effort,r.split_weight,r.confidence,e.origin,e.recent_eligible,e.observed_at,e.project_id,r.reason,e.summary FROM model_ratings r JOIN rating_events e ON e.event_id=r.event_id WHERE e.model_id=? AND e.revoked=0 AND r.revoked=0 ORDER BY e.observed_at DESC,e.created_at DESC,r.id`).all(id).map(({summary,...row})=>({...camel(row),...parseProvenance(summary),recentEligible:!!row.recent_eligible}));
       return {id,name:id,host,usageStats:{count,totalTokens},authScores,overall:computeModelScore(db,id,'all'),byDim:Object.fromEntries(dimensions.map(d=>[d.id,computeModelScore(db,id,d.id)])),ratings};
     });
     const result={projects:db.prepare('SELECT * FROM projects WHERE root_path IS NOT NULL ORDER BY name,id').all().map(p=>projectView(db,p)),dimensions,
-      authSources:db.prepare('SELECT * FROM auth_sources ORDER BY id').all().map(authSource),models,preferences:preferences(db),quotas:quotas(db),usage:usage(db,{limit:200}),guards:guardView(db),settings:settings(db),
+      authSources:db.prepare('SELECT * FROM auth_sources ORDER BY id').all().map(row=>authSource(db,row)),models,preferences:preferences(db),quotas:quotas(db),usage:usage(db,{limit:200}),guards:guardView(db),settings:settings(db),
       arbiter:arbiterStatus(db),importBatches:listImportBatches(db),
       diagnostics:{protocolVersion:1,schemaVersion:db.prepare('PRAGMA user_version').get().user_version,dbPath:path.join(homes.get(db),'studio-v4.sqlite'),pid:process.pid,nodeVersion:process.version}};
+    // Preserve complete turns for the newest evidence within the stdio response budget.
+    const evidence=[...models.flatMap(model=>model.ratings),...result.preferences.pending,...result.preferences.history];
+    let bytes=Buffer.byteLength(JSON.stringify(result));
+    const budget=440*1024;
+    if(bytes>budget) {
+      evidence.sort((a,b)=>String(a.observedAt??a.createdAt).localeCompare(String(b.observedAt??b.createdAt)));
+      let omitted=0;
+      for(const entry of evidence) {
+        if(bytes<=budget) break;
+        if(entry.turns===null) continue;
+        bytes-=Buffer.byteLength(JSON.stringify(entry.turns))-4;
+        entry.turns=null;
+        omitted++;
+      }
+      if(omitted) result.diagnostics.provenanceTurnsOmitted=omitted;
+      // A very large collection can exceed the frame even with no turn bodies.
+      // Scores still aggregate all records; keep the newest evidence entries in the snapshot.
+      if(bytes>budget) {
+        const excluded=new Set();
+        for(const entry of evidence) {
+          if(bytes<=budget) break;
+          excluded.add(entry);
+          bytes-=Buffer.byteLength(JSON.stringify(entry))+1;
+        }
+        for(const model of models) model.ratings=model.ratings.filter(entry=>!excluded.has(entry));
+        for(const key of ['pending','history']) result.preferences[key]=result.preferences[key].filter(entry=>!excluded.has(entry));
+        result.diagnostics.evidenceEntriesOmitted=excluded.size;
+      }
+    }
     db.exec('COMMIT');
     return result;
   } catch(error) {db.exec('ROLLBACK');throw error;}
@@ -387,15 +436,17 @@ export function createDispatcher(db,{fetchFn=globalThis.fetch}={}) {
       case 'coldstart.quick_calibrate': return quickCalibrate(db,args);
       case 'coldstart.batches': return listImportBatches(db);
       case 'coldstart.revert': return revertImportBatch(db,args);
+      case 'studio.reset_data': return resetStudioData(db,args);
       case 'settings.set': return updateSettings(db,args);
       case 'apis.save': return saveApi(db,args);
       case 'apis.toggle': return toggleApi(db,args);
       case 'apis.test': return testApi(db,args,fetchFn);
       case 'dimensions.add': return addDimension(db,args);
+      case 'auth_sources.sync': return syncAuthoritySources(db);
       case 'auth_sources.toggle': {
         check(['online','down','unknown'].includes(args.status),'INVALID_SOURCE_STATUS');
         check(db.prepare('UPDATE auth_sources SET status=?,updated_at=? WHERE id=?').run(args.status,now(),args.id).changes,'NOT_FOUND');
-        return authSource(db.prepare('SELECT * FROM auth_sources WHERE id=?').get(args.id));
+        return authSource(db,db.prepare('SELECT * FROM auth_sources WHERE id=?').get(args.id));
       }
       case 'project.team.set': return updateTeam(db,args);
       case 'role_runs.record': return recordRole(db,args);
