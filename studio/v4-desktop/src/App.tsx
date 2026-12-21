@@ -10,6 +10,7 @@ import {
   createEmptySnapshot,
   getAppEnv,
   isTauriRuntime,
+  listenWindowEvent,
   openProjectDocs,
   reportCheck,
   studioRpc,
@@ -113,8 +114,33 @@ export function App() {
     void loadSnapshot(true);
     const onFocus = () => void loadSnapshot(false);
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [loadSnapshot]);
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    if (viewMode === 'main' && isTauriRuntime()) {
+      void listenWindowEvent<string>('studio:navigate', (target) => {
+        if (
+          target === 'projects' ||
+          target === 'models' ||
+          target === 'preferences' ||
+          target === 'usage' ||
+          target === 'settings'
+        ) {
+          setNav(target);
+          void loadSnapshot(false);
+        }
+      })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', onFocus);
+      unlisten?.();
+    };
+  }, [loadSnapshot, viewMode]);
 
   const runMutation = useCallback(
     async (fn: () => Promise<void>, okMessage: string) => {
@@ -167,7 +193,7 @@ export function App() {
           onRefresh={() => void loadSnapshot(false)}
           onOpenMain={(targetNav) => {
             if (targetNav) setNav(targetNav);
-            void windowAction('open_main');
+            void windowAction(targetNav ? `open_main:${targetNav}` : 'open_main');
           }}
           onCopyResume={() => void handleCopyResume()}
           onTogglePause={() => void handleTogglePause()}
@@ -235,7 +261,7 @@ export function App() {
           <button
             type="button"
             className="nav-item"
-            onClick={() => void windowAction('toggle_tray')}
+            onClick={() => void windowAction('hide_main_show_tray')}
           >
             <span className="muted">← 收回托盘</span>
           </button>
@@ -373,6 +399,7 @@ export function App() {
           {nav === 'usage' && (
             <UsageView
               snapshot={snapshot}
+              activeProjectId={activeProjectId}
               onSaveBudget={async (limit) =>
                 runMutation(async () => {
                   await studioRpc('settings.set', {
@@ -380,6 +407,8 @@ export function App() {
                   });
                 }, '已更新月度参考预算')
               }
+              onReload={() => loadSnapshot(false)}
+              onToast={showToast}
             />
           )}
 
@@ -416,6 +445,8 @@ export function App() {
                   });
                 }, '已更新采集通道元信息')
               }
+              onReload={() => loadSnapshot(false)}
+              onToast={showToast}
             />
           )}
         </div>

@@ -90,7 +90,7 @@ export function verifyPrivateHome(homeDir, {create=false,projectRoots=[]}={}) {
         const item=fs.lstatSync(path.join(file,backup));
         check(/^s2-[a-f0-9]{64}\.sqlite$/.test(backup)&&item.isFile()&&item.nlink===1,'UNSAFE_PATH');
       }
-    } else check(/^(studio-v4\.sqlite(?:-wal|-shm|-journal)?|schema\.lock)$/.test(name)&&st.isFile()&&st.nlink===1,'UNSAFE_PATH');
+    } else check(/^(studio-v4\.sqlite(?:-wal|-shm|-journal)?|schema\.lock|collector\.key)$/.test(name)&&st.isFile()&&st.nlink===1,'UNSAFE_PATH');
   }
   return dir;
 }
@@ -125,7 +125,7 @@ CREATE INDEX preference_scope ON preferences(status,privacy_class,source_project
 `;
 export function getSetting(db,key) {
   const row=db.prepare('SELECT value_json FROM settings WHERE key=?').get(key);
-  return row ? JSON.parse(row.value_json) : undefined;
+  return row ? JSON.parse(row.value_json) : ['policyRev','endpointRev'].includes(key)?1:undefined;
 }
 export function setSetting(db,key,value) {
   db.prepare('INSERT INTO settings VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at').run(key,JSON.stringify(value),now());
@@ -145,7 +145,7 @@ export function transaction(db,fn) {
 function seed(db) {
   Object.entries(dimensions).forEach(([id,mapped],index)=>db.prepare('INSERT INTO dimensions VALUES(?,?,?,?,?,?)').run(id,dimensionNames[id],JSON.stringify(mapped),1,0,index));
   for(const id of sources) db.prepare('INSERT INTO auth_sources VALUES(?,?,?,?,?)').run(id,sourceNames[id],'benchmark','unknown',now());
-  for(const [key,value] of Object.entries({weights:{authority:40,recent:20,history:40},effortWeights:{High:100,Medium:70,Low:45,unknown:60},appearance:'system',paused:false,guards:defaultGuards})) setSetting(db,key,value);
+  for(const [key,value] of Object.entries({weights:{authority:40,recent:20,history:40},effortWeights:{High:100,Medium:70,Low:45,unknown:60},appearance:'system',paused:false,guards:defaultGuards,policyRev:1,endpointRev:1})) setSetting(db,key,value);
   for(const host of ['antigravity','codex','claude']) {
     for(const [guard,level,coverage] of [['privacy','C','Studio capture'],['binding','C','Studio project scope'],['workflow','S','Explicit skill'],['nativeWrite','U','Unverified'],['nativeGit','U','Unverified'],['budget','U','Unverified']]) {
       db.prepare('INSERT INTO guard_capabilities VALUES(?,?,?,?,?,?,?)').run(host,null,guard,level,coverage,level==='C'?now():null,level==='U'?'Host enforcement unverified':null);

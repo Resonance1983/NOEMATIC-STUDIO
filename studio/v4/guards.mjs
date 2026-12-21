@@ -16,6 +16,7 @@ export function setGuards(db,patch) {
         guards[category][key]=value;
       }
     }
+    guards.quality.noSelfAudit=true;
     setSetting(db,'guards',guards);
     return getGuards(db);
   });

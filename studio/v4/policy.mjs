@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {assertLocalPath,check,contentHash,homes,now,transaction,within,defaultGuards} from './db.mjs';
+import {assertLocalPath,check,contentHash,homes,now,transaction,within,defaultGuards,getSetting,setSetting} from './db.mjs';
 
 function fingerprint(file) {
   assertLocalPath(file);
@@ -63,6 +63,7 @@ export function setProjectPrivacy(db,projectId,{privacyMode,collectPerf,collectP
       .run(mode,perf,pref,savedPerf,savedPref,now(),projectId);
     // Once private, existing preferences from this project must also stay scoped.
     if(mode==='private') db.prepare("UPDATE preferences SET privacy_class='project_only' WHERE source_project=?").run(projectId);
+    setSetting(db,'policyRev',(getSetting(db,'policyRev')??1)+1);
     return db.prepare('SELECT * FROM projects WHERE id=?').get(projectId);
   });
 }

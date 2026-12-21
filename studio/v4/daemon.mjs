@@ -9,6 +9,8 @@ import {getGuards,setGuards} from './guards.mjs';
 import {applyConnection,previewConnection,uninstallConnection} from './global-connect.mjs';
 import {computeModelScore,modelScores,recommendTeam,recordRatingEvent,revokeRatingEvent,roles,summarizeProjectRoles} from './scoring.mjs';
 import {decidePreference,listPreferences,MAX_MESSAGE,resume,saveHandoff,serveLines} from './mcp.mjs';
+import {arbiterStatus,enqueueJob,drainQueue,purgeQueue} from './arbiter.mjs';
+import {previewUsageImport,importUsageBatch,previewExtraction,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
 
 function projectId(db,args,{optional=false}={}) {
   if(args.projectRoot) return requireBoundProject(db,args.projectRoot).id;
@@ -63,21 +65,24 @@ function updateSettings(db,args) {
     }
     if(args.apis!==undefined) {
       check(object(args.apis),'INVALID_APIS');
-      patch.apis=current.apis;
+      patch.apis=structuredClone(current.apis);
       for(const [channel,metadata] of Object.entries(args.apis)) {
         check(Object.hasOwn(defaultApis,channel)&&object(metadata),'INVALID_APIS');
         for(const [key,value] of Object.entries(metadata)) {
           check(Object.hasOwn(defaultApis[channel],key),'INVALID_APIS');
+          if(key==='status') check(['online','down'].includes(value),'INVALID_APIS');
           safeText(value);
           if(key==='endpoint'&&value!=='') {
-            let url;
-            try {url=new URL(value);} catch {check(false,'INVALID_APIS');}
+            let url,decodedPath;
+            try {url=new URL(value);decodedPath=decodeURIComponent(url.pathname);} catch {check(false,'INVALID_APIS');}
             check(['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&!url.search&&!url.hash,'INVALID_APIS');
-            safeText(decodeURIComponent(url.pathname));
+            safeText(decodedPath);
           }
           patch.apis[channel][key]=value;
         }
+        check(patch.apis[channel].status!=='online'||patch.apis[channel].endpoint.trim().length>0,'INVALID_APIS');
       }
+      if(JSON.stringify(patch.apis)!==JSON.stringify(current.apis)) setSetting(db,'endpointRev',(getSetting(db,'endpointRev')??1)+1);
     }
     if(args.apiBudget!==undefined) {
       check(object(args.apiBudget)&&Object.keys(args.apiBudget).every(key=>Object.hasOwn(defaultBudget,key)),'INVALID_BUDGET');
@@ -199,7 +204,7 @@ function changePreference(db,args,action) {
     }
     const at=now();
     if(action==='revise') {
-      safeText(args.text);
+      nonempty(args.text);
       const reason=optionalText(args.reason);
       const revision=db.prepare('SELECT COALESCE(MAX(revision),0)+1 AS next FROM preference_revisions WHERE preference_id=?').get(args.id).next;
       db.prepare('INSERT INTO preference_revisions VALUES(?,?,?,?,?,?)').run(randomUUID(),args.id,revision,args.text,reason,at);
@@ -254,6 +259,7 @@ function workspaceSnapshot(db) {
     });
     const result={projects:db.prepare('SELECT * FROM projects WHERE root_path IS NOT NULL ORDER BY name,id').all().map(p=>projectView(db,p)),dimensions,
       authSources:db.prepare('SELECT * FROM auth_sources ORDER BY id').all().map(authSource),models,preferences:preferences(db),quotas:quotas(db),usage:usage(db),guards:guardView(db),settings:settings(db),
+      arbiter:arbiterStatus(db),importBatches:listImportBatches(db),
       diagnostics:{protocolVersion:1,schemaVersion:db.prepare('PRAGMA user_version').get().user_version,dbPath:path.join(homes.get(db),'studio-v4.sqlite'),pid:process.pid,nodeVersion:process.version}};
     db.exec('COMMIT');
     return result;
@@ -265,6 +271,17 @@ export function createDispatcher(db) {
     switch(method) {
       case 'health': return {healthy:true,protocolVersion:1,schemaVersion:db.prepare('PRAGMA user_version').get().user_version};
       case 'workspace.snapshot': return workspaceSnapshot(db);
+      case 'arbiter.status': return arbiterStatus(db);
+      case 'arbiter.enqueue': return enqueueJob(db,args);
+      case 'arbiter.drain': return drainQueue(db,{limit:args.limit});
+      case 'arbiter.purge': return purgeQueue(db,args);
+      case 'coldstart.preview_usage': return previewUsageImport(db,args);
+      case 'coldstart.import_usage': return importUsageBatch(db,args);
+      case 'coldstart.preview_extract': return previewExtraction(db,args);
+      case 'coldstart.run_extract': return runExtractionBatch(db,{...args,transport:undefined});
+      case 'coldstart.quick_calibrate': return quickCalibrate(db,args);
+      case 'coldstart.batches': return listImportBatches(db);
+      case 'coldstart.revert': return revertImportBatch(db,args);
       case 'settings.set': return updateSettings(db,args);
       case 'dimensions.add': return addDimension(db,args);
       case 'auth_sources.toggle': {
@@ -336,7 +353,7 @@ export async function runDaemon(homeDir) {
   try {
     release=acquireInstance(db);
     const dispatch=createDispatcher(db);
-    await serveLines(process.stdin,line=>{
+    await serveLines(process.stdin,async line=>{
       let requestId=null,shutdown=false;
       let reply;
       try {
@@ -351,7 +368,7 @@ export async function runDaemon(homeDir) {
         check(args&&typeof args==='object'&&!Array.isArray(args),'INVALID_REQUEST');
         const method=request.method;
         const idempotent=['handoff.save','ratings.revoke','preferences.decide'].includes(method);
-        const result=idempotent?withIdempotentTx(db,method,requestId,args,()=>dispatch(method,args),{redactResult:value=>value}):dispatch(method,args);
+        const result=idempotent?withIdempotentTx(db,method,requestId,args,()=>dispatch(method,args),{redactResult:value=>value}):await dispatch(method,args);
         reply={protocolVersion:1,requestId,ok:true,result};
         shutdown=method==='shutdown';
       } catch(error) {

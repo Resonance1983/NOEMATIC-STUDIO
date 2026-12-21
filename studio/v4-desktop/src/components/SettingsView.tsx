@@ -1,5 +1,12 @@
 import { useState } from 'react';
-import type { ApiEndpointMeta, AppearanceMode, GuardConfig, WorkspaceSnapshot } from '../lib/types';
+import { studioRpc } from '../lib/rpc';
+import type {
+  ApiEndpointMeta,
+  AppearanceMode,
+  ConnectPreviewResult,
+  GuardConfig,
+  WorkspaceSnapshot,
+} from '../lib/types';
 import { Modal } from './Modal';
 
 interface SettingsViewProps {
@@ -8,6 +15,8 @@ interface SettingsViewProps {
   onTogglePause: () => Promise<void>;
   onSaveGuards: (guards: GuardConfig) => Promise<void>;
   onSaveApi: (channel: 'primary' | 'privateBackup', meta: ApiEndpointMeta) => Promise<void>;
+  onReload: () => Promise<void>;
+  onToast: (msg: string) => void;
 }
 
 const GUARD_GROUP_IDS: Record<'safety' | 'efficiency' | 'quality', string[]> = {
@@ -32,20 +41,57 @@ const COVERAGE_TEXT: Record<string, string> = {
   budget: '对话水位与效能提醒',
 };
 
+type HostKey = 'antigravity' | 'codex' | 'claude';
+
+const HOST_META: Array<{ key: HostKey; label: string; entry: string; cfgHint: string; skillHint: string }> = [
+  {
+    key: 'antigravity',
+    label: 'Antigravity',
+    entry: '显式入口 /noematic-studio',
+    cfgHint: '例如：C:\\Users\\<用户>\\.gemini\\antigravity\\mcp_config.json',
+    skillHint: '例如：C:\\Users\\<用户>\\.gemini\\config\\skills\\noematic-studio\\SKILL.md',
+  },
+  {
+    key: 'codex',
+    label: 'Codex',
+    entry: '显式入口 $noematic-studio',
+    cfgHint: '例如：C:\\Users\\<用户>\\.codex\\config.toml',
+    skillHint: '例如：C:\\Users\\<用户>\\.codex\\skills\\noematic-studio\\SKILL.md',
+  },
+  {
+    key: 'claude',
+    label: 'Claude Code',
+    entry: '显式入口 /noematic-studio',
+    cfgHint: '例如：C:\\Users\\<用户>\\.claude.json',
+    skillHint: '例如：C:\\Users\\<用户>\\.claude\\skills\\noematic-studio\\SKILL.md',
+  },
+];
+
 export function SettingsView({
   snapshot,
   onSetAppearance,
   onTogglePause,
   onSaveGuards,
   onSaveApi,
+  onReload,
+  onToast,
 }: SettingsViewProps) {
   const [guardModal, setGuardModal] = useState<'safety' | 'efficiency' | 'quality' | null>(null);
   const [guardDraft, setGuardDraft] = useState<GuardConfig>(snapshot.guards.config);
   const [apiModal, setApiModal] = useState<'primary' | 'privateBackup' | null>(null);
   const [apiDraft, setApiDraft] = useState<ApiEndpointMeta>(snapshot.settings.apis.primary);
 
+  // Connect wizard modal
+  const [connectHost, setConnectHost] = useState<HostKey | null>(null);
+  const [connectCfgPath, setConnectCfgPath] = useState('');
+  const [connectSkillPath, setConnectSkillPath] = useState('');
+  const [connectUninstall, setConnectUninstall] = useState(false);
+  const [connectPreview, setConnectPreview] = useState<ConnectPreviewResult | null>(null);
+  const [busy, setBusy] = useState(false);
+
   const g = snapshot.guards.config;
   const { primary, privateBackup } = snapshot.settings.apis;
+  const arbiter = snapshot.arbiter;
 
   const safeSum = g.safety.enabled
     ? `拦截高危推送 · 小改动上限 ${g.safety.greenMaxFiles} 文件 · 只读目录受保护`
@@ -61,6 +107,86 @@ export function SettingsView({
     setGuardDraft(structuredClone(snapshot.guards.config));
     setGuardModal(kind);
   };
+
+  const openConnect = (host: HostKey) => {
+    setConnectHost(host);
+    setConnectCfgPath('');
+    setConnectSkillPath('');
+    setConnectUninstall(false);
+    setConnectPreview(null);
+  };
+
+  const runBusy = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (err) {
+      onToast(`操作未完成：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConnectPreview = () =>
+    runBusy(async () => {
+      if (!connectHost || !connectCfgPath.trim() || !connectSkillPath.trim()) {
+        onToast('请显式填写配置文件路径与技能文件路径');
+        return;
+      }
+      const res = await studioRpc<ConnectPreviewResult>('connect.preview', {
+        host: connectHost,
+        uninstall: connectUninstall,
+        targetPaths: {
+          configPath: connectCfgPath.trim(),
+          skillPath: connectSkillPath.trim(),
+        },
+      });
+      setConnectPreview(res);
+    });
+
+  const handleConnectApply = () =>
+    runBusy(async () => {
+      if (!connectHost || !connectPreview?.previewId) return;
+      const res = await studioRpc<{ state: string; code?: string }>('connect.apply', {
+        previewId: connectPreview.previewId,
+        confirm: true,
+      });
+      await onReload();
+      if (res.state === 'installed' || res.state === 'unlinked') {
+        setConnectHost(null);
+        setConnectPreview(null);
+        onToast(res.state === 'installed' ? '已授权写入托管段，待宿主重启加载验证' : '已安全卸载托管段');
+      } else {
+        onToast(`接入未应用：${res.code ?? res.state}`);
+      }
+    });
+
+  const handleDrainQueue = () =>
+    runBusy(async () => {
+      const res = await studioRpc<{
+        paused?: boolean;
+        attempted: number;
+        delivered: number;
+        failed: number;
+        revoked: number;
+        expired: number;
+      }>('arbiter.drain', { limit: 20 });
+      await onReload();
+      if (res.paused) {
+        onToast('全局采集已暂停，队列保持静默');
+      } else {
+        onToast(
+          `队列巡检完成：投递 ${res.delivered} · 失败/待重试 ${res.failed} · 撤销 ${res.revoked} · 过期清理 ${res.expired}`,
+        );
+      }
+    });
+
+  const handlePurgeQueue = (status: 'expired' | 'all') =>
+    runBusy(async () => {
+      const res = await studioRpc<{ removed: number }>('arbiter.purge', { status });
+      await onReload();
+      onToast(`已清理 ${res.removed} 条本地缓存队列项`);
+    });
 
   const renderMatrix = (kind: 'safety' | 'efficiency' | 'quality') => {
     const ids = GUARD_GROUP_IDS[kind];
@@ -88,6 +214,8 @@ export function SettingsView({
       </div>
     );
   };
+
+  const activeHostMeta = HOST_META.find((h) => h.key === connectHost) ?? null;
 
   return (
     <div className="settings-wrap">
@@ -143,29 +271,28 @@ export function SettingsView({
       </div>
 
       <div>
-        <div className="eyebrow">开发工具连接（未接入平台不在托盘显示）</div>
+        <div className="eyebrow">开发工具连接（先预览差异再授权写入；未接入平台不在托盘显示）</div>
         <div className="group-box">
-          {(
-            [
-              ['antigravity', 'Antigravity', '显式入口 /noematic-studio'],
-              ['codex', 'Codex', '显式入口 $noematic-studio'],
-              ['claude', 'Claude Code', '显式入口 /noematic-studio'],
-            ] as const
-          ).map(([hostKey, label, entry]) => {
-            const quotaRow = snapshot.quotas.find((q) => q.host.toLowerCase() === label.toLowerCase() || q.host.toLowerCase() === hostKey);
+          {HOST_META.map(({ key: hostKey, label, entry }) => {
+            const quotaRow = snapshot.quotas.find(
+              (q) => q.host.toLowerCase() === label.toLowerCase() || q.host.toLowerCase() === hostKey,
+            );
             const connected = !!quotaRow?.connected;
             return (
-              <div className="group-row" key={hostKey}>
+              <div className="group-row interactive" key={hostKey} onClick={() => openConnect(hostKey)}>
                 <div className="row-flex" style={{ gap: 10 }}>
                   <span className={`dot ${connected ? '' : 'muted'}`} />
                   <div>
                     <strong style={{ fontSize: 13 }}>{label}</strong>
                     <div className="muted">
-                      {connected ? `已全局接入 · ${entry}` : `未接入 · ${entry}（Phase 3 实机一键接入向导开放）`}
+                      {connected ? `已全局接入 · ${entry}` : `未接入 · ${entry} · 需显式路径预览授权`}
                     </div>
                   </div>
                 </div>
-                <span className={`tag ${connected ? 'ok' : ''}`}>{connected ? '已接入' : '待实机接入'}</span>
+                <div className="row-flex" style={{ gap: 8 }}>
+                  <span className={`tag ${connected ? 'ok' : ''}`}>{connected ? '已接入' : '未接入'}</span>
+                  <span className="muted">配置 ›</span>
+                </div>
               </div>
             );
           })}
@@ -189,8 +316,8 @@ export function SettingsView({
             <div>
               <div className="row-flex">
                 <strong style={{ fontSize: 13 }}>常规采集 API（主通道）</strong>
-                <span className={`tag ${primary.status === 'online' ? 'ok' : 'bad'}`}>
-                  {primary.status === 'online' ? '正常' : '未配置 / 失效'}
+                <span className={`tag ${primary.status === 'online' && primary.endpoint.trim() ? 'ok' : 'bad'}`}>
+                  {primary.status === 'online' && primary.endpoint.trim() ? '正常' : '未配置 / 失效'}
                 </span>
               </div>
               <div className="muted">{primary.provider} · 服务「标准」项目</div>
@@ -208,14 +335,42 @@ export function SettingsView({
             <div>
               <div className="row-flex">
                 <strong style={{ fontSize: 13 }}>私密专用 API（敏感通道 & 备用）</strong>
-                <span className={`tag ${privateBackup.status === 'online' ? 'ok' : 'bad'}`}>
-                  {privateBackup.status === 'online' ? '正常' : '未配置 · 禁回退'}
+                <span className={`tag ${privateBackup.status === 'online' && privateBackup.endpoint.trim() ? 'ok' : 'bad'}`}>
+                  {privateBackup.status === 'online' && privateBackup.endpoint.trim() ? '正常' : '未配置 · 禁回退'}
                 </span>
               </div>
               <div className="muted">{privateBackup.provider} · 服务「私密」项目及故障备份</div>
             </div>
             <span className="muted">配置 ›</span>
           </div>
+
+          {arbiter && (
+            <div className="group-row">
+              <div>
+                <div className="row-flex" style={{ gap: 8 }}>
+                  <strong style={{ fontSize: 12.5 }}>本地加密容灾队列</strong>
+                  <span className="tag ok">{arbiter.dpapiProtected ? '系统凭证加密保护' : '本地加密'}</span>
+                </div>
+                <div className="muted num" style={{ marginTop: 2 }}>
+                  待发 {arbiter.queued} · 失败 {arbiter.failed} · 已撤销 {arbiter.revoked} · 已过期 {arbiter.expired} · 占用{' '}
+                  {(arbiter.totalBytes / 1024).toFixed(1)} KB / {(arbiter.maxBytes / (1024 * 1024)).toFixed(0)} MB
+                </div>
+              </div>
+              <div className="row-flex" style={{ gap: 6 }}>
+                <button type="button" className="btn btn-sm btn-quiet" disabled={busy} onClick={() => void handleDrainQueue()}>
+                  巡检队列
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  disabled={busy || arbiter.queued + arbiter.failed + arbiter.revoked + arbiter.expired === 0}
+                  onClick={() => void handlePurgeQueue('all')}
+                >
+                  清空队列
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -265,10 +420,109 @@ export function SettingsView({
             <div className="muted mono selectable" style={{ marginTop: 8 }}>
               私有库：{snapshot.diagnostics.dbPath} · 协议 v{snapshot.diagnostics.protocolVersion} · 结构 v
               {snapshot.diagnostics.schemaVersion} · 运行时 {snapshot.diagnostics.nodeVersion || '本地服务'}
+              {arbiter ? ` · 策略版本 r${arbiter.policyRev} / 端点版本 r${arbiter.endpointRev}` : ''}
             </div>
           </details>
         </div>
       </div>
+
+      {activeHostMeta && (
+        <Modal
+          title={`${activeHostMeta.label} · 托管接入与卸载预览`}
+          infoOnly
+          onClose={() => setConnectHost(null)}
+        >
+          <div className="stack-sm">
+            <div className="notice-strip">
+              <span>✦</span>
+              <span>严禁静默修改全局配置。请显式填入目标文件路径，先预览变更差异与哈希，再手动授权写入或卸载。</span>
+            </div>
+            <div className="seg" style={{ width: 'fit-content' }}>
+              <button
+                type="button"
+                className={`seg-btn ${!connectUninstall ? 'active' : ''}`}
+                onClick={() => {
+                  setConnectUninstall(false);
+                  setConnectPreview(null);
+                }}
+              >
+                接入托管段
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${connectUninstall ? 'active' : ''}`}
+                onClick={() => {
+                  setConnectUninstall(true);
+                  setConnectPreview(null);
+                }}
+              >
+                安全卸载托管段
+              </button>
+            </div>
+            <div className="field">
+              <label>目标配置文件路径</label>
+              <input
+                className="input mono"
+                placeholder={activeHostMeta.cfgHint}
+                value={connectCfgPath}
+                onChange={(e) => {
+                  setConnectCfgPath(e.target.value);
+                  setConnectPreview(null);
+                }}
+              />
+            </div>
+            <div className="field">
+              <label>目标技能文件路径（必须以 noematic-studio\SKILL.md 结尾）</label>
+              <input
+                className="input mono"
+                placeholder={activeHostMeta.skillHint}
+                value={connectSkillPath}
+                onChange={(e) => {
+                  setConnectSkillPath(e.target.value);
+                  setConnectPreview(null);
+                }}
+              />
+            </div>
+            {connectPreview && (
+              <div className="group-box">
+                <div className="group-row">
+                  <strong style={{ fontSize: 12.5 }}>预览状态</strong>
+                  <span className={`tag ${connectPreview.state === 'previewed' ? 'ok' : 'bad'}`}>
+                    {connectPreview.state === 'previewed'
+                      ? '无冲突，可安全应用'
+                      : `存在冲突（${connectPreview.code ?? connectPreview.state}），已拒绝覆盖`}
+                  </span>
+                </div>
+                {(connectPreview.diff ?? []).map((item, idx) => (
+                  <div className="group-row" key={idx} style={{ alignItems: 'flex-start' }}>
+                    <div>
+                      <div className="mono" style={{ fontSize: 11.5 }}>{item.path}</div>
+                      <div className="muted">
+                        {item.action}
+                        {item.section ? ` · ${item.section}` : ''}
+                      </div>
+                    </div>
+                    <span className="tag">{item.changed === false ? '无变化' : '待变更'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="row-flex" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleConnectPreview()}>
+                探测并预览差异
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={busy || connectPreview?.state !== 'previewed' || !connectPreview.previewId}
+                onClick={() => void handleConnectApply()}
+              >
+                {connectUninstall ? '确认安全卸载' : '确认授权写入'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {guardModal === 'safety' && (
         <Modal

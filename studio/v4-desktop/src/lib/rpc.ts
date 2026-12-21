@@ -1,13 +1,21 @@
-import type { AppEnv, WorkspaceSnapshot } from './types';
+import type { AppEnv, NavKey, WorkspaceSnapshot } from './types';
 
 interface TauriCore {
   invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+interface TauriEventApi {
+  listen: <T = unknown>(
+    event: string,
+    handler: (event: { payload: T }) => void,
+  ) => Promise<() => void>;
 }
 
 declare global {
   interface Window {
     __TAURI__?: {
       core?: TauriCore;
+      event?: TauriEventApi;
     };
   }
 }
@@ -38,9 +46,26 @@ export async function studioRpc<T = unknown>(method: string, params: Record<stri
   return tauriInvoke<T>('studio_rpc', { method, params });
 }
 
-export async function windowAction(action: 'open_main' | 'toggle_tray' | 'hide_tray' | 'quit'): Promise<void> {
+export type WindowActionName =
+  | 'open_main'
+  | `open_main:${NavKey}`
+  | 'hide_main_show_tray'
+  | 'toggle_tray'
+  | 'hide_tray'
+  | 'quit';
+
+export async function windowAction(action: WindowActionName): Promise<void> {
   if (!isTauriRuntime()) return;
   await tauriInvoke<void>('window_action', { action });
+}
+
+export async function listenWindowEvent<T>(
+  event: string,
+  handler: (payload: T) => void,
+): Promise<() => void> {
+  const listen = window.__TAURI__?.event?.listen;
+  if (!listen) return () => {};
+  return listen<T>(event, (ev) => handler(ev.payload));
 }
 
 export async function openProjectDocs(projectRoot: string): Promise<string> {
@@ -89,6 +114,21 @@ export function createEmptySnapshot(): WorkspaceSnapshot {
     preferences: { pending: [], history: [] },
     quotas: [],
     usage: [],
+    importBatches: [],
+    arbiter: {
+      queued: 0,
+      delivering: 0,
+      failed: 0,
+      revoked: 0,
+      expired: 0,
+      totalBytes: 0,
+      maxItems: 500,
+      maxBytes: 4 * 1024 * 1024,
+      keyVersion: 1,
+      dpapiProtected: true,
+      policyRev: 1,
+      endpointRev: 1,
+    },
     guards: {
       config: {
         safety: {

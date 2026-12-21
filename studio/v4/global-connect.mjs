@@ -21,6 +21,7 @@ function configError() {check(false,'CONFIG_CONFLICT');}
 function tomlTables(text) {
   let cursor=0;
   const sections=new Map();
+  const arrays=new Set();
   const horizontal=()=>{while(text[cursor]===' '||text[cursor]==='\t'||text[cursor]==='\r') cursor++;};
   const whitespace=()=>{
     while(cursor<text.length) {
@@ -127,8 +128,16 @@ function tomlTables(text) {
     if(text[cursor]==='#'||text[cursor]==='\n'||cursor===text.length) {finishLine();continue;}
     if(text[cursor]==='[') {
       cursor++;
-      const name=key();expect(']');finishLine();
-      if(sections.has(name)) configError();
+      const array=text[cursor]==='[';
+      if(array) cursor++;
+      const name=key();expect(']');if(array) expect(']');finishLine();
+      const managed=name==='mcp_servers'||name==='mcp_servers\0'+serverKey||name.startsWith('mcp_servers\0'+serverKey+'\0');
+      if(array&&managed) configError();
+      const arrayChild=[...arrays].some(parent=>name.startsWith(parent+'\0'));
+      if(array) {
+        if(sections.has(name)&&!arrays.has(name)) configError();
+        arrays.add(name);
+      } else if(arrays.has(name)||(!arrayChild&&sections.has(name))) configError();
       section={name,header:[start,cursor],keys:new Map(),spans:[]};
       sections.set(name,section);
     } else {

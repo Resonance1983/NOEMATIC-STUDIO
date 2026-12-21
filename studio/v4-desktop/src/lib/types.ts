@@ -234,6 +234,69 @@ export interface WorkspaceSettings {
   apiBudget: { currency: string; limit: number };
 }
 
+export interface ArbiterStatus {
+  queued: number;
+  delivering: number;
+  failed: number;
+  revoked: number;
+  expired: number;
+  totalBytes: number;
+  maxItems: number;
+  maxBytes: number;
+  keyVersion: number;
+  dpapiProtected: boolean;
+  policyRev: number;
+  endpointRev: number;
+}
+
+export interface ImportBatchItem {
+  id: string;
+  layer: number;
+  host: string | null;
+  scope: Record<string, unknown>;
+  itemCount: number;
+  status: 'active' | 'reverted' | string;
+  createdAt: string;
+  revertedAt: string | null;
+}
+
+export interface ConnectDiffItem {
+  path: string;
+  action: string;
+  section?: string;
+  changed?: boolean;
+}
+
+export interface ConnectPreviewResult {
+  state: 'previewed' | 'conflict' | 'probed' | string;
+  previewId?: string;
+  code?: string;
+  diff?: ConnectDiffItem[];
+  hashes?: { config: string | null; skill: string | null };
+}
+
+export interface UsagePreviewResult {
+  host: string;
+  scannedFiles: number;
+  skippedFiles: number;
+  itemCount: number;
+  skippedDuplicates: number;
+  totalTokens: number;
+  items: Array<{ label: string; tokens: number; observedAt: string; dedupeKey: string }>;
+}
+
+export interface ExtractPreviewResult {
+  host: string;
+  privacyMode: string;
+  targetChannel: string;
+  snippetCount: number;
+  redactedCount: number;
+  items: Array<{
+    text: string;
+    redactions: string[];
+  }>;
+}
+
 export interface WorkspaceSnapshot {
   projects: ProjectView[];
   dimensions: DimensionItem[];
@@ -245,6 +308,8 @@ export interface WorkspaceSnapshot {
   };
   quotas: QuotaView[];
   usage: UsageEntry[];
+  importBatches?: ImportBatchItem[];
+  arbiter?: ArbiterStatus;
   guards: {
     config: GuardConfig;
     capabilities: GuardCapabilityRow[];

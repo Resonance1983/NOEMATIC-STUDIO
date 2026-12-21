@@ -15,7 +15,7 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
 
@@ -262,7 +262,7 @@ async fn studio_rpc(app: AppHandle, method: String, params: Option<Value>) -> Re
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         if method == "shutdown" { return Err("USE_WINDOW_ACTION".into()); }
-        if state.check && !["health", "workspace.snapshot", "project.list", "models.scores", "roles.summary", "handoff.list", "preferences.list", "guards.get", "quotas.list", "usage.list"].contains(&method.as_str()) {
+        if state.check && !["health", "workspace.snapshot", "project.list", "models.scores", "roles.summary", "handoff.list", "preferences.list", "guards.get", "quotas.list", "usage.list", "arbiter.status", "coldstart.batches"].contains(&method.as_str()) {
             return Err("CHECK_READ_ONLY".into());
         }
         state.rpc(&method, params.unwrap_or_else(|| json!({})))
@@ -287,13 +287,20 @@ fn position_tray(tray: &WebviewWindow) -> Result<(), String> {
 }
 fn perform_window_action(app: &AppHandle, state: &AppState, action: &str) -> Result<(), String> {
     match action {
-        "open_main" if !state.check => {
+        action if !state.check && (action == "open_main" || action.starts_with("open_main:")) => {
+            let nav = action.strip_prefix("open_main:");
+            if nav.is_some_and(|value| !["projects", "models", "preferences", "usage", "settings"].contains(&value)) {
+                return Err("INVALID_WINDOW_ACTION".into());
+            }
             window(app, "tray")?.hide().map_err(|_| "WINDOW_HIDE_FAILED")?;
             let main = window(app, "main")?;
             main.show().map_err(|_| "WINDOW_SHOW_FAILED")?;
             main.unminimize().map_err(|_| "WINDOW_SHOW_FAILED")?;
-            main.set_focus().map_err(|_| "WINDOW_FOCUS_FAILED".into())
+            main.set_focus().map_err(|_| "WINDOW_FOCUS_FAILED")?;
+            if let Some(nav) = nav { let _ = main.emit("studio:navigate", nav); }
+            Ok(())
         }
+        "hide_main_show_tray" if !state.check => window(app, "main")?.hide().map_err(|_| "WINDOW_HIDE_FAILED".into()),
         "toggle_tray" if !state.check => {
             let tray = window(app, "tray")?;
             if tray.is_visible().map_err(|_| "WINDOW_STATE_FAILED")? {
@@ -318,25 +325,28 @@ fn window_action(app: AppHandle, state: State<'_, AppState>, action: String) -> 
     perform_window_action(&app, &state, &action)
 }
 #[tauri::command]
-fn open_project_docs(state: State<'_, AppState>, project_root: String) -> Result<String, String> {
-    if state.check { return Err("CHECK_READ_ONLY".into()); }
-    let projects = state.rpc("project.list", json!({}))?;
-    let bound = projects.as_array().is_some_and(|rows| rows.iter().any(|row| row["root_path"].as_str() == Some(&project_root)));
-    if !bound { return Err("UNBOUND_PROJECT".into()); }
-    let root = PathBuf::from(project_root);
-    if !matches!(root.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))) || !root.is_absolute() || !root.is_dir() {
-        return Err("INVALID_PROJECT_PATH".into());
-    }
-    let canonical = fs::canonicalize(&root).map_err(|_| "INVALID_PROJECT_PATH")?;
-    let expected = format!("\\\\?\\{}", root.to_string_lossy());
-    if !canonical.to_string_lossy().eq_ignore_ascii_case(&expected) { return Err("INVALID_PROJECT_PATH".into()); }
-    let docs = root.join(".agents").join("agy-studio");
-    let target = if docs.is_dir() { docs } else { root };
-    let checked = fs::canonicalize(&target).map_err(|_| "INVALID_PROJECT_PATH")?;
-    if !checked.starts_with(&canonical) || !checked.is_dir() { return Err("INVALID_PROJECT_PATH".into()); }
-    let explorer = PathBuf::from(env::var_os("SystemRoot").ok_or("EXPLORER_UNAVAILABLE")?).join("explorer.exe");
-    Command::new(explorer).arg(&target).spawn().map_err(|_| "EXPLORER_UNAVAILABLE")?;
-    Ok(target.to_string_lossy().into_owned())
+async fn open_project_docs(app: AppHandle, project_root: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        if state.check { return Err("CHECK_READ_ONLY".into()); }
+        let projects = state.rpc("project.list", json!({}))?;
+        let bound = projects.as_array().is_some_and(|rows| rows.iter().any(|row| row["root_path"].as_str() == Some(&project_root)));
+        if !bound { return Err("UNBOUND_PROJECT".into()); }
+        let root = PathBuf::from(project_root);
+        if !matches!(root.components().next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_))) || !root.is_absolute() || !root.is_dir() {
+            return Err("INVALID_PROJECT_PATH".into());
+        }
+        let canonical = fs::canonicalize(&root).map_err(|_| "INVALID_PROJECT_PATH")?;
+        let expected = format!("\\\\?\\{}", root.to_string_lossy());
+        if !canonical.to_string_lossy().eq_ignore_ascii_case(&expected) { return Err("INVALID_PROJECT_PATH".into()); }
+        let docs = root.join(".agents").join("agy-studio");
+        let target = if docs.is_dir() { docs } else { root };
+        let checked = fs::canonicalize(&target).map_err(|_| "INVALID_PROJECT_PATH")?;
+        if !checked.starts_with(&canonical) || !checked.is_dir() { return Err("INVALID_PROJECT_PATH".into()); }
+        let explorer = PathBuf::from(env::var_os("SystemRoot").ok_or("EXPLORER_UNAVAILABLE")?).join("explorer.exe");
+        Command::new(explorer).arg(&target).spawn().map_err(|_| "EXPLORER_UNAVAILABLE")?;
+        Ok(target.to_string_lossy().into_owned())
+    }).await.map_err(|_| "IPC_FAILED".to_string())?
 }
 
 #[tauri::command]
