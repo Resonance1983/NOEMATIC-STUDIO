@@ -125,12 +125,51 @@ export function revokeRatingEvent(db,eventId) {
     return {eventId,revoked:true};
   });
 }
-function bucket(rows,effortWeights,threshold) {
+export const ratingVerdicts=['praise','smooth','minor_fix','rework','fail'];
+// New extractor responses use the nearest canonical verdict score.
+export function inferExtractorVerdict(score) {
+  if(score>=90) return 'praise';
+  if(score>=83) return 'smooth';
+  if(score>=73) return 'minor_fix';
+  if(score>=59) return 'rework';
+  return 'fail';
+}
+export function inferRatingVerdict(score,confidence) {
+  if(score>=88&&confidence>=0.85) return 'praise';
+  if(score>=78) return 'smooth';
+  if(score>=71) return 'minor_fix';
+  if(score>=58) return 'rework';
+  return 'fail';
+}
+export function resolveRatingVerdict(row) {
+  const parse=value=>typeof value==='string'?JSON.parse(value):value;
+  let parsed;
+  try {
+    parsed=parse(row.summary);
+    if(parsed?.localOnly===true) parsed=parse(parsed.summary);
+  } catch {return null;}
+  if(parsed?.v!==2) return null;
+  if(ratingVerdicts.includes(parsed.verdict)) return parsed.verdict;
+  return row.origin==='import'?inferRatingVerdict(row.score,row.confidence):null;
+}
+export function resolveEffectiveScore(row,authorityScore) {
+  if(row.origin==='manual') return row.score;
+  const B=Number.isFinite(authorityScore)?authorityScore:null;
+  switch(resolveRatingVerdict(row)) {
+    case 'praise': return B!==null?Math.min(99,Math.max(95,B+4)):Math.max(94,row.score);
+    case 'smooth': return B!==null?Math.min(98,Math.max(86,B+1.5)):Math.max(86,row.score);
+    case 'minor_fix': return B!==null?Math.min(92,Math.max(78,B-2.5)):80;
+    case 'rework': return Math.max(58,Math.min(72,Number.isFinite(row.score)?row.score:66));
+    case 'fail': return Math.max(45,Math.min(58,Number.isFinite(row.score)?row.score:52));
+    default: return row.score;
+  }
+}
+function bucket(rows,effortWeights,threshold,authorityScore) {
   let sum=0,weighted=0;
   const eventWeights=new Map();
   for(const row of rows) {
     const w=(effortWeights[row.effort]/100)*row.split_weight*row.confidence;
-    sum+=w; weighted+=w*row.score;
+    sum+=w; weighted+=w*resolveEffectiveScore(row,authorityScore);
     eventWeights.set(row.event_id,(eventWeights.get(row.event_id)??0)+w);
   }
   let eventSquares=0;
@@ -154,13 +193,13 @@ function authority(db,modelId,dimId) {
 }
 export function computeModelScore(db,modelId,dimId='all') {
   const auth=authority(db,modelId,dimId);
-  const rows=db.prepare(`SELECT r.*,e.effort,e.recent_eligible FROM model_ratings r JOIN rating_events e ON e.event_id=r.event_id
+  const rows=db.prepare(`SELECT r.*,e.effort,e.recent_eligible,e.origin,e.summary FROM model_ratings r JOIN rating_events e ON e.event_id=r.event_id
    WHERE e.model_id=? AND e.revoked=0 AND r.revoked=0 AND (?='all' OR r.dim_id=?)
    ORDER BY e.observed_at DESC,e.created_at DESC,e.event_id DESC`).all(modelId,dimId,dimId);
   const recentIds=new Set([...new Set(rows.filter(r=>r.recent_eligible).map(r=>r.event_id))].slice(0,5));
   const effortWeights=getSetting(db,'effortWeights'),weights=getSetting(db,'weights');
-  const recent=bucket(rows.filter(r=>recentIds.has(r.event_id)),effortWeights,3);
-  const history=bucket(rows.filter(r=>!recentIds.has(r.event_id)),effortWeights,5);
+  const recent=bucket(rows.filter(r=>recentIds.has(r.event_id)),effortWeights,3,auth.score);
+  const history=bucket(rows.filter(r=>!recentIds.has(r.event_id)),effortWeights,5,auth.score);
   const buckets={authority:auth,recent,history};
   const active=Object.fromEntries(Object.entries(buckets).map(([key,b])=>[key,weights[key]*b.confidence]));
   const denominator=Object.values(active).reduce((a,b)=>a+b,0);

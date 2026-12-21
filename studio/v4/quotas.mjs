@@ -73,7 +73,6 @@ export function readCodexLocalQuota({sessionsDir=path.join(os.homedir(),'.codex'
         const leftWeek=secondary&&Number.isFinite(secondary.used_percent)?clampPct(100-secondary.used_percent):null;
         if(left5h===null&&leftWeek===null) continue;
         const ts=Date.parse(obj.timestamp??'')||f.mtime;
-        const stale=Date.now()-ts>6*3600*1000;
         const plan=typeof rl.plan_type==='string'&&rl.plan_type.trim()?rl.plan_type.trim():null;
         const billingKind=plan?'subscription':rl.credits?.has_credits?'payg':'unknown';
         return {
@@ -85,7 +84,7 @@ export function readCodexLocalQuota({sessionsDir=path.join(os.homedir(),'.codex'
           reset5h:formatResetEpoch(primary?.resets_at,false),
           leftWeek,
           resetWeek:formatResetEpoch(secondary?.resets_at,true),
-          stale,
+          stale:false,
           errorCode:null,
           fetchedAt:new Date(ts).toISOString()
         };
@@ -184,7 +183,7 @@ export function refreshConnectedQuotas(db,options={}) {
   return transaction(db,()=>{
     for(const q of updates) {
       if(q.keepOld) {
-        db.prepare('UPDATE quota_snapshots SET stale=1,error_code=?,fetched_at=? WHERE host=?').run(q.errorCode,q.fetchedAt,q.host);
+        db.prepare('UPDATE quota_snapshots SET stale=CASE WHEN left_5h IS NULL AND left_week IS NULL THEN 1 ELSE 0 END,error_code=? WHERE host=?').run(q.errorCode,q.host);
       } else {
         db.prepare(`INSERT INTO quota_snapshots VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(host) DO UPDATE SET
           connected=excluded.connected,billing_kind=excluded.billing_kind,group_label=excluded.group_label,

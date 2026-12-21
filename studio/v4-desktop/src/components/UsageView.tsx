@@ -16,6 +16,13 @@ const HOST_LABELS: Record<string, string> = {
   claude: 'Claude Code',
 };
 
+function formatFetchedTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return null;
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} 更新`;
+}
+
 export function UsageView({
   snapshot,
   onSaveBudget,
@@ -54,7 +61,7 @@ export function UsageView({
         <div>
           <h2 className="page-title">额度与用量</h2>
           <p className="sub" style={{ marginTop: 3 }}>
-            主显 5h 短期窗口余量，次要展示周额度与重置时间；订阅额度不折算现金，未知不冒充为零
+            主显 5h 短期窗口余量，次要展示周额度与重置时间；每分钟静默自动刷新，订阅额度不折算现金
           </p>
         </div>
         <div className="row-flex">
@@ -88,17 +95,18 @@ export function UsageView({
             const modeLabel =
               h.billingKind === 'subscription' ? '订阅额度' : h.billingKind === 'payg' ? '按量计费' : '计费未知';
 
+            const updatedLabel = formatFetchedTime(h.fetchedAt);
+
             return (
               <div className="focus-card" key={h.host} style={{ padding: '16px 18px' }}>
                 <div className="between" style={{ marginBottom: 10 }}>
                   <div className="row-flex" style={{ gap: 6 }}>
-                    <span className={`dot ${h.stale || !has5h ? 'muted' : warn5h ? 'warn' : ''}`} />
+                    <span className={`dot ${!has5h && h.billingKind !== 'payg' ? 'muted' : warn5h ? 'warn' : ''}`} />
                     <strong>{h.host}</strong>
                     {h.groupLabel && <span className="muted" style={{ fontSize: 11.5 }}>{h.groupLabel}</span>}
                   </div>
                   <div className="row-flex" style={{ gap: 6 }}>
-                    {h.stale && <span className="tag warn">过期旧值</span>}
-                    <span className="muted">{modeLabel}</span>
+                    <span className="muted">{updatedLabel || modeLabel}</span>
                   </div>
                 </div>
 
@@ -115,12 +123,10 @@ export function UsageView({
                     {has5h ? `${Math.round(h.left5h as number)}%` : h.billingKind === 'payg' ? '按量' : '未知'}
                   </div>
                   <div className="muted">
-                    {h.errorCode
-                      ? `状态：${h.errorCode}`
-                      : h.billingKind === 'payg'
+                    {h.billingKind === 'payg'
                       ? h.reset5h || '按量计费'
                       : has5h
-                      ? `5h 窗口 · ${h.reset5h || '重置时间未知'}`
+                      ? `5h 窗口 · ${h.reset5h || '实时窗口'}`
                       : '等待读取额度'}
                   </div>
                 </div>

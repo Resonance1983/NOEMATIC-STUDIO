@@ -1,4 +1,4 @@
-import type { AppEnv, NavKey, WorkspaceSnapshot } from './types';
+import type { AppEnv, AppearanceMode, NavKey, WorkspaceSnapshot } from './types';
 
 interface TauriCore {
   invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -83,12 +83,13 @@ export async function copyToClipboard(text: string): Promise<void> {
   }
 }
 
-export async function setWindowTheme(theme: 'obsidian' | 'frost'): Promise<void> {
-  if (!isTauriRuntime()) return;
+export async function setWindowTheme(theme: AppearanceMode): Promise<'obsidian' | 'frost' | null> {
+  if (!isTauriRuntime()) return null;
   try {
-    await tauriInvoke<void>('set_window_theme', { theme });
+    const resolved = await tauriInvoke<string>('set_window_theme', { theme });
+    return resolved === 'frost' || resolved === 'obsidian' ? resolved : null;
   } catch {
-    // ignore if unavailable
+    return null;
   }
 }
 
@@ -101,23 +102,23 @@ export function createEmptySnapshot(): WorkspaceSnapshot {
   return {
     projects: [],
     dimensions: [
-      { id: 'ui', name: '前端审美', sources: ['webdev_arena', 'arena_overall'], builtin: true, archived: false },
-      { id: 'code', name: '工程实现', sources: ['livecode', 'aider'], builtin: true, archived: false },
-      { id: 'fix', name: '缺陷修复', sources: ['swebench', 'aider'], builtin: true, archived: false },
-      { id: 'arch', name: '架构推理', sources: ['gpqa', 'arena_overall'], builtin: true, archived: false },
-      { id: 'agent', name: '自主执行', sources: ['termbench'], builtin: true, archived: false },
-      { id: 'cn', name: '中文表达', sources: ['arena_overall'], builtin: true, archived: false },
-      { id: 'speed', name: '效率稳定', sources: ['aa_index'], builtin: true, archived: false },
+      { id: 'ui', name: '界面与审美', sources: ['webdev_arena'], builtin: true, archived: false },
+      { id: 'code', name: '代码编写', sources: ['swebench', 'livecode', 'aider'], builtin: true, archived: false },
+      { id: 'fix', name: '调试排错', sources: ['swebench', 'aider'], builtin: true, archived: false },
+      { id: 'arch', name: '方案与推理', sources: ['gpqa', 'arena_overall'], builtin: true, archived: false },
+      { id: 'agent', name: '长任务执行', sources: ['termbench', 'aa_index'], builtin: true, archived: false },
+      { id: 'cn', name: '理解与沟通', sources: ['arena_overall'], builtin: true, archived: false },
+      { id: 'speed', name: '性价比', sources: ['aa_index'], builtin: true, archived: false },
     ],
     authSources: [
-      { id: 'webdev_arena', name: 'WebDev Arena', focus: '前端视觉与交互', status: 'unknown', updatedAt: '' },
-      { id: 'swebench', name: 'SWE-bench Verified', focus: '真实仓库缺陷修复', status: 'unknown', updatedAt: '' },
-      { id: 'livecode', name: 'LiveCodeBench', focus: '代码生成与算法', status: 'unknown', updatedAt: '' },
-      { id: 'aider', name: 'Aider Polyglot', focus: '多语言编辑重构', status: 'unknown', updatedAt: '' },
-      { id: 'gpqa', name: 'GPQA Diamond', focus: '复杂逻辑与推理', status: 'unknown', updatedAt: '' },
-      { id: 'termbench', name: 'Terminal-Bench / τ-bench', focus: '工具调用与自主执行', status: 'unknown', updatedAt: '' },
-      { id: 'arena_overall', name: 'Chatbot Arena', focus: '综合口碑与中文', status: 'unknown', updatedAt: '' },
-      { id: 'aa_index', name: 'Artificial Analysis', focus: '速度与稳定性', status: 'unknown', updatedAt: '' },
+      { id: 'webdev_arena', name: 'WebDev Arena', focus: '网页开发与视觉实现', status: 'unknown', updatedAt: '' },
+      { id: 'swebench', name: 'SWE-bench Verified', focus: '真实软件缺陷修复', status: 'unknown', updatedAt: '' },
+      { id: 'livecode', name: 'LiveCodeBench', focus: '编程解题与代码生成', status: 'unknown', updatedAt: '' },
+      { id: 'aider', name: 'Aider Polyglot', focus: '多语言代码编辑', status: 'unknown', updatedAt: '' },
+      { id: 'gpqa', name: 'GPQA Diamond', focus: '高难度科学推理', status: 'unknown', updatedAt: '' },
+      { id: 'termbench', name: 'Terminal-Bench / τ-bench', focus: '终端操作与代理执行', status: 'unknown', updatedAt: '' },
+      { id: 'arena_overall', name: 'Chatbot Arena', focus: '综合对话与人类偏好', status: 'unknown', updatedAt: '' },
+      { id: 'aa_index', name: 'Artificial Analysis', focus: '综合智能与成本效率', status: 'unknown', updatedAt: '' },
     ],
     models: [],
     preferences: { pending: [], history: [] },

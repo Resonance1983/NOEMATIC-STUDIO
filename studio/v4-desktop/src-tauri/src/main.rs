@@ -93,6 +93,38 @@ extern "system" {
     fn DwmSetWindowAttribute(hwnd: Handle, attribute: u32, value: *const c_void, size: u32) -> i32;
 }
 
+#[link(name = "advapi32")]
+extern "system" {
+    fn RegGetValueW(
+        hkey: isize,
+        sub_key: *const u16,
+        value: *const u16,
+        flags: u32,
+        pdw_type: *mut u32,
+        pv_data: *mut c_void,
+        pcb_data: *mut u32,
+    ) -> i32;
+}
+
+fn windows_prefers_dark() -> bool {
+    let sub_key: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0".encode_utf16().collect();
+    let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+    let mut dword_val: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            0x80000001u32 as i32 as isize, // HKEY_CURRENT_USER is sign-extended on Win64.
+            sub_key.as_ptr(),
+            value.as_ptr(),
+            0x00000010,
+            ptr::null_mut(),
+            (&mut dword_val as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    status != 0 || dword_val == 0
+}
+
 fn apply_window_theme(win: &WebviewWindow, dark: bool) {
     let _ = win.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
     let bg = if dark { Color(15, 18, 24, 255) } else { Color(249, 250, 252, 255) };
@@ -526,19 +558,24 @@ fn copy_to_clipboard(window: WebviewWindow, text: String) -> Result<(), String> 
     }
 }
 #[tauri::command]
-fn set_window_theme(app: AppHandle, theme: String) -> Result<(), String> {
-    let dark = match theme.as_str() {
-        "obsidian" => true,
-        "frost" => false,
+fn set_window_theme(app: AppHandle, theme: String) -> Result<String, String> {
+    let resolved = match theme.as_str() {
+        "obsidian" => "obsidian",
+        "frost" => "frost",
+        "system" => if windows_prefers_dark() { "obsidian" } else { "frost" },
         _ => return Err("INVALID_THEME".into()),
     };
-    if let Some(main) = app.get_webview_window("main") {
-        apply_window_theme(&main, dark);
+    let dark = resolved == "obsidian";
+    for label in ["main", "tray"] {
+        if let Some(win) = app.get_webview_window(label) {
+            apply_window_theme(&win, dark);
+            if theme == "system" {
+                // Keep native theme-change notifications enabled in system mode.
+                let _ = win.set_theme(None);
+            }
+        }
     }
-    if let Some(tray) = app.get_webview_window("tray") {
-        apply_window_theme(&tray, dark);
-    }
-    Ok(())
+    Ok(resolved.to_string())
 }
 #[tauri::command]
 fn report_check(app: AppHandle, window: WebviewWindow, state: State<'_, AppState>, ok: bool, note: String) {
@@ -574,25 +611,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let state = AppState { daemon: Mutex::new(daemon), check, home, instance };
     let app = tauri::Builder::default().manage(state).setup(move |app| {
+        let dark = windows_prefers_dark();
+        let theme = if dark { Theme::Dark } else { Theme::Light };
+        let background = if dark { Color(15, 18, 24, 255) } else { Color(249, 250, 252, 255) };
         let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html?view=main".into()))
             .title("NOEMATIC STUDIO").inner_size(1240., 820.).min_inner_size(980., 680.)
-            .theme(Some(Theme::Dark)).background_color(Color(15, 18, 24, 255))
+            .theme(Some(theme)).background_color(background)
             .visible(!check && !minimized).build()?;
-        apply_window_theme(&main, true);
+        apply_window_theme(&main, dark);
         let main_handle = main.clone();
         main.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = main_handle.hide();
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let _ = main_handle.hide();
+                }
+                WindowEvent::ThemeChanged(_) => {
+                    let resolved = if windows_prefers_dark() { "obsidian" } else { "frost" };
+                    let _ = main_handle.app_handle().emit("studio:system-theme-changed", resolved);
+                }
+                _ => {}
             }
         });
         // Only the hidden main webview runs the frontend check, avoiding competing reports.
         if check { return Ok(()); }
         let tray = WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("index.html?view=tray".into()))
             .title("NOEMATIC STUDIO TRAY").inner_size(368., 540.).decorations(false).always_on_top(true)
-            .theme(Some(Theme::Dark)).background_color(Color(15, 18, 24, 255))
+            .theme(Some(theme)).background_color(background)
             .skip_taskbar(true).resizable(false).visible(false).build()?;
-        apply_window_theme(&tray, true);
+        apply_window_theme(&tray, dark);
         let tray_handle = tray.clone();
         tray.on_window_event(move |event| match event {
             WindowEvent::Focused(false) if !check => { let _ = tray_handle.hide(); }

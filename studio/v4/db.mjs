@@ -22,7 +22,8 @@ export const dimensions = {
   cn: ['arena_overall'], speed: ['aa_index']
 };
 export const sources = ['webdev_arena','swebench','livecode','aider','gpqa','termbench','arena_overall','aa_index'];
-export const dimensionNames = {ui:'前端审美',code:'工程实现',fix:'缺陷修复',arch:'架构推理',agent:'自主执行',cn:'中文表达',speed:'效率稳定'};
+export const dimensionNames = {ui:'界面与审美',code:'代码编写',fix:'调试排错',arch:'方案与推理',agent:'长任务执行',cn:'理解与沟通',speed:'性价比'};
+export const legacyDimensionNames = {ui:'前端审美',code:'工程实现',fix:'缺陷修复',arch:'架构推理',agent:'自主执行',cn:'中文表达',speed:'效率稳定'};
 export const sourceNames = {webdev_arena:'WebDev Arena',swebench:'SWE-bench Verified',livecode:'LiveCodeBench',aider:'Aider Polyglot',gpqa:'GPQA Diamond',termbench:'Terminal-Bench / τ-bench',arena_overall:'Chatbot Arena',aa_index:'Artificial Analysis'};
 export const defaultGuards = {
   safety: {blockDestructiveReset:true, allowPush:false, privacy:true},
@@ -169,7 +170,11 @@ export function openV4Db(homeDir,{readOnly=false}={}) {
       transaction(db,()=>{
         const version=db.prepare('PRAGMA user_version').get().user_version;
         if(version===0) { db.exec(schema); seed(db); db.exec('PRAGMA user_version=1'); }
-        else check(version===1,'UNSUPPORTED_SCHEMA');
+        else {
+          check(version===1,'UNSUPPORTED_SCHEMA');
+          const upgrade=db.prepare('UPDATE dimensions SET name=? WHERE builtin=1 AND id=? AND name IN (?,?)');
+          for(const [id,name] of Object.entries(dimensionNames)) upgrade.run(name,id,id,legacyDimensionNames[id]);
+        }
       });
     } else check(db.prepare('PRAGMA user_version').get().user_version===1,'UNSUPPORTED_SCHEMA');
     const roots=db.prepare('SELECT root_path FROM projects WHERE root_path IS NOT NULL').all();

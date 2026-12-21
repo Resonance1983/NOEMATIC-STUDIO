@@ -334,29 +334,35 @@ export function HistoryImportModal({
             active: true,
           });
           if (apiReady) startSmoothTicker(capPct);
-          const res = await studioRpc<{
-            queuedCount: number;
-            ratingsImported: number;
-            preferencesPending: number;
-            lastError?: string | null;
-          }>('coldstart.run_extract', {
-            projectId: targetProject,
-            host: chunk.host,
-            snippets: chunk.items.map((i) => ({
-              text: i.text,
-              turns: i.turns,
-              sourceKind: i.sourceKind,
-            })),
-            confirm: true,
-            enqueueOnly: !apiReady,
-            liveExtract: apiReady,
-          });
-          stopTicker();
-          queuedBatches += res.queuedCount;
-          ratingsImported += res.ratingsImported ?? 0;
-          preferencesPending += res.preferencesPending ?? 0;
-          if (res.lastError) {
-            extractErrors.push(`${label}${batchSuffix}（${res.lastError}）`);
+          try {
+            const res = await studioRpc<{
+              queuedCount: number;
+              ratingsImported: number;
+              preferencesPending: number;
+              lastError?: string | null;
+            }>('coldstart.run_extract', {
+              projectId: targetProject,
+              host: chunk.host,
+              snippets: chunk.items.map((i) => ({
+                text: i.text,
+                turns: i.turns,
+                sourceKind: i.sourceKind,
+              })),
+              confirm: true,
+              enqueueOnly: !apiReady,
+              liveExtract: apiReady,
+            });
+            stopTicker();
+            queuedBatches += res.queuedCount;
+            ratingsImported += res.ratingsImported ?? 0;
+            preferencesPending += res.preferencesPending ?? 0;
+            if (res.lastError) {
+              extractErrors.push(`${label}${batchSuffix}（${res.lastError}）`);
+            }
+          } catch (err) {
+            stopTicker();
+            const code = err instanceof Error ? err.message : String(err);
+            extractErrors.push(`${label}${batchSuffix}（${code}）`);
           }
           doneWeight += 3;
         }
@@ -379,9 +385,11 @@ export function HistoryImportModal({
       if (queuedBatches > 0) {
         parts.push(
           extractErrors.length
-            ? `提炼请求暂未成功已入容灾队列（${extractErrors.join('、')}）`
+            ? `部分提炼已入容灾队列（${extractErrors.join('、')}）`
             : `已脱敏入队 ${queuedBatches} 批任务`,
         );
+      } else if (extractErrors.length > 0) {
+        parts.push(`部分批次未完成（${extractErrors.join('、')}）`);
       }
       const msg = parts.length ? parts.join('；') : '所选数据均已存在，本次无新增';
 

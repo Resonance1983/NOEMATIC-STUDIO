@@ -59,18 +59,17 @@ export function TrayPopover({
           connectedHosts.map((h) => {
             const hasVal = typeof h.left5h === 'number';
             const warn = hasVal && (h.left5h as number) < 30;
-            const subtitle = h.stale
-              ? '读数过期'
-              : h.billingKind === 'payg'
-              ? h.reset5h || '按量计费'
-              : h.billingKind === 'unknown' || !hasVal
-              ? '读数未知'
-              : `5h · ${h.reset5h || '实时窗口'}`;
+            const subtitle =
+              h.billingKind === 'payg'
+                ? h.reset5h || '按量计费'
+                : h.billingKind === 'unknown' || !hasVal
+                ? '等待读取'
+                : `5h · ${h.reset5h || '实时窗口'}`;
             return (
               <div key={h.host}>
                 <div className="between" style={{ marginBottom: 4 }}>
                   <div className="row-flex" style={{ gap: 6 }}>
-                    <span className={`dot ${h.stale || !hasVal ? 'muted' : warn ? 'warn' : ''}`} />
+                    <span className={`dot ${!hasVal && h.billingKind !== 'payg' ? 'muted' : warn ? 'warn' : ''}`} />
                     <strong style={{ fontSize: 12.5 }}>{h.host}</strong>
                     <span className="muted">{subtitle}</span>
                   </div>

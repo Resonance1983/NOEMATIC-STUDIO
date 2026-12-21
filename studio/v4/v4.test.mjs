@@ -8,9 +8,9 @@ import {createInterface} from 'node:readline';
 import {DatabaseSync} from 'node:sqlite';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
-import {getSetting,migrateFromS2,openV4Db,setSetting,sha,verifyPrivateHome,withIdempotentTx} from './db.mjs';
+import {getSetting,migrateFromS2,openV4Db,setSetting,sha,verifyPrivateHome,withIdempotentTx,safeText} from './db.mjs';
 import {bindProject,checkGitAction,checkWriteBoundary,evaluatePolicy,resolveProjectIdentity,setProjectPrivacy} from './policy.mjs';
-import {computeModelScore,recordRatingEvent,recommendTeam,revokeRatingEvent,summarizeProjectRoles} from './scoring.mjs';
+import {computeModelScore,recordRatingEvent,recommendTeam,revokeRatingEvent,summarizeProjectRoles,resolveEffectiveScore} from './scoring.mjs';
 import {callTool,decidePreference} from './mcp.mjs';
 import {applyConnection,previewConnection,uninstallConnection,verifyConnection,detectHostEnvironment,detectAllHosts} from './global-connect.mjs';
 import {maskApiKey,getSecretStatus,getApiKey,setApiKey,clearApiKey,testApiEndpoint,validateApiEndpoint,createLiveExtractorTransport} from './secrets.mjs';
@@ -18,6 +18,7 @@ import {arbiterStatus,enqueueJob,submitOrEnqueue,drainQueue,purgeQueue,decryptQu
 import {normalizeModelRef,redactText,previewUsageImport,importUsageBatch,previewExtraction,previewLocalSnippets,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
 import {createDispatcher} from './daemon.mjs';
 import {setGuards} from './guards.mjs';
+import {readCodexLocalQuota,refreshConnectedQuotas} from './quotas.mjs';
 
 if(process.platform!=='win32') process.env.STUDIO_V4_TEST_KEY='1';
 
@@ -291,7 +292,7 @@ try {
     const result=id=>{const reply=replies.get(id);assert.equal(reply.ok,true,JSON.stringify(reply.error));return reply.result;};
     const error=id=>{const reply=replies.get(id);assert.equal(reply.ok,false);return reply.error.code;};
     const initial=result('p2-initial');
-    assert.equal(initial.dimensions.find(d=>d.id==='ui').name,'前端审美');
+    assert.equal(initial.dimensions.find(d=>d.id==='ui').name,'界面与审美');
     assert.equal(initial.authSources.find(s=>s.id==='swebench').name,'SWE-bench Verified');
     assert.equal(initial.diagnostics.schemaVersion,1);
     assert.equal(initial.settings.apiBudget.limit,40);
@@ -849,7 +850,7 @@ try {
     assert.equal(snippets.items[0].sourceKind,'chat');
     assert.deepEqual(snippets.items[0].turns.map(t=>t.body),['Synthetic assistant output','Prefer concise replies: [REDACTED:email]']);
     const model=createDispatcher(db)('workspace.snapshot').models.find(m=>m.id==='gemini-4-neon');
-    assert.equal(model.host,'Antigravity');assert.deepEqual(model.usageStats,{count:1,totalTokens:32});
+    assert.equal(model.host,'Antigravity');assert.deepEqual(model.usageStats,{count:1,totalTokens:32,totalTurns:3,avgTokensPerSession:32,avgTokensPerTurn:11});
     revertImportBatch(db,{batchId:batch.batchId,confirm:true});
   });
   await test('v4.8 newest-first depth-four usage and Codex models discovered from history',()=>{
@@ -875,8 +876,8 @@ try {
     const batch=importUsageBatch(db,{...args,confirm:true});assert.equal(batch.inserted,200);
     assert.equal(importUsageBatch(db,{...args,confirm:true}).inserted,0);
     const dispatch=createDispatcher(db),models=dispatch('workspace.snapshot').models;
-    const model=models.find(m=>m.id==='gpt-6.2-sol');assert.equal(model.host,'Codex');assert.deepEqual(model.usageStats,{count:1,totalTokens:25});
-    assert.deepEqual(models.find(m=>m.id==='auth-only').usageStats,{count:0,totalTokens:0});
+    const model=models.find(m=>m.id==='gpt-6.2-sol');assert.equal(model.host,'Codex');assert.deepEqual(model.usageStats,{count:1,totalTokens:25,totalTurns:2,avgTokensPerSession:25,avgTokensPerTurn:13});
+    assert.deepEqual(models.find(m=>m.id==='auth-only').usageStats,{count:0,totalTokens:0,totalTurns:0,avgTokensPerSession:null,avgTokensPerTurn:null});
     revertImportBatch(db,{batchId:batch.batchId,confirm:true});
   });
   await test('v4.9 conversation sources are persisted and cumulative-only rollouts use their maximum',()=>{
@@ -974,7 +975,7 @@ try {
     const snippets=Array.from({length:37},(_,i)=>`[Codex · fixture-model] Synthetic preference fixture ${i+1}`);
     const result=await transport('primary',{endpoint:'https://fixture.invalid/v1',model:'fixture'},{snippets});
     assert.deepEqual(result,{ok:true,data:{extractorModel:'fixture',preferences:[],ratings:[]}});
-    for(const phrase of ['审美风格','交互直觉','协作节奏','沟通习惯','4–6 条','跨项目长期','15–46 字','严禁出现项目名','最多 10 条','85–94','78–85','72–79','55–70','modelId','ui|code|fix|arch|agent|cn|speed','委派交付','snippetIndex','narrative','brief','confidence']) assert(prompt.includes(phrase),phrase);
+    for(const phrase of ['审美风格','交互直觉','协作节奏','沟通习惯','4–6 条','跨项目长期','15–46 字','严禁出现项目名','最多 10 条','praise','smooth','minor_fix','rework','fail','modelId','ui|code|fix|arch|agent|cn|speed','委派交付','snippetIndex','narrative','brief','confidence']) assert(prompt.includes(phrase),phrase);
     assert(prompt.includes('[36] '+snippets[35]));assert(!prompt.includes('[37] '+snippets[36]));
   });
   await test('v4.10 canonical model references, legacy usage and calibration effort',()=>{
@@ -994,7 +995,7 @@ try {
     insert.run('legacy-hydrogen-a','antigravity','history','gemini-4-hydrogen-tiered-high · legacy',12,'2026-12-21T00:00:00Z');
     insert.run('legacy-hydrogen-b','antigravity','history','gemini-4-hydrogen-medium · legacy',30,'2026-12-21T00:00:00Z');
     const snapshot=createDispatcher(db)('workspace.snapshot');
-    assert.deepEqual(snapshot.models.filter(m=>m.id.startsWith('gemini-4-hydrogen')).map(m=>[m.id,m.usageStats]),[['gemini-4-hydrogen',{count:2,totalTokens:42}]]);
+    assert.deepEqual(snapshot.models.filter(m=>m.id.startsWith('gemini-4-hydrogen')).map(m=>[m.id,m.usageStats]),[['gemini-4-hydrogen',{count:2,totalTokens:42,totalTurns:0,avgTokensPerSession:21,avgTokensPerTurn:null}]]);
     assert.equal(snapshot.diagnostics.schemaVersion,1);
     const batch=quickCalibrate(db,{confirm:true,ratings:[
       {modelId:'gemini-4-hydrogen-tiered-low',dimId:'code',score:80},
@@ -1245,6 +1246,170 @@ try {
       assert.equal(snap.authSources.length,8);assert.equal(snap.models.length,10);assert.equal(snap.diagnostics.schemaVersion,1);
       assert.equal(isolated.prepare('SELECT count(*) n FROM auth_scores').get().n,80);
       assert(isolated.prepare('SELECT count(*) n FROM receipts').get().n>0);
+    } finally {isolated.close();}
+  });
+  await test('v4.12 Chinese-adjacent credential redaction and degenerate extraction entries',async()=>{
+    const url='https://github.com/org/repo';
+    for(const input of ['修复api_key:校验','api_key:空值，','api_key:','检查Bearer fixture-token。','prefix_api_key=fixture','prefixBearer fixture-token','api_\x00key:密钥','-----BEGIN PRIVATE KEY','prefixSK-abcdefghijklmnop']) {
+      const {text}=redactText(input+'。 '+url);
+      assert.equal(safeText(text),text);
+      assert(text.includes(url),text);
+      assert(!text.includes('fixture-token'),text);
+    }
+    const isolated=openV4Db(path.join(lab,'v412-extraction'));
+    try {
+      createDispatcher(isolated)('settings.set',{apis:{primary:{endpoint:'https://fixture.invalid/v1',status:'online'}}});
+      const batch=await runExtractionBatch(isolated,{host:'codex',confirm:true,snippets:['Synthetic evidence'],transport:()=>({ok:true,data:{
+        ratings:[{modelId:'\x00 ',dimId:'code',score:86},{modelId:'fixture',dimId:'code',score:86,verdict:'smooth',brief:'修复api_key:校验，检查Bearer fixture-token。',narrative:'\x01 '+url}],
+        preferences:[{text:' \x00 '},{text:'修复api_key:空值，'+url}]
+      }})});
+      assert.equal(batch.ratingsImported,1);assert.equal(batch.preferencesPending,1);
+      const snap=createDispatcher(isolated)('workspace.snapshot');
+      const rating=snap.models.find(m=>m.id==='fixture').ratings[0];
+      assert.equal(rating.verdict,'smooth');assert.equal(rating.narrative,url);
+      assert(!JSON.stringify(snap).includes('fixture-token'));
+      const transport=createLiveExtractorTransport(isolated,{fetchFn:async(_url,options)=>{
+        assert(JSON.parse(options.body).messages.at(-1).content.includes('性价比'));
+        return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({ratings:[
+          {modelId:'fixture',dimId:'code',score:80},
+          {modelId:'fixture',dimId:'code',score:86,verdict:'praise'}
+        ]})}}]}));
+      }});
+      const result=await transport('primary',{endpoint:'https://fixture.invalid/v1'},{snippets:['Synthetic evidence']});
+      assert.equal(result.ok,true);
+      assert.deepEqual(result.data.ratings.map(r=>r.verdict),['minor_fix','praise']);
+      code(()=>quickCalibrate(isolated,{confirm:true,ratings:[{modelId:' ',dimId:'code',score:86}]}),'INVALID_INPUT');
+    } finally {isolated.close();}
+  });
+  await test('v4.12 fresh and legacy v1 dimension labels',()=>{
+    const expected={ui:'界面与审美',code:'代码编写',fix:'调试排错',arch:'方案与推理',agent:'长任务执行',cn:'理解与沟通',speed:'性价比'};
+    const legacy={ui:'前端审美',code:'工程实现',fix:'缺陷修复',arch:'架构推理',agent:'自主执行',cn:'中文表达',speed:'效率稳定'};
+    const dimHome=path.join(lab,'v412-dimensions');
+    const fresh=openV4Db(dimHome);
+    const names=handle=>Object.fromEntries(createDispatcher(handle)('workspace.snapshot').dimensions.filter(d=>d.builtin).map(d=>[d.id,d.name]));
+    try {
+      assert.deepEqual(names(fresh),expected);
+      const update=fresh.prepare('UPDATE dimensions SET name=? WHERE id=?');
+      for(const [id,name] of Object.entries(legacy)) update.run(name,id);
+      update.run('ui','ui');
+      fresh.prepare('INSERT INTO dimensions VALUES(?,?,?,?,?,?)').run('custom_fixture','工程实现','[]',0,0,7);
+    } finally {fresh.close();}
+    const reader=openV4Db(dimHome,{readOnly:true});
+    try {
+      assert.deepEqual(names(reader),expected);
+      assert.equal(reader.prepare("SELECT name FROM dimensions WHERE id='code'").get().name,legacy.code);
+    } finally {reader.close();}
+    const upgraded=openV4Db(dimHome);
+    try {
+      assert.deepEqual(Object.fromEntries(upgraded.prepare('SELECT id,name FROM dimensions WHERE builtin=1').all().map(r=>[r.id,r.name])),expected);
+      assert.equal(upgraded.prepare("SELECT name FROM dimensions WHERE id='custom_fixture'").get().name,'工程实现');
+      assert.equal(upgraded.prepare('PRAGMA user_version').get().user_version,1);
+    } finally {upgraded.close();}
+  });
+  await test('v4.12 baseline-anchored verdict scores with legacy and manual compatibility',()=>{
+    const isolated=openV4Db(path.join(lab,'v412-scores'));
+    try {
+      isolated.exec("UPDATE auth_sources SET status='healthy'");
+      const insert=isolated.prepare('INSERT INTO auth_scores(model_id,source_id,score,verified) VALUES(?,?,?,1)');
+      const seed=(id,baseline,verdict,score,count,sourceIds=['swebench','livecode','aider'])=>{
+        for(const source of sourceIds) insert.run(id,source,baseline);
+        for(let i=0;i<count;i++) recordRatingEvent(isolated,{eventId:id+'-'+i,modelId:id,origin:'import',effort:'High',
+          summary:JSON.stringify({v:2,verdict}),items:[{dimId:'code',score}]});
+        return computeModelScore(isolated,id,'code').total;
+      };
+      assert(seed('smooth',95,'smooth',86,5)>95);
+      assert(seed('praise',95,'praise',94,1)>95.5);
+      assert(seed('rework',95,'rework',66,3)<85);
+      const low=seed('lower',78,'smooth',86,5,['swebench']);
+      assert(Math.abs(low-82.8)<0.3&&low<95);
+      assert.equal(resolveEffectiveScore({origin:'manual',score:71,summary:'{"v":2,"verdict":"praise"}'},95),71);
+      assert.equal(resolveEffectiveScore({origin:'import',score:85,confidence:0.75,summary:JSON.stringify({localOnly:true,summary:'{"v":2}'})},95),96.5);
+      assert.equal(resolveEffectiveScore({origin:'import',score:85,confidence:0.75,summary:'legacy direct'},95),85);
+      assert.equal(resolveEffectiveScore({origin:'import',score:80,summary:'{"v":2,"verdict":"minor_fix"}'},95),92);
+      assert.equal(resolveEffectiveScore({origin:'live',score:30,summary:'{"v":2,"verdict":"fail"}'},95),45);
+    } finally {isolated.close();}
+  });
+  await test('v4.12 snapshot token efficiency and dimension-anchored rating evidence',()=>{
+    const isolated=openV4Db(path.join(lab,'v412-efficiency'));
+    try {
+      isolated.exec("UPDATE auth_sources SET status='healthy'");
+      const auth=isolated.prepare('INSERT INTO auth_scores(model_id,source_id,score,verified,raw_metric) VALUES(?,?,?,1,?)');
+      auth.run('fixture','swebench',95,null);auth.run('fixture','aa_index',88,'$0.20/task');
+      const usage=isolated.prepare('INSERT INTO usage_entries(id,host,source,label,tokens,observed_at) VALUES(?,?,?,?,?,?)');
+      usage.run('a','codex','history','fixture · first (2 轮)',100,'2026-12-21T00:00:00Z');
+      usage.run('b','codex','history','fixture · second (3 轮)',200,'2026-12-21T00:00:00Z');
+      for(const [id,origin,score,summary] of [['smooth','import',86,'{"v":2,"verdict":"smooth"}'],['legacy','import',66,'{"v":2}'],['manual','manual',75,null]]) {
+        recordRatingEvent(isolated,{eventId:id,modelId:'fixture',origin,summary,items:[{dimId:'code',score}]});
+      }
+      const model=createDispatcher(isolated)('workspace.snapshot').models.find(m=>m.id==='fixture');
+      assert.deepEqual(model.usageStats,{count:2,totalTokens:300,totalTurns:5,avgTokensPerSession:150,avgTokensPerTurn:60});
+      assert.deepEqual(model.efficiency,{avgTokensPerSession:150,avgTokensPerTurn:60,passRate:0.667,aaCostLabel:'$0.20/task',valueScore:88,tier:'balanced'});
+      const ratings=Object.fromEntries(model.ratings.map(r=>[r.eventId,[r.verdict,r.effectiveScore]]));
+      assert.deepEqual(ratings,{smooth:['smooth',96.5],legacy:['rework',66],manual:[null,75]});
+    } finally {isolated.close();}
+  });
+  await test('v4.12 DPAPI cache hits, rotation, clearing and external replacement',t=>{
+    const vaultHome=path.join(lab,'v412-cache'),vault=openV4Db(vaultHome),file=path.join(vaultHome,'secrets.dpapi');
+    try {
+      setApiKey(vault,'primary','fixture-first-key');
+      const first=fs.readFileSync(file);
+      const read=fs.readFileSync;
+      let reads=0;
+      t.mock.method(fs,'readFileSync',(name,...args)=>{
+        if(name===file) reads++;
+        return read(name,...args);
+      });
+      assert.equal(getApiKey(vault,'primary'),'fixture-first-key');
+      getSecretStatus(vault);assert.equal(reads,0);
+      setApiKey(vault,'primary','fixture-second-key');
+      assert.equal(getApiKey(vault,'primary'),'fixture-second-key');assert.equal(reads,0);
+      clearApiKey(vault,'primary');
+      assert.equal(getApiKey(vault,'primary'),null);assert.equal(reads,0);
+      fs.unlinkSync(file);
+      assert.equal(getApiKey(vault,'primary'),null);
+      fs.writeFileSync(file,first,{mode:0o600});
+      assert.equal(getApiKey(vault,'primary'),'fixture-first-key');assert.equal(reads,1);
+      getSecretStatus(vault);assert.equal(reads,1);
+      fs.utimesSync(file,new Date(1000),new Date(1000));
+      assert.equal(getApiKey(vault,'primary'),'fixture-first-key');assert.equal(reads,2);
+    } finally {vault.close();}
+  });
+  await test('v4.12 old Codex quota readings survive transient misses',()=>{
+    const isolated=openV4Db(path.join(lab,'v412-quota')),sessionsDir=path.join(lab,'quota-sessions');
+    try {
+      fs.mkdirSync(sessionsDir);
+      const timestamp='2020-01-01T00:00:00.000Z',file=path.join(sessionsDir,'fixture.jsonl');
+      fs.writeFileSync(file,JSON.stringify({timestamp,payload:{rate_limits:{primary:{used_percent:25}}}}));
+      assert.equal(readCodexLocalQuota({sessionsDir}).stale,false);
+      const dispatch=createDispatcher(isolated);
+      dispatch('quotas.upsert',{host:'Codex',connected:true});
+      const first=refreshConnectedQuotas(isolated,{sessionsDir})[0];
+      assert.equal(first.left_5h,75);assert.equal(first.fetched_at,timestamp);
+      fs.unlinkSync(file);
+      const missed=refreshConnectedQuotas(isolated,{sessionsDir})[0];
+      assert.equal(missed.stale,0);assert.equal(missed.fetched_at,timestamp);assert.equal(missed.left_5h,75);
+      isolated.exec("UPDATE quota_snapshots SET left_5h=NULL,left_week=NULL WHERE host='Codex'");
+      assert.equal(refreshConnectedQuotas(isolated,{sessionsDir})[0].stale,1);
+    } finally {isolated.close();}
+  });
+  await test('v4.12 emoji boundary truncation never emits lone UTF-16 surrogates',()=>{
+    const isolated=openV4Db(path.join(lab,'v412-surrogate')),dir=path.join(lab,'surrogate-codex');
+    try {
+      fs.mkdirSync(dir);
+      const assistant='a'.repeat(699)+'🚀'+'后续正常文本';
+      const user='可以，继续推进下一步处理这个模块，非常清楚！';
+      const lines=[
+        JSON.stringify({type:'turn_context',payload:{model:'gpt-6.3-astra'}}),
+        JSON.stringify({type:'response_item',payload:{role:'assistant',content:[{type:'output_text',text:assistant}]}}),
+        JSON.stringify({type:'event_msg',payload:{type:'user_message',message:user}})
+      ];
+      fs.writeFileSync(path.join(dir,'rollout-2026-12-22T00-00-00.jsonl'),lines.join('\n'));
+      const res=previewLocalSnippets(isolated,{host:'codex',sourceDir:dir,limit:10});
+      assert.equal(res.snippetCount,1);
+      const rawJson=JSON.stringify(res);
+      assert.equal(/\\u[dD][89aAbBc-fC-F][0-9a-fA-F]{2}/.test(rawJson),false);
+      assert.equal(res.items[0].turns[0].body.isWellFormed(),true);
+      assert.equal(res.items[0].text.isWellFormed(),true);
     } finally {isolated.close();}
   });
 } finally {

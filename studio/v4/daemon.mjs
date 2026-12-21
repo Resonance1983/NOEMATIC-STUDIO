@@ -3,12 +3,12 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
-import {check,defaultGuards,dimensionNames,sourceNames,getSetting,setSetting,homes,now,openV4Db,safeText,transaction,withIdempotentTx} from './db.mjs';
+import {check,defaultGuards,dimensionNames,legacyDimensionNames,sourceNames,getSetting,setSetting,homes,now,openV4Db,safeText,transaction,withIdempotentTx} from './db.mjs';
 import {bindProject,readContract,requireBoundProject,setProjectPrivacy} from './policy.mjs';
 import {getGuards,setGuards} from './guards.mjs';
 import {applyConnection,previewConnection,uninstallConnection,detectHostEnvironment,detectAllHosts} from './global-connect.mjs';
 import {clearApiKey,createLiveExtractorTransport,getApiKey,getSecretStatus,setApiKey,testApiEndpoint,validateApiEndpoint} from './secrets.mjs';
-import {computeModelScore,modelScores,recommendTeam,recordRatingEvent,revokeRatingEvent,roles,summarizeProjectRoles,syncAuthoritySources} from './scoring.mjs';
+import {computeModelScore,modelScores,recommendTeam,recordRatingEvent,revokeRatingEvent,roles,summarizeProjectRoles,syncAuthoritySources,ratingVerdicts,resolveRatingVerdict,resolveEffectiveScore} from './scoring.mjs';
 import {decidePreference,listPreferences,MAX_MESSAGE,resume,saveHandoff,serveLines} from './mcp.mjs';
 import {refreshConnectedQuotas} from './quotas.mjs';
 import {arbiterStatus,enqueueJob,drainQueue,purgeQueue} from './arbiter.mjs';
@@ -165,7 +165,8 @@ async function testApi(db,args,fetchFn) {
   return result;
 }
 function dimension(row) {
-  return {id:row.id,name:row.name===row.id?(dimensionNames[row.id]??row.name):row.name,sources:JSON.parse(row.sources_json),builtin:!!row.builtin,archived:!!row.archived};
+  const name=row.builtin===1&&(row.name===row.id||row.name===legacyDimensionNames[row.id])?(dimensionNames[row.id]??row.name):row.name;
+  return {id:row.id,name,sources:JSON.parse(row.sources_json),builtin:!!row.builtin,archived:!!row.archived};
 }
 function authSource(db,row) {
   return {...camel(row),name:row.name===row.id?(sourceNames[row.id]??row.name):row.name,
@@ -269,12 +270,12 @@ function parseProvenance(value) {
     parsed=parse(value);
   }
   const text=raw=>typeof raw==='string'?raw:null;
-  if(parsed?.v!==2) return {brief:null,narrative:text(value),sourceTag:null,extractorModel:null,relatedPref:null,turns:null};
+  if(parsed?.v!==2) return {brief:null,narrative:text(value),sourceTag:null,extractorModel:null,relatedPref:null,turns:null,verdict:null};
   const turns=Array.isArray(parsed.turns)?parsed.turns.slice(0,2).filter(turn=>object(turn)&&
     typeof turn.role==='string'&&typeof turn.body==='string'&&['user','assistant'].includes(turn.kind))
     .map(({role,kind,body})=>({role:role.slice(0,160),kind,body:body.slice(0,700)})):null;
   return {brief:text(parsed.brief),narrative:text(parsed.narrative),sourceTag:text(parsed.sourceTag),
-    extractorModel:text(parsed.extractorModel),relatedPref:text(parsed.relatedPref),turns};
+    extractorModel:text(parsed.extractorModel),relatedPref:text(parsed.relatedPref),turns,verdict:ratingVerdicts.includes(parsed.verdict)?parsed.verdict:null};
 }
 function preferenceProvenance(row) {
   const {narrative,extractorModel,turns}=parseProvenance(row.rationale);
@@ -353,9 +354,10 @@ function workspaceSnapshot(db) {
       const rawId=/^([A-Za-z0-9][A-Za-z0-9._:-]{0,79})\s*·/.exec(row.label)?.[1];
       const {modelId:id}=normalizeModelRef(rawId);
       if(!id) continue;
-      const stats=observed.get(id)??{count:0,totalTokens:0,host:null};
+      const stats=observed.get(id)??{count:0,totalTokens:0,totalTurns:0,host:null};
       stats.count++;
       stats.totalTokens+=row.tokens??0;
+      stats.totalTurns+=Number(row.label.match(/\((\d+)\s*轮\)/)?.[1]??0);
       stats.host ||= row.host;
       observed.set(id,stats);
     }
@@ -363,11 +365,24 @@ function workspaceSnapshot(db) {
     for(const id of observed.keys()) modelIds.add(id);
     const hostNames={codex:'Codex',antigravity:'Antigravity',claude:'Claude Code'};
     const models=[...modelIds].sort().map(id=>{
-      const {count,totalTokens,host:usageHost}=observed.get(id)??{count:0,totalTokens:0,host:null};
+      const {count,totalTokens,totalTurns,host:usageHost}=observed.get(id)??{count:0,totalTokens:0,totalTurns:0,host:null};
       const host=db.prepare(`SELECT host FROM (SELECT host,created_at AS at FROM rating_events WHERE model_id=? UNION ALL SELECT host,created_at AS at FROM role_runs WHERE actual_model=?) WHERE host IS NOT NULL AND host<>'' ORDER BY at DESC LIMIT 1`).get(id,id)?.host??(Object.hasOwn(hostNames,usageHost)?hostNames[usageHost]:usageHost??'Unknown');
       const authScores=Object.fromEntries(db.prepare('SELECT source_id,score,verified,raw_metric,unit FROM auth_scores WHERE model_id=?').all(id).map(({source_id,...row})=>[source_id,{...camel(row),verified:!!row.verified}]));
-      const ratings=db.prepare(`SELECT r.id,r.event_id,r.dim_id,r.score,e.effort,r.split_weight,r.confidence,e.origin,e.recent_eligible,e.observed_at,e.project_id,r.reason,e.summary FROM model_ratings r JOIN rating_events e ON e.event_id=r.event_id WHERE e.model_id=? AND e.revoked=0 AND r.revoked=0 ORDER BY e.observed_at DESC,e.created_at DESC,r.id`).all(id).map(({summary,...row})=>({...camel(row),...parseProvenance(summary),recentEligible:!!row.recent_eligible}));
-      return {id,name:id,host,usageStats:{count,totalTokens},authScores,overall:computeModelScore(db,id,'all'),byDim:Object.fromEntries(dimensions.map(d=>[d.id,computeModelScore(db,id,d.id)])),ratings};
+      const overall=computeModelScore(db,id,'all');
+      const byDim=Object.fromEntries(dimensions.map(d=>[d.id,computeModelScore(db,id,d.id)]));
+      const ratings=db.prepare(`SELECT r.id,r.event_id,r.dim_id,r.score,e.effort,r.split_weight,r.confidence,e.origin,e.recent_eligible,e.observed_at,e.project_id,r.reason,e.summary FROM model_ratings r JOIN rating_events e ON e.event_id=r.event_id WHERE e.model_id=? AND e.revoked=0 AND r.revoked=0 ORDER BY e.observed_at DESC,e.created_at DESC,r.id`).all(id).map(({summary,...row})=>{
+        const provenance=parseProvenance(summary),rating={...row,summary};
+        const authorityScore=byDim[row.dim_id]?byDim[row.dim_id].buckets.authority.score:overall.buckets.authority.score;
+        return {...camel(row),...provenance,verdict:provenance.verdict??resolveRatingVerdict(rating),
+          effectiveScore:resolveEffectiveScore(rating,authorityScore),recentEligible:!!row.recent_eligible};
+      });
+      const usageStats={count,totalTokens,totalTurns,avgTokensPerSession:count>0?Math.round(totalTokens/count):null,avgTokensPerTurn:totalTurns>0?Math.round(totalTokens/totalTurns):null};
+      const valueScore=byDim.speed?.total??null;
+      const efficiency={avgTokensPerSession:usageStats.avgTokensPerSession,avgTokensPerTurn:usageStats.avgTokensPerTurn,
+        passRate:ratings.length?Math.round(1000*ratings.filter(r=>r.verdict?['praise','smooth','minor_fix'].includes(r.verdict):r.score>=75).length/ratings.length)/1000:null,
+        aaCostLabel:authScores.aa_index?.unit==='curated estimate / 100'?null:(authScores.aa_index?.rawMetric??null),valueScore,
+        tier:valueScore===null?null:valueScore>=90?'high':valueScore>=82?'balanced':'heavy'};
+      return {id,name:id,host,usageStats,authScores,overall,byDim,ratings,efficiency};
     });
     const result={projects:db.prepare('SELECT * FROM projects WHERE root_path IS NOT NULL ORDER BY name,id').all().map(p=>projectView(db,p)),dimensions,
       authSources:db.prepare('SELECT * FROM auth_sources ORDER BY id').all().map(row=>authSource(db,row)),models,preferences:preferences(db),quotas:quotas(db),usage:usage(db,{limit:200}),guards:guardView(db),settings:settings(db),
@@ -543,7 +558,7 @@ export async function runDaemon(homeDir) {
       } catch(error) {
         reply={protocolVersion:1,requestId,ok:false,error:{code:error.studioCode??'STUDIO_ERROR'}};
       }
-      const output=JSON.stringify(reply);
+      const output=JSON.stringify(reply,(_,v)=>typeof v==='string'&&!v.isWellFormed()?v.toWellFormed():v);
       process.stdout.write((Buffer.byteLength(output)<=MAX_MESSAGE?output:JSON.stringify({protocolVersion:1,requestId,ok:false,error:{code:'MESSAGE_TOO_LARGE'}}))+'\n');
       return !shutdown;
     });

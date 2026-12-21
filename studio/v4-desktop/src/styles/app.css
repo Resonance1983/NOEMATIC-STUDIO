@@ -1360,3 +1360,27 @@ details.diag summary {
   display: inline-block;
   animation: spin 0.7s linear infinite;
 }
+
+.eff-strip {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+
+.eff-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.eff-val {
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

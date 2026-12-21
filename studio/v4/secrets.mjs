@@ -4,8 +4,10 @@ import {execFileSync} from 'node:child_process';
 import {createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID} from 'node:crypto';
 import {assertLocalPath,check,homes,safeText,transaction} from './db.mjs';
 import {normalizeModelRef,redactText} from './coldstart.mjs';
+import {ratingVerdicts,inferExtractorVerdict} from './scoring.mjs';
 
 const channels=['primary','privateBackup'];
+const secretCache=new Map();
 function validateChannel(channel) {
   check(channels.includes(channel),'INVALID_CHANNEL');
 }
@@ -49,20 +51,31 @@ function vaultPath(db) {
 }
 function readSecrets(db) {
   const file=vaultPath(db);
-  if(!fs.existsSync(file)) return {};
+  const st=fs.lstatSync(file,{throwIfNoEntry:false});
+  if(!st) {secretCache.delete(file);return {};}
+  const cached=secretCache.get(file);
+  if(cached&&cached.mtimeMs===st.mtimeMs&&cached.size===st.size&&cached.ino===st.ino) return {...cached.secrets};
+  secretCache.delete(file);
   const data=dpapi('unprotect',fs.readFileSync(file));
   let secrets;
   try {secrets=JSON.parse(data.toString('utf8'));} catch {check(false,'INVALID_VAULT');}
   check(secrets&&typeof secrets==='object'&&!Array.isArray(secrets),'INVALID_VAULT');
   for(const [channel,key] of Object.entries(secrets)) {validateChannel(channel);validateKey(key);}
-  return secrets;
+  secretCache.set(file,{mtimeMs:st.mtimeMs,size:st.size,ino:st.ino,secrets});
+  return {...secrets};
 }
 function writeSecrets(db,secrets) {
-  const file=vaultPath(db),data=dpapi('protect',Buffer.from(JSON.stringify(secrets),'utf8'));
+  const file=vaultPath(db);
   const tmp=file+'.'+randomUUID()+'.tmp';
   try {
+    const data=dpapi('protect',Buffer.from(JSON.stringify(secrets),'utf8'));
     fs.writeFileSync(tmp,data,{mode:0o600,flag:'wx'});
     fs.renameSync(tmp,file);
+    const st=fs.lstatSync(file);
+    secretCache.set(file,{mtimeMs:st.mtimeMs,size:st.size,ino:st.ino,secrets:{...secrets}});
+  } catch(error) {
+    secretCache.delete(file);
+    throw error;
   } finally {if(fs.existsSync(tmp)) fs.unlinkSync(tmp);}
 }
 export function maskApiKey(key) {
@@ -226,17 +239,17 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
       '- snippetIndex 为主要证据对应的 1-based 整数（1 至输入片段数），后端将关联原始脱敏对话。编号只写在此字段。',
       '',
       '二、提取 ratings（历史模型表现评分，最多 10 条，覆盖交互对话与委派交付模型，包括 gpt-6.2-sol 等子任务模型）：',
-      '- 显式夸奖、一次满意或委派任务测试全绿零返工：85–94，confidence 0.9–1.0。',
-      '- 无吐槽顺滑验收进入下一步（隐式正向），或委派交付稳定完成：78–85，confidence 0.75。',
-      '- 小修可接受：72–79，confidence 0.85。',
-      '- 误解意图、明显缺陷、打回返工：55–70，confidence 1.0。',
-      '- score 范围 50–95，confidence 范围 0.5–1.0；交付结论必须有片段依据，勿虚构测试或用户反应。',
-      '- 绑定到规范化 modelId 与最匹配的维度 dimId（ui|code|fix|arch|agent|cn|speed），标签中有 effort 则照录，否则 unknown。',
+      '- 每条 rating 必须包含 verdict 与对应 score：praise（显式夸奖、一次满意或委派任务测试全绿零返工）94，confidence 0.9–1.0。',
+      '- smooth（无吐槽顺滑验收进入下一步，或委派交付稳定完成）86，confidence 0.75。',
+      '- minor_fix（小修可接受）80，confidence 0.85。',
+      '- rework（误解意图、明显缺陷、打回返工）66，confidence 1.0。',
+      '- fail（交付失败或无法完成任务）52，confidence 1.0。confidence 范围 0.5–1.0；交付结论必须有片段依据，勿虚构测试或用户反应。',
+      '- 绑定到规范化 modelId 与最匹配的维度 dimId：ui（界面与审美）、code（代码编写）、fix（调试排错）、arch（方案与推理）、agent（长任务执行）、cn（理解与沟通）、speed（性价比，结合是否精炼一次成事、不啰嗦返工耗费过多 Token）。标签中有 effort 则照录，否则 unknown。',
       '- sourceTag：委派交付片段填“委派交付”，互动配对填“对话实测”。',
       '- brief 为 Level-1 极简标题，10–18 字，例如“模型规范化与单测一次全绿”。narrative 为 Level-2 的 55–130 字自然连贯中文段落，描述背景、模型表现或交付及用户反应；无用户反应时仅描述交付。严禁出现片段编号、内部任务编号或底层报错代号。',
       '- snippetIndex 为主要证据对应的 1-based 整数（1 至输入片段数）；relatedPref 为同一片段提炼出的偏好短语，没有则填 null。相似反馈可合并为一条客观评价。',
       '',
-      '严格输出纯 JSON（不要额外解释）：{"preferences":[{"category":"审美风格|交互直觉|协作节奏|沟通习惯","text":"...","narrative":"...","snippetIndex":1}],"ratings":[{"modelId":"...","effort":"High|Medium|Low|unknown","dimId":"ui|code|fix|arch|agent|cn|speed","score":85,"confidence":0.75,"sourceTag":"对话实测","brief":"...","narrative":"...","snippetIndex":1,"relatedPref":null}]}',
+      '严格输出纯 JSON（不要额外解释）：{"preferences":[{"category":"审美风格|交互直觉|协作节奏|沟通习惯","text":"...","narrative":"...","snippetIndex":1}],"ratings":[{"modelId":"...","effort":"High|Medium|Low|unknown","dimId":"ui|code|fix|arch|agent|cn|speed","verdict":"praise|smooth|minor_fix|rework|fail","score":86,"confidence":0.75,"sourceTag":"对话实测","brief":"...","narrative":"...","snippetIndex":1,"relatedPref":null}]}',
       '',
       '历史片段：',
       ...snippets.map((s,i)=>`[${i+1}] ${redactText(typeof s==='string'?s:s?.text??'').text.slice(0,750)}`)
@@ -284,7 +297,7 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
         .filter(p=>p&&typeof p.text==='string'&&p.text.trim().length>1)
         .slice(0,10)
         .map(p=>({category:clean(p.category,32)||'工程规范',text:clean(p.text,240),rationale:clean(p.rationale,200),
-          narrative:clean(p.narrative??p.rationale??p.reason,200),snippetIndex:snippetIndex(p.snippetIndex)}))
+          narrative:clean(p.narrative??p.rationale??p.reason,200),snippetIndex:snippetIndex(p.snippetIndex)})).filter(p=>p.text)
         :[];
       const ratings=Array.isArray(parsed.ratings)?parsed.ratings
         .filter(r=>r&&typeof r.modelId==='string'&&r.modelId.trim()&&VALID_DIMS.has(r.dimId)&&Number.isFinite(Number(r.score)))
@@ -294,8 +307,11 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
           const reason=clean(r.reason??r.rationale,200);
           const index=snippetIndex(r.snippetIndex),snippet=snippets[index-1];
           const task=snippet?.sourceKind==='task'||(typeof snippet==='string'?snippet:snippet?.text)?.startsWith('[委派交付');
+          const score=Math.max(50,Math.min(95,Math.round(Number(r.score))));
+          const confidence=Number.isFinite(r.confidence)?Math.max(0.5,Math.min(1,r.confidence)):1;
+          const verdict=ratingVerdicts.includes(r.verdict)?r.verdict:inferExtractorVerdict(score);
           return {modelId,effort:['High','Medium','Low','unknown'].includes(r.effort)?r.effort:effort,dimId:r.dimId,
-            score:Math.max(50,Math.min(95,Math.round(Number(r.score)))),confidence:Number.isFinite(r.confidence)?Math.max(0.5,Math.min(1,r.confidence)):1,
+            score,confidence,verdict,
             reason,brief:clean(r.brief,160)??reason,narrative:clean(r.narrative,200)??reason,
             sourceTag:task||r.sourceTag==='委派交付'?'委派交付':'对话实测',snippetIndex:index,relatedPref:clean(r.relatedPref,160)};
         }).filter(r=>r.modelId)

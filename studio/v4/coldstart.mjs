@@ -3,7 +3,7 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {assertLocalPath,check,homes,now,safeText,sha,transaction,within} from './db.mjs';
 import {collectorPolicy,submitOrEnqueue,revokeBatchQueue} from './arbiter.mjs';
-import {recordRatingEvent} from './scoring.mjs';
+import {recordRatingEvent,ratingVerdicts,inferExtractorVerdict} from './scoring.mjs';
 
 const validHost=host=>check(['antigravity','codex','claude'].includes(host),'UNSUPPORTED_HOST');
 const confirmation=confirm=>check(confirm===true,'CONFIRMATION_REQUIRED');
@@ -17,14 +17,15 @@ const implicitPositiveCue=/(?:继续|下一步|提交|推送|开始施工|没问
 
 export function redactText(text) {
   check(typeof text==='string','INVALID_INPUT');
+  text=text.replace(/[\x00-\x08]/g,'');
   const redactions=[];
   const patterns=[
-    ['private_key',/-----BEGIN [^-\r\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\r\n]*PRIVATE KEY-----|$)/gi],
-    ['credential',/\b(?:password|api[_-]?key|(?:access[_-]?)?token|(?:client[_-]?)?secret|authorization)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|(?:Bearer\s+)?[^\s,;]+)(?=\s|[,;]|$)/gi],
-    ['bearer',/\bBearer\s+[^\s,;"']+/gi],
-    ['api_key',/\bsk-[a-zA-Z0-9_-]+\b/g],
-    ['github_token',/\bgh[pousr]_[a-zA-Z0-9_]+\b/g],
-    ['aws_key',/\bAKIA[A-Z0-9]{16}\b/g],
+    ['private_key',/-----BEGIN [^-]*PRIVATE KEY(?:-----[\s\S]*?(?:-----END [^-\r\n]*PRIVATE KEY-----|$))?/gi],
+    ['credential',/(?<![A-Za-z0-9_])(?:password|api[_-]?key|(?:access[_-]?)?token|(?:client[_-]?)?secret|authorization)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|(?:Bearer\s+)?[^\s,;，。、；：)\]}'"<>]*)?/gi],
+    ['bearer',/(?<![A-Za-z0-9_])Bearer\s+[^\s,;"'，。、；：)\]}]+/gi],
+    ['api_key',/sk-[a-zA-Z0-9_-]+/gi],
+    ['github_token',/gh[pousr]_[a-zA-Z0-9_]+/gi],
+    ['aws_key',/AKIA[A-Z0-9]{16}/gi],
     ['email',/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi],
     ['user_path',/(["'])[A-Z]:\\Users\\[^\r\n"']+\1/gi],
     ['user_path',/\b[A-Z]:\\Users\\(?:[^\\\r\n"'<>|;,]+\\)*[^\s\\"'<>|;,]+/gi],
@@ -33,12 +34,15 @@ export function redactText(text) {
     ['db_uri',/\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp):\/\/[^\s"'<>]+/gi],
     ['ip_addr',/(?<![vV\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5})?(?![\d.])/g],
     ['phone',/(?<!\d)1[3-9]\d{9}(?!\d)/g],
-    ['local_path',/(?:file:\/\/\/)?[A-Z]:(?:\\|\/)(?!Users(?:\\|\/))(?:[^\\\r\n"'<>|;,\s]+(?:\\|\/))+[^\s\\"'<>|;,)\]]+/gi]
+    ['local_path',/(?<![A-Za-z0-9_])(?:file:\/\/\/)?[A-Z]:(?:\\|\/)(?!Users(?:\\|\/))(?:[^\\\r\n"'<>|;,\s]+(?:\\|\/))+[^\s\\"'<>|;,)\]]+/gi],
+    // safeText also detects credentials embedded in ASCII identifiers.
+    ['credential',/(?:password|api[_-]?key|authorization|access[_-]?token|client[_-]?secret)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|(?:Bearer\s+)?[^\s,;，。、；：)\]}'"<>]*)?/gi],
+    ['bearer',/Bearer\s+\S+/gi]
   ];
   for(const [type,pattern] of patterns) text=text.replace(pattern,()=>{
     redactions.push(type);return `[REDACTED:${type}]`;
   });
-  return {text,redactions};
+  return {text:text.slice(0,30000),redactions};
 }
 export function normalizeModelRef(raw) {
   let modelId=typeof raw==='string'?raw.replace(/[\x00-\x1f\x7f-\x9f]/g,'').trim():'';
@@ -150,7 +154,7 @@ function conversationUsage(rows,host,relPath,file) {
   const observedAt=new Date(latest).toISOString(),source=(isAgySubagent||delegatedBrief.test(firstPrompt))?'task':'history';
   const rawSummarySource=firstPrompt||firstSystemSummary;
   let summary=redactText(rawSummarySource.replace(/^\s*(?:(?:\/(?:compact|grill-me)\b|#\s+)\s*)+/i,'').replace(/\s+/g,' ')).text.replace(/[\x00-\x1f\x7f-\x9f]/g,'').trim();
-  if(summary.length>44) summary=summary.slice(0,41)+'...';
+  if(summary.length>44) summary=safeSlice(summary,41)+'...';
   summary ||= source==='task'?'协作子任务':'对话会话';
   const {modelId:model}=primaryConversationModel(rows,host,{usageOnly:true});
   const label=`${model?model+' · ':''}${summary} (${turns} 轮)`;
@@ -262,9 +266,17 @@ function snippetTexts(record,host,file) {
   if(!Array.isArray(message.content)) return [];
   return message.content.filter(part=>['text','input_text'].includes(part?.type)).map(part=>part.text);
 }
+function safeSlice(value,maxLength) {
+  let out=String(value??'').slice(0,maxLength);
+  if(out.length>0) {
+    const last=out.charCodeAt(out.length-1);
+    if(last>=0xd800&&last<=0xdbff) out=out.slice(0,-1);
+  }
+  return out.isWellFormed()?out:out.toWellFormed();
+}
 function readableText(value,maxLength) {
   const {text,redactions}=redactText(value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,''));
-  return {text:text.replace(/\r\n?/g,'\n').replace(/[ \t]+$/gm,'').replace(/\n{4,}/g,'\n\n\n').trim().slice(0,maxLength),redactions};
+  return {text:safeSlice(text.replace(/\r\n?/g,'\n').replace(/[ \t]+$/gm,'').replace(/\n{4,}/g,'\n\n\n').trim(),maxLength),redactions};
 }
 const compactText=value=>value.replace(/(?:^|\n)\s*#{1,6}\s+/g,' ').replace(/\s+/g,' ').trim();
 function visibleAssistant(record,host) {
@@ -299,7 +311,7 @@ export function previewLocalSnippets(db,{host,sourceDir,limit=30}) {
         const {modelId,effort}=convModelRef;
         if(modelId&&goal.text.length>=12&&outcome.text.length>=25) {
           const header='[委派交付 · '+hostLabel+' · '+modelId+(effort!=='unknown'?' · '+effort:'')+']';
-          taskConversations.push({text:(header+' 任务目标：'+compactText(goal.text).slice(0,190)+' ｜ 交付结果：'+compactText(outcome.text)).slice(0,520),
+          taskConversations.push({text:safeSlice(header+' 任务目标：'+safeSlice(compactText(goal.text),190)+' ｜ 交付结果：'+compactText(outcome.text),520),
             turns:[{role:'委派任务目标（脱敏）',kind:'user',body:goal.text},{role:'模型交付结果（'+modelId+' · 脱敏）',kind:'assistant',body:outcome.text}],
             sourceKind:'task',model:modelId,effort,redactions:[...goal.redactions,...outcome.redactions]});
         }
@@ -316,7 +328,7 @@ export function previewLocalSnippets(db,{host,sourceDir,limit=30}) {
       if(typeof assistantText==='string'&&assistantText.trim()) {
         const redacted=readableText(assistantText,700);
         prevAssistantBody=redacted.text;
-        prevAssistantText=compactText(prevAssistantBody).slice(0,160);
+        prevAssistantText=safeSlice(compactText(prevAssistantBody),160);
         prevAssistantRedactions=redacted.redactions;
         prevAssistantModelRef=host==='antigravity'?normalizeModelRef(record.model):currentModelRef;
         previousUser=null;
@@ -337,7 +349,7 @@ export function previewLocalSnippets(db,{host,sourceDir,limit=30}) {
         const {modelId,effort}=modelRef;
         const header=`[${hostLabel}${modelId?' · '+modelId:''}${modelId&&effort!=='unknown'?' · '+effort:''}]`;
         const combined=redactText(paired?`${header} 上轮模型回复：${prevAssistantText} ｜ 用户反馈：${redacted.text.trim()}`:`${header} 用户需求：${redacted.text.trim()}`);
-        const text=combined.text.slice(0,paired?520:420);
+        const text=safeSlice(combined.text,paired?520:420);
         const redactions=[...(paired?prevAssistantRedactions:[]),...redacted.redactions,...combined.redactions];
         const turns=paired?[{role:'模型回复（'+(modelId||hostLabel)+' · 脱敏）',kind:'assistant',body:prevAssistantBody},
           {role:'你的反馈（脱敏）',kind:'user',body:redacted.text}]:[{role:'你的需求（脱敏）',kind:'user',body:redacted.text}];
@@ -480,17 +492,19 @@ export function completeExtraction(db,job,data={}) {
     const brief=clean(r.brief??r.reason??r.rationale,160);
     const narrative=clean(r.narrative??r.reason??r.rationale??r.summary,700);
     const sourceTag=clean(r.sourceTag??'对话实测',80),relatedPref=clean(r.relatedPref,160);
-    const summary=JSON.stringify({v:2,brief,narrative,sourceTag,extractorModel,relatedPref,turns:turnsFor(r)});
-    return {...r,summary,reason:brief||clean(r.reason,160)||narrative?.slice(0,160)||null,confidence:r.confidence??1};
-  }),{batchId,host:payload.host,projectId,origin:'import'});
+    const confidence=r.confidence??1;
+    const verdict=ratingVerdicts.includes(r.verdict)?r.verdict:Number.isFinite(r.score)?inferExtractorVerdict(r.score):null;
+    const summary=JSON.stringify({v:2,verdict,brief,narrative,sourceTag,extractorModel,relatedPref,turns:turnsFor(r)});
+    return {...r,summary,reason:brief||clean(r.reason,160)||narrative?.slice(0,160)||null,confidence};
+  }).filter(r=>normalizeModelRef(r.modelId).modelId),{batchId,host:payload.host,projectId,origin:'import'});
   const preferencesPending=addPreferences(db,preferences.map(entry=>{
     const p=typeof entry==='string'?{text:entry}:entry;
     check(p&&typeof p==='object','INVALID_INPUT');
     const turns=turnsFor(p);
     const rationale=extractorModel||turns||p.narrative?
       JSON.stringify({v:2,narrative:clean(p.narrative??p.rationale??'',700),extractorModel,turns}):p.rationale??null;
-    return {...p,rationale};
-  }),{batchId,projectId,status:'pending',privacyClass:policy.privacyClass});
+    return {...p,text:clean(p.text,30000),category:clean(p.category,30000)??'general',rationale};
+  }).filter(p=>p.text),{batchId,projectId,status:'pending',privacyClass:policy.privacyClass});
   updateCount(db,batchId,ratingsImported+preferencesPending);
   return {ratingsImported,preferencesPending};
 }

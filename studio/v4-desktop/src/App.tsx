@@ -26,6 +26,8 @@ import type {
   NavKey,
   PrivacyMode,
   ProjectView,
+  QuotaView,
+  WorkspaceSettings,
   WorkspaceSnapshot,
 } from './lib/types';
 
@@ -55,6 +57,12 @@ export function App() {
   const [toastMsg, setToastMsg] = useState<string>('');
   const [errorBanner, setErrorBanner] = useState<string>('');
   const autoRoutedRef = useRef(false);
+  const appearanceRef = useRef<AppearanceMode>(snapshot.settings.appearance);
+  const hasConnectedQuotaRef = useRef(false);
+  const quotaRefreshInFlightRef = useRef(false);
+
+  appearanceRef.current = snapshot.settings.appearance;
+  hasConnectedQuotaRef.current = snapshot.quotas.some((q) => q.connected);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -67,20 +75,48 @@ export function App() {
   }, [toastMsg]);
 
   const applyTheme = useCallback((appearance: AppearanceMode) => {
-    const resolved = resolveTheme(appearance);
-    document.documentElement.dataset.resolvedTheme = resolved;
-    void setWindowTheme(resolved);
+    if (appearance !== 'system') {
+      document.documentElement.dataset.resolvedTheme = appearance;
+      void setWindowTheme(appearance);
+      return;
+    }
+    if (isTauriRuntime()) {
+      void setWindowTheme('system').then((resolved) => {
+        if (resolved && appearanceRef.current === 'system') {
+          document.documentElement.dataset.resolvedTheme = resolved;
+        }
+      });
+      return;
+    }
+    document.documentElement.dataset.resolvedTheme = resolveTheme('system');
   }, []);
 
   useEffect(() => {
     applyTheme(snapshot.settings.appearance);
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
-    if (!mq) return;
     const onChange = () => {
-      if (snapshot.settings.appearance === 'system') applyTheme('system');
+      if (appearanceRef.current === 'system') applyTheme('system');
     };
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    mq?.addEventListener('change', onChange);
+    let unlistenSysTheme: (() => void) | null = null;
+    let disposed = false;
+    if (isTauriRuntime()) {
+      void listenWindowEvent<string>('studio:system-theme-changed', (resolved) => {
+        if (appearanceRef.current === 'system' && (resolved === 'obsidian' || resolved === 'frost')) {
+          document.documentElement.dataset.resolvedTheme = resolved;
+        }
+      })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlistenSysTheme = fn;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      disposed = true;
+      mq?.removeEventListener('change', onChange);
+      unlistenSysTheme?.();
+    };
   }, [snapshot.settings.appearance, applyTheme]);
 
   const refreshHosts = useCallback(async () => {
@@ -143,12 +179,13 @@ export function App() {
               setNav('onboarding');
             }
           }
-          if (data.quotas.some((q) => q.connected && q.left5h === null && q.billingKind === 'unknown')) {
-            void studioRpc('quotas.refresh', {})
-              .then(() => studioRpc<WorkspaceSnapshot>('workspace.snapshot', {}))
-              .then((fresh) => {
-                setSnapshot(fresh);
-                setLastRefresh(new Date().toTimeString().slice(0, 5));
+          if (data.quotas.some((q) => q.connected)) {
+            void studioRpc<QuotaView[]>('quotas.refresh', {})
+              .then((freshQuotas) => {
+                if (Array.isArray(freshQuotas)) {
+                  setSnapshot((prev) => ({ ...prev, quotas: freshQuotas }));
+                  setLastRefresh(new Date().toTimeString().slice(0, 5));
+                }
               })
               .catch(() => {});
           }
@@ -205,8 +242,29 @@ export function App() {
         })
         .catch(() => {});
     }
+    const quotaTimer =
+      viewMode === 'main' && isTauriRuntime()
+        ? window.setInterval(() => {
+            if (document.hidden || !hasConnectedQuotaRef.current || quotaRefreshInFlightRef.current) {
+              return;
+            }
+            quotaRefreshInFlightRef.current = true;
+            void studioRpc<QuotaView[]>('quotas.refresh', {})
+              .then((freshQuotas) => {
+                if (Array.isArray(freshQuotas)) {
+                  setSnapshot((prev) => ({ ...prev, quotas: freshQuotas }));
+                  setLastRefresh(new Date().toTimeString().slice(0, 5));
+                }
+              })
+              .catch(() => {})
+              .finally(() => {
+                quotaRefreshInFlightRef.current = false;
+              });
+          }, 60_000)
+        : null;
     return () => {
       disposed = true;
+      if (quotaTimer !== null) window.clearInterval(quotaTimer);
       window.removeEventListener('focus', onFocus);
       unlistenNav?.();
       unlistenWake?.();
@@ -580,21 +638,32 @@ export function App() {
               }}
               onOpenOnboarding={openOnboarding}
               onSetAppearance={async (appearance) => {
+                const prevAppearance = snapshot.settings.appearance;
+                appearanceRef.current = appearance;
+                setSnapshot((s) => ({ ...s, settings: { ...s.settings, appearance } }));
                 applyTheme(appearance);
-                await runMutation(
-                  async () => {
-                    if (isTauriRuntime()) {
-                      await studioRpc('settings.set', { appearance });
-                    } else {
-                      setSnapshot((s) => ({ ...s, settings: { ...s.settings, appearance } }));
-                    }
-                  },
+                const label =
                   appearance === 'frost'
                     ? '已切至白天 Frost'
                     : appearance === 'obsidian'
                     ? '已切至黑夜 Obsidian'
-                    : '已切至跟随系统',
-                );
+                    : '已切至跟随系统';
+                if (!isTauriRuntime()) {
+                  showToast(label);
+                  return;
+                }
+                try {
+                  const updated = await studioRpc<WorkspaceSettings>('settings.set', { appearance });
+                  if (updated && updated.appearance) {
+                    setSnapshot((s) => ({ ...s, settings: updated }));
+                  }
+                  showToast(label);
+                } catch (err) {
+                  appearanceRef.current = prevAppearance;
+                  setSnapshot((s) => ({ ...s, settings: { ...s.settings, appearance: prevAppearance } }));
+                  applyTheme(prevAppearance);
+                  showToast(`切换主题失败：${err instanceof Error ? err.message : String(err)}`);
+                }
               }}
               onTogglePause={handleTogglePause}
               onSaveGuards={async (guards: GuardConfig) =>

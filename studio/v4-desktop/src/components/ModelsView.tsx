@@ -29,11 +29,34 @@ function getModelDimScore(model: ModelView, dimId: string): ScoreResult {
   return model.byDim[dimId] ?? model.overall;
 }
 
-function ratingSourceMeta(r: RatingEntry): { label: string; cls: string } {
+function formatCompactTokens(tokens: number | null | undefined): string {
+  if (typeof tokens !== 'number' || !Number.isFinite(tokens) || tokens <= 0) return '暂无';
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
+  return String(Math.round(tokens));
+}
+
+function efficiencyTierMeta(tier: 'high' | 'balanced' | 'heavy' | null | undefined): { label: string; cls: string } | null {
+  if (tier === 'high') return { label: '高性价比', cls: 'ok' };
+  if (tier === 'balanced') return { label: '性价比均衡', cls: 'indigo' };
+  if (tier === 'heavy') return { label: '重消耗', cls: 'warn' };
+  return null;
+}
+
+function ratingVerdictMeta(r: RatingEntry): { label: string; cls: string } {
+  if (r.verdict === 'praise') return { label: '✦ 显式力赞', cls: 'ok' };
+  if (r.verdict === 'smooth') return { label: '✓ 顺滑达成', cls: 'ok' };
+  if (r.verdict === 'minor_fix') return { label: '◐ 小修可用', cls: 'warn' };
+  if (r.verdict === 'rework') return { label: '↺ 返工瑕疵', cls: 'bad' };
+  if (r.verdict === 'fail') return { label: '✕ 严重翻车', cls: 'bad' };
   if (r.sourceTag === '委派交付') return { label: '委派交付', cls: 'indigo' };
   if (r.origin === 'manual') return { label: '人工录入', cls: '' };
-  if (r.score < 70) return { label: '对话实测', cls: 'bad' };
+  if (r.score < 70) return { label: '↺ 返工瑕疵', cls: 'bad' };
   return { label: r.sourceTag || '对话实测', cls: 'ok' };
+}
+
+function ratingDisplayScore(r: RatingEntry): number {
+  return typeof r.effectiveScore === 'number' && Number.isFinite(r.effectiveScore) ? r.effectiveScore : r.score;
 }
 
 function ratingBriefText(r: RatingEntry): string {
@@ -367,6 +390,11 @@ export function ModelsView({
                       <div className="row-flex" style={{ gap: 6 }}>
                         <span style={{ fontWeight: 600, fontSize: 13.5 }}>{m.name}</span>
                         <span className="tag">{m.host}</span>
+                        {selectedDim === 'speed' && efficiencyTierMeta(m.efficiency?.tier) && (
+                          <span className={`tag ${efficiencyTierMeta(m.efficiency?.tier)!.cls}`}>
+                            {efficiencyTierMeta(m.efficiency?.tier)!.label}
+                          </span>
+                        )}
                         {res.total === null && (m.usageStats?.count ?? 0) > 0 && (
                           <span className="tag">待评分</span>
                         )}
@@ -375,7 +403,9 @@ export function ModelsView({
                         {authScore !== null ? `权威 ${authScore.toFixed(1)} · ` : ''}
                         {res.totalSamples} 条评价
                         {(m.usageStats?.count ?? 0) > 0
-                          ? ` · ${m.usageStats!.count} 场调用（${(m.usageStats!.totalTokens / 1_000_000).toFixed(2)}M Token）`
+                          ? selectedDim === 'speed' && m.usageStats?.avgTokensPerSession
+                            ? ` · 场均 ${formatCompactTokens(m.usageStats.avgTokensPerSession)} Token（${m.usageStats.count} 场）`
+                            : ` · ${m.usageStats!.count} 场调用（${(m.usageStats!.totalTokens / 1_000_000).toFixed(2)}M Token）`
                           : ''}
                       </div>
                     </div>
@@ -514,12 +544,58 @@ export function ModelsView({
                 </div>
               </div>
 
+              {inspectModel.efficiency && (
+                <div className="eff-strip">
+                  <div className="between" style={{ marginBottom: 8 }}>
+                    <span className="eyebrow" style={{ margin: 0 }}>Token 效率与性价比实测</span>
+                    {efficiencyTierMeta(inspectModel.efficiency.tier) && (
+                      <span className={`tag ${efficiencyTierMeta(inspectModel.efficiency.tier)!.cls}`}>
+                        {efficiencyTierMeta(inspectModel.efficiency.tier)!.label}
+                      </span>
+                    )}
+                  </div>
+                  <div className="eff-grid">
+                    <div>
+                      <div className="muted">场均消耗</div>
+                      <div className="num eff-val">
+                        {inspectModel.efficiency.avgTokensPerSession
+                          ? `${formatCompactTokens(inspectModel.efficiency.avgTokensPerSession)} / 场`
+                          : '暂无'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="muted">轮均消耗</div>
+                      <div className="num eff-val">
+                        {inspectModel.efficiency.avgTokensPerTurn
+                          ? `${formatCompactTokens(inspectModel.efficiency.avgTokensPerTurn)} / 轮`
+                          : '暂无'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="muted">一次达成率</div>
+                      <div className="num eff-val">
+                        {inspectModel.efficiency.passRate !== null
+                          ? `${Math.round(inspectModel.efficiency.passRate * 100)}%`
+                          : '暂无'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="muted">权威单任务参考成本</div>
+                      <div className="num eff-val">
+                        {inspectModel.efficiency.aaCostLabel || '暂无'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="eyebrow">历史评价（点击任意一行查看完整总结与脱敏原文）</div>
               <div className="group-box">
                 {filteredRatings.length ? (
                   filteredRatings.map((r) => {
-                    const scoreCls = r.score >= 80 ? '' : r.score >= 70 ? 'mid' : 'low';
-                    const src = ratingSourceMeta(r);
+                    const disp = ratingDisplayScore(r);
+                    const scoreCls = disp >= 80 ? '' : disp >= 70 ? 'mid' : 'low';
+                    const badge = ratingVerdictMeta(r);
                     return (
                       <button
                         type="button"
@@ -527,11 +603,11 @@ export function ModelsView({
                         key={r.id}
                         onClick={() => setDetailRating(r)}
                       >
-                        <span className={`r-score num ${scoreCls}`}>{Math.round(r.score)}</span>
+                        <span className={`r-score num ${scoreCls}`}>{Math.round(disp)}</span>
                         <strong style={{ fontSize: 12.5 }}>
                           {dimNameMap.get(r.dimId) ?? r.dimId}
                         </strong>
-                        <span className={`tag ${src.cls}`}>{src.label}</span>
+                        <span className={`tag ${badge.cls}`}>{badge.label}</span>
                         <span className="r-brief">{ratingBriefText(r)}</span>
                         <span className="muted num" style={{ textAlign: 'right' }}>
                           {r.observedAt.slice(5, 10)}
@@ -563,21 +639,30 @@ export function ModelsView({
                 <span className="muted num">{detailRating.observedAt.slice(0, 10)}</span>
               </div>
 
-              <div className="row-flex" style={{ gap: 9, marginBottom: 14 }}>
+              <div className="row-flex" style={{ gap: 9, marginBottom: 14, flexWrap: 'wrap' }}>
                 <span
                   className={`r-score num ${
-                    detailRating.score >= 80 ? '' : detailRating.score >= 70 ? 'mid' : 'low'
+                    ratingDisplayScore(detailRating) >= 80
+                      ? ''
+                      : ratingDisplayScore(detailRating) >= 70
+                      ? 'mid'
+                      : 'low'
                   }`}
                   style={{ fontSize: 24 }}
                 >
-                  {Math.round(detailRating.score)}
+                  {Math.round(ratingDisplayScore(detailRating))}
                 </span>
                 <strong style={{ fontSize: 15 }}>
                   {dimNameMap.get(detailRating.dimId) ?? detailRating.dimId}
                 </strong>
-                <span className={`tag ${ratingSourceMeta(detailRating).cls}`}>
-                  {ratingSourceMeta(detailRating).label}
+                <span className={`tag ${ratingVerdictMeta(detailRating).cls}`}>
+                  {ratingVerdictMeta(detailRating).label}
                 </span>
+                {detailRating.sourceTag && (
+                  <span className={`tag ${detailRating.sourceTag === '委派交付' ? 'indigo' : ''}`}>
+                    {detailRating.sourceTag}
+                  </span>
+                )}
               </div>
 
               <div className="detail-section">

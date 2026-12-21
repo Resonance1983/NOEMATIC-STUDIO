@@ -1,4 +1,5 @@
 export type AppearanceMode = 'frost' | 'obsidian' | 'system';
+export type RatingVerdict = 'praise' | 'smooth' | 'minor_fix' | 'rework' | 'fail';
 export type PrivacyMode = 'standard' | 'private' | 'silent';
 export type TeamMode = 'auto' | 'locked';
 export type NavKey = 'projects' | 'models' | 'preferences' | 'usage' | 'settings' | 'onboarding';
@@ -129,6 +130,8 @@ export interface RatingEntry {
   observedAt: string;
   projectId: string | null;
   reason: string | null;
+  verdict?: RatingVerdict | null;
+  effectiveScore?: number;
   brief?: string | null;
   narrative?: string | null;
   sourceTag?: string | null;
@@ -137,15 +140,31 @@ export interface RatingEntry {
   turns?: EvidenceTurn[] | null;
 }
 
+export interface ModelEfficiency {
+  avgTokensPerSession: number | null;
+  avgTokensPerTurn: number | null;
+  passRate: number | null;
+  aaCostLabel: string | null;
+  valueScore: number | null;
+  tier: 'high' | 'balanced' | 'heavy' | null;
+}
+
 export interface ModelView {
   id: string;
   name: string;
   host: string;
-  authScores: Record<string, { score: number; verified: boolean; rawMetric: number | null; unit: string | null }>;
+  authScores: Record<string, { score: number; verified: boolean; rawMetric: string | number | null; unit: string | null }>;
   overall: ScoreResult;
   byDim: Record<string, ScoreResult>;
   ratings: RatingEntry[];
-  usageStats?: { count: number; totalTokens: number };
+  usageStats?: {
+    count: number;
+    totalTokens: number;
+    totalTurns?: number;
+    avgTokensPerSession?: number | null;
+    avgTokensPerTurn?: number | null;
+  };
+  efficiency?: ModelEfficiency;
 }
 
 export interface PendingPreference {
