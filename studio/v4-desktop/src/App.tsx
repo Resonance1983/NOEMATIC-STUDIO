@@ -60,6 +60,8 @@ export function App() {
   const appearanceRef = useRef<AppearanceMode>(snapshot.settings.appearance);
   const hasConnectedQuotaRef = useRef(false);
   const quotaRefreshInFlightRef = useRef(false);
+  const snapshotSeqRef = useRef(0);
+  const appearanceSeqRef = useRef(0);
 
   appearanceRef.current = snapshot.settings.appearance;
   hasConnectedQuotaRef.current = snapshot.quotas.some((q) => q.connected);
@@ -99,11 +101,13 @@ export function App() {
     };
     mq?.addEventListener('change', onChange);
     let unlistenSysTheme: (() => void) | null = null;
+    let unlistenThemeSync: (() => void) | null = null;
     let disposed = false;
     if (isTauriRuntime()) {
       void listenWindowEvent<string>('studio:system-theme-changed', (resolved) => {
         if (appearanceRef.current === 'system' && (resolved === 'obsidian' || resolved === 'frost')) {
           document.documentElement.dataset.resolvedTheme = resolved;
+          void setWindowTheme('system');
         }
       })
         .then((fn) => {
@@ -111,11 +115,37 @@ export function App() {
           else unlistenSysTheme = fn;
         })
         .catch(() => {});
+      void listenWindowEvent<{ appearance?: AppearanceMode; resolved?: 'obsidian' | 'frost' }>(
+        'studio:theme-changed',
+        (payload) => {
+          if (payload?.resolved === 'obsidian' || payload?.resolved === 'frost') {
+            document.documentElement.dataset.resolvedTheme = payload.resolved;
+          }
+          if (
+            payload?.appearance === 'frost' ||
+            payload?.appearance === 'obsidian' ||
+            payload?.appearance === 'system'
+          ) {
+            appearanceRef.current = payload.appearance;
+            setSnapshot((prev) =>
+              prev.settings.appearance === payload.appearance
+                ? prev
+                : { ...prev, settings: { ...prev.settings, appearance: payload.appearance! } },
+            );
+          }
+        },
+      )
+        .then((fn) => {
+          if (disposed) fn();
+          else unlistenThemeSync = fn;
+        })
+        .catch(() => {});
     }
     return () => {
       disposed = true;
       mq?.removeEventListener('change', onChange);
       unlistenSysTheme?.();
+      unlistenThemeSync?.();
     };
   }, [snapshot.settings.appearance, applyTheme]);
 
@@ -143,10 +173,12 @@ export function App() {
         setLastRefresh(new Date().toTimeString().slice(0, 5));
         return;
       }
+      const seq = ++snapshotSeqRef.current;
       setRefreshing(true);
       try {
         const env = await getAppEnv();
         const data = await studioRpc<WorkspaceSnapshot>('workspace.snapshot', {});
+        if (seq !== snapshotSeqRef.current) return;
         setSnapshot(data);
         setErrorBanner('');
         setActiveProjectId((prev) =>
@@ -272,14 +304,16 @@ export function App() {
   }, [loadSnapshot, viewMode]);
 
   const runMutation = useCallback(
-    async (fn: () => Promise<void>, okMessage: string) => {
+    async (fn: () => Promise<void>, okMessage: string): Promise<boolean> => {
       try {
         await fn();
         await loadSnapshot(false);
         if (okMessage) showToast(okMessage);
+        return true;
       } catch (err) {
         const code = err instanceof Error ? err.message : String(err);
         showToast(`操作未完成：${code}`);
+        return false;
       }
     },
     [loadSnapshot, showToast],
@@ -312,7 +346,7 @@ export function App() {
 
   const handleToggleApi = useCallback(
     async (channel: 'primary' | 'privateBackup', enabled: boolean) => {
-      await runMutation(async () => {
+      return runMutation(async () => {
         await studioRpc('apis.toggle', { channel, enabled });
       }, enabled ? '已启用该采集通道' : '已暂停该采集通道');
     },
@@ -349,9 +383,15 @@ export function App() {
           lastRefresh={lastRefresh}
           onSelectProject={(id) => setActiveProjectId(id)}
           onRefresh={() => {
+            if (quotaRefreshInFlightRef.current) return;
+            quotaRefreshInFlightRef.current = true;
+            setRefreshing(true);
             void studioRpc('quotas.refresh', {})
               .catch(() => {})
-              .finally(() => void loadSnapshot(false));
+              .finally(() => {
+                quotaRefreshInFlightRef.current = false;
+                void loadSnapshot(false);
+              });
           }}
           onOpenMain={(targetNav) => {
             if (targetNav) setNav(targetNav);
@@ -360,7 +400,7 @@ export function App() {
           onCopyResume={() => void handleCopyResume()}
           onTogglePause={() => void handleTogglePause()}
         />
-        {toastMsg && <div className="toast">{toastMsg}</div>}
+        {toastMsg && <div className="toast tray-toast">{toastMsg}</div>}
       </>
     );
   }
@@ -554,7 +594,7 @@ export function App() {
                     eventId: `manual-${Date.now()}`,
                     modelId,
                     host,
-                    projectId: activeProjectId || null,
+                    projectId: null,
                     origin: 'manual',
                     effort,
                     items: [{ dimId, score, splitWeight: 1, confidence: 1, reason }],
@@ -638,7 +678,8 @@ export function App() {
               }}
               onOpenOnboarding={openOnboarding}
               onSetAppearance={async (appearance) => {
-                const prevAppearance = snapshot.settings.appearance;
+                const reqSeq = ++appearanceSeqRef.current;
+                const prevAppearance = appearanceRef.current;
                 appearanceRef.current = appearance;
                 setSnapshot((s) => ({ ...s, settings: { ...s.settings, appearance } }));
                 applyTheme(appearance);
@@ -654,11 +695,13 @@ export function App() {
                 }
                 try {
                   const updated = await studioRpc<WorkspaceSettings>('settings.set', { appearance });
+                  if (reqSeq !== appearanceSeqRef.current) return;
                   if (updated && updated.appearance) {
                     setSnapshot((s) => ({ ...s, settings: updated }));
                   }
                   showToast(label);
                 } catch (err) {
+                  if (reqSeq !== appearanceSeqRef.current) return;
                   appearanceRef.current = prevAppearance;
                   setSnapshot((s) => ({ ...s, settings: { ...s.settings, appearance: prevAppearance } }));
                   applyTheme(prevAppearance);

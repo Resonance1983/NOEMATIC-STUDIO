@@ -7,8 +7,8 @@ interface ModelsViewProps {
   onSaveRules: (
     weights: { authority: number; recent: number; history: number },
     effortWeights: { High: number; Medium: number; Low: number; unknown: number },
-  ) => Promise<void>;
-  onAddDimension: (name: string) => Promise<void>;
+  ) => Promise<boolean>;
+  onAddDimension: (name: string) => Promise<boolean>;
   onAddRating: (payload: {
     modelId: string;
     host: string;
@@ -16,10 +16,10 @@ interface ModelsViewProps {
     effort: 'High' | 'Medium' | 'Low';
     score: number;
     reason: string;
-  }) => Promise<void>;
-  onRevokeRating: (eventId: string) => Promise<void>;
-  onToggleAuthSource: (id: string, status: 'online' | 'down') => Promise<void>;
-  onSyncAuthSources: () => Promise<void>;
+  }) => Promise<boolean>;
+  onRevokeRating: (eventId: string) => Promise<boolean>;
+  onToggleAuthSource: (id: string, status: 'online' | 'down') => Promise<boolean>;
+  onSyncAuthSources: () => Promise<boolean>;
 }
 
 const RADAR_COLORS = ['var(--accent)', 'var(--indigo)', 'var(--violet)', 'var(--amber)'];
@@ -81,7 +81,7 @@ export function ModelsView({
   const [radarOpen, setRadarOpen] = useState(false);
 
   const [inspectTarget, setInspectTarget] = useState<{ modelId: string; dimId: string } | null>(null);
-  const [detailRating, setDetailRating] = useState<RatingEntry | null>(null);
+  const [detailRatingId, setDetailRatingId] = useState<string | null>(null);
 
   const [rulesOpen, setRulesOpen] = useState(false);
   const [dimOpen, setDimOpen] = useState(false);
@@ -169,6 +169,10 @@ export function ModelsView({
         (r) => inspectTarget.dimId === 'all' || r.dimId === inspectTarget.dimId,
       )
     : [];
+  const detailRating =
+    inspectModel && detailRatingId
+      ? inspectModel.ratings.find((r) => r.id === detailRatingId) ?? null
+      : null;
 
   return (
     <div className="stack">
@@ -301,8 +305,8 @@ export function ModelsView({
 
       {tab === 'board' && (
         <div className="stack-sm">
-          <div className="between" style={{ flexWrap: 'wrap' }}>
-            <div className="row-flex" style={{ gap: 4 }}>
+          <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <div className="row-flex" style={{ gap: 4, flex: '1 1 420px', minWidth: 0 }}>
               <button
                 type="button"
                 className={`btn btn-sm ${selectedDim === 'all' ? 'btn-primary' : 'btn-quiet'}`}
@@ -321,7 +325,7 @@ export function ModelsView({
                 </button>
               ))}
             </div>
-            <div className="row-flex" style={{ gap: 10 }}>
+            <div className="row-flex" style={{ gap: 10, marginLeft: 'auto', flexShrink: 0 }}>
               <span className="muted">
                 <span className="dot" style={{ background: 'var(--indigo)', marginRight: 3 }} />
                 权威 ·{' '}
@@ -369,7 +373,7 @@ export function ModelsView({
                       if (compareMode) {
                         togglePick(m.id);
                       } else {
-                        setDetailRating(null);
+                        setDetailRatingId(null);
                         setInspectTarget({ modelId: m.id, dimId: selectedDim });
                       }
                     }}
@@ -492,9 +496,35 @@ export function ModelsView({
                 }`
           }
           wide
-          hideFooter
+          hideFooter={!detailRating}
+          footer={
+            detailRating ? (
+              <div className="meta-footer" style={{ paddingTop: 0, borderTop: 0 }}>
+                <span>
+                  采集模型：
+                  <strong style={{ color: 'var(--ink-2)' }}>
+                    {detailRating.extractorModel || (detailRating.origin === 'manual' ? '手动录入' : '历史导入')}
+                  </strong>{' '}
+                  · 思考档位 {detailRating.effort} · 归属
+                  {detailRating.recentEligible ? '近 5 条' : '更早历史'}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  style={{ color: 'var(--danger)' }}
+                  onClick={async () => {
+                    if (await onRevokeRating(detailRating.eventId)) {
+                      setDetailRatingId(null);
+                    }
+                  }}
+                >
+                  撤销此条评价
+                </button>
+              </div>
+            ) : undefined
+          }
           onClose={() => {
-            setDetailRating(null);
+            setDetailRatingId(null);
             setInspectTarget(null);
           }}
         >
@@ -601,10 +631,18 @@ export function ModelsView({
                         type="button"
                         className="r-line"
                         key={r.id}
-                        onClick={() => setDetailRating(r)}
+                        onClick={() => setDetailRatingId(r.id)}
                       >
                         <span className={`r-score num ${scoreCls}`}>{Math.round(disp)}</span>
-                        <strong style={{ fontSize: 12.5 }}>
+                        <strong
+                          style={{
+                            fontSize: 12.5,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                          title={dimNameMap.get(r.dimId) ?? r.dimId}
+                        >
                           {dimNameMap.get(r.dimId) ?? r.dimId}
                         </strong>
                         <span className={`tag ${badge.cls}`}>{badge.label}</span>
@@ -632,7 +670,7 @@ export function ModelsView({
                   type="button"
                   className="btn btn-sm btn-quiet"
                   style={{ padding: '4px 8px' }}
-                  onClick={() => setDetailRating(null)}
+                  onClick={() => setDetailRatingId(null)}
                 >
                   ← 返回列表
                 </button>
@@ -680,7 +718,7 @@ export function ModelsView({
                 )}
               </div>
 
-              <div className="detail-section">
+              <div className="detail-section" style={{ marginBottom: 0 }}>
                 <div className="eyebrow">脱敏原始记录</div>
                 {detailRating.turns && detailRating.turns.length > 0 ? (
                   <div className="transcript-box selectable">
@@ -697,28 +735,6 @@ export function ModelsView({
                   </div>
                 )}
               </div>
-
-              <div className="meta-footer">
-                <span>
-                  采集模型：
-                  <strong style={{ color: 'var(--ink-2)' }}>
-                    {detailRating.extractorModel || (detailRating.origin === 'manual' ? '手动录入' : '历史导入')}
-                  </strong>{' '}
-                  · 思考档位 {detailRating.effort} · 归属
-                  {detailRating.recentEligible ? '近 5 条' : '更早历史'}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-quiet"
-                  style={{ color: 'var(--danger)' }}
-                  onClick={async () => {
-                    await onRevokeRating(detailRating.eventId);
-                    setDetailRating(null);
-                  }}
-                >
-                  撤销此条评价
-                </button>
-              </div>
             </div>
           )}
         </Modal>
@@ -732,22 +748,23 @@ export function ModelsView({
           infoOnly
           onClose={() => setRadarOpen(false)}
         >
-          <div style={{ display: 'grid', gridTemplateColumns: '290px 1fr', gap: 18, alignItems: 'center' }}>
+          <div className="radar-compare-grid">
             <div className="focus-card" style={{ padding: 14, textAlign: 'center' }}>
               <div className="row-flex" style={{ justifyContent: 'center', marginBottom: 8 }}>
                 {picked.map((m, i) => (
                   <span key={m.id} className="tag" style={{ color: RADAR_COLORS[i % 4] }}>
+                    <span className="dot" style={{ background: RADAR_COLORS[i % 4] }} />
                     {m.name}
                   </span>
                 ))}
               </div>
               {picked.length >= 2 && snapshot.dimensions.length >= 3 ? (
-                <svg viewBox="0 0 320 280" style={{ width: '100%', maxWidth: 270, display: 'block', margin: '0 auto' }}>
+                <svg viewBox="0 0 360 300" style={{ width: '100%', maxWidth: 268, display: 'block', margin: '0 auto' }}>
                   {[25, 50, 75, 100].map((v) => {
                     const pts = snapshot.dimensions
                       .map((_, i) => {
                         const a = (Math.PI * 2 * i) / snapshot.dimensions.length - Math.PI / 2;
-                        return `${160 + Math.cos(a) * (v / 100) * 94},${140 + Math.sin(a) * (v / 100) * 94}`;
+                        return `${180 + Math.cos(a) * (v / 100) * 90},${150 + Math.sin(a) * (v / 100) * 90}`;
                       })
                       .join(' ');
                     return <polygon key={v} points={pts} fill="none" stroke="var(--line-strong)" />;
@@ -757,15 +774,15 @@ export function ModelsView({
                     return (
                       <g key={d.id}>
                         <line
-                          x1={160}
-                          y1={140}
-                          x2={160 + Math.cos(a) * 94}
-                          y2={140 + Math.sin(a) * 94}
+                          x1={180}
+                          y1={150}
+                          x2={180 + Math.cos(a) * 90}
+                          y2={150 + Math.sin(a) * 90}
                           stroke="var(--line)"
                         />
                         <text
-                          x={160 + Math.cos(a) * 118}
-                          y={140 + Math.sin(a) * 118}
+                          x={180 + Math.cos(a) * 118}
+                          y={150 + Math.sin(a) * 116}
                           fill="var(--ink-2)"
                           fontSize={11}
                           textAnchor="middle"
@@ -781,7 +798,7 @@ export function ModelsView({
                       .map((d, i) => {
                         const val = getModelDimScore(m, d.id).total ?? 0;
                         const a = (Math.PI * 2 * i) / snapshot.dimensions.length - Math.PI / 2;
-                        return `${160 + Math.cos(a) * (val / 100) * 94},${140 + Math.sin(a) * (val / 100) * 94}`;
+                        return `${180 + Math.cos(a) * (val / 100) * 90},${150 + Math.sin(a) * (val / 100) * 90}`;
                       })
                       .join(' ');
                     return (
@@ -803,18 +820,20 @@ export function ModelsView({
             <div className="group-box">
               {snapshot.dimensions.map((d) => (
                 <div className="group-row" key={d.id} style={{ display: 'block', padding: '9px 13px' }}>
-                  <div className="between" style={{ marginBottom: 5 }}>
+                  <div className="between" style={{ marginBottom: 6, alignItems: 'flex-start', flexWrap: 'wrap', gap: 6 }}>
                     <strong style={{ fontSize: 12 }}>{d.name}</strong>
-                    <div className="row-flex" style={{ gap: 10 }}>
+                    <div className="row-flex" style={{ gap: 8 }}>
                       {picked.map((m, i) => {
                         const sc = getModelDimScore(m, d.id).total;
                         return (
                           <span
                             key={m.id}
-                            className="num"
-                            style={{ fontSize: 11.5, fontWeight: 650, color: RADAR_COLORS[i % 4] }}
+                            className="num row-flex"
+                            style={{ gap: 4, fontSize: 11.5, fontWeight: 650, color: RADAR_COLORS[i % 4] }}
+                            title={m.name}
                           >
-                            {m.name} {sc !== null ? sc.toFixed(1) : '—'}
+                            <span className="dot" style={{ background: RADAR_COLORS[i % 4] }} />
+                            {sc !== null ? sc.toFixed(1) : '—'}
                           </span>
                         );
                       })}
@@ -844,37 +863,37 @@ export function ModelsView({
           title="评分与思考档位加权规则"
           onClose={() => setRulesOpen(false)}
           onConfirm={async () => {
-            if (wAuth + wRec + wHist !== 100) return;
-            await onSaveRules(
+            if (wAuth <= 0 || wRec <= 0 || wHist <= 0 || wAuth + wRec + wHist !== 100) return;
+            const ok = await onSaveRules(
               { authority: wAuth, recent: wRec, history: wHist },
               { High: 100, Medium: eMed, Low: eLow, unknown: eUnk },
             );
-            setRulesOpen(false);
+            if (ok) setRulesOpen(false);
           }}
         >
-          <div className="eyebrow">三桶默认权重（总和须为 100%）</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+          <div className="eyebrow">三桶默认权重（每项须大于 0%，总和须为 100%）</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
             <div className="field">
               <label>多源权威 (%)</label>
-              <input className="input num" type="number" min={0} max={100} value={wAuth} onChange={(e) => setWAuth(Number(e.target.value))} />
+              <input className="input num" type="number" min={1} max={98} value={wAuth} onChange={(e) => setWAuth(Number(e.target.value))} />
             </div>
             <div className="field">
               <label>近 5 条评价 (%)</label>
-              <input className="input num" type="number" min={0} max={100} value={wRec} onChange={(e) => setWRec(Number(e.target.value))} />
+              <input className="input num" type="number" min={1} max={98} value={wRec} onChange={(e) => setWRec(Number(e.target.value))} />
             </div>
             <div className="field">
               <label>更早历史 (%)</label>
-              <input className="input num" type="number" min={0} max={100} value={wHist} onChange={(e) => setWHist(Number(e.target.value))} />
+              <input className="input num" type="number" min={1} max={98} value={wHist} onChange={(e) => setWHist(Number(e.target.value))} />
             </div>
           </div>
-          {wAuth + wRec + wHist !== 100 && (
+          {(wAuth <= 0 || wRec <= 0 || wHist <= 0 || wAuth + wRec + wHist !== 100) && (
             <div className="notice-strip" style={{ marginBottom: 12 }}>
-              当前权重之和为 {wAuth + wRec + wHist}%，请调整为 100%。
+              三项权重均须大于 0% 且总和为 100%（当前合计 {wAuth + wRec + wHist}%）。
             </div>
           )}
 
           <div className="eyebrow" style={{ marginTop: 8 }}>思考强度折算权重（High 固定 100%）</div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
             <div className="field">
               <label>Medium (%)</label>
               <input className="input num" type="number" min={10} max={100} value={eMed} onChange={(e) => setEMed(Number(e.target.value))} />
@@ -897,9 +916,10 @@ export function ModelsView({
           onClose={() => setDimOpen(false)}
           onConfirm={async () => {
             if (!newDimName.trim()) return;
-            await onAddDimension(newDimName.trim());
-            setNewDimName('');
-            setDimOpen(false);
+            if (await onAddDimension(newDimName.trim())) {
+              setNewDimName('');
+              setDimOpen(false);
+            }
           }}
         >
           <div className="field">
@@ -920,7 +940,7 @@ export function ModelsView({
           onClose={() => setRatingOpen(false)}
           onConfirm={async () => {
             if (!rateModel.trim() || rateScore < 0 || rateScore > 100) return;
-            await onAddRating({
+            const ok = await onAddRating({
               modelId: rateModel.trim(),
               host: rateHost.trim() || 'Antigravity',
               dimId: rateDim,
@@ -928,10 +948,10 @@ export function ModelsView({
               score: rateScore,
               reason: rateReason.trim() || '手动评分',
             });
-            setRatingOpen(false);
+            if (ok) setRatingOpen(false);
           }}
         >
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
             <div className="field">
               <label>模型标识</label>
               <input className="input" value={rateModel} onChange={(e) => setRateModel(e.target.value)} placeholder="gemini-4-neon" />
@@ -941,7 +961,7 @@ export function ModelsView({
               <input className="input" value={rateHost} onChange={(e) => setRateHost(e.target.value)} placeholder="Antigravity" />
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
             <div className="field">
               <label>维度</label>
               <select className="select" value={rateDim} onChange={(e) => setRateDim(e.target.value)}>

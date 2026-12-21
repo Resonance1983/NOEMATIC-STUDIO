@@ -3,6 +3,15 @@ import {check,getSetting,now,safeText,transaction,withIdempotentTx} from './db.m
 import {collectionPolicy,readContract,requireBoundProject} from './policy.mjs';
 
 export const roles=['manager','architect','frontend','executor','tester','auditor'];
+export function canonicalHostKey(value) {
+  const key=typeof value==='string'?value.trim().toLowerCase():'';
+  return key==='claude code'?'claude':key;
+}
+export function displayHostName(value) {
+  const names={antigravity:'Antigravity',codex:'Codex',claude:'Claude Code'};
+  const key=canonicalHostKey(value);
+  return Object.hasOwn(names,key)?names[key]:value;
+}
 const roleDimensions={manager:'agent',architect:'arch',frontend:'ui',executor:'code',tester:'fix',auditor:'code'};
 
 // December 2026 offline curation. Scores are comparable 0–100 Studio values.
@@ -164,12 +173,12 @@ export function resolveEffectiveScore(row,authorityScore) {
     default: return row.score;
   }
 }
-function bucket(rows,effortWeights,threshold,authorityScore) {
+function bucket(rows,effortWeights,threshold,baselineFor) {
   let sum=0,weighted=0;
   const eventWeights=new Map();
   for(const row of rows) {
     const w=(effortWeights[row.effort]/100)*row.split_weight*row.confidence;
-    sum+=w; weighted+=w*resolveEffectiveScore(row,authorityScore);
+    sum+=w; weighted+=w*resolveEffectiveScore(row,baselineFor(row));
     eventWeights.set(row.event_id,(eventWeights.get(row.event_id)??0)+w);
   }
   let eventSquares=0;
@@ -198,8 +207,16 @@ export function computeModelScore(db,modelId,dimId='all') {
    ORDER BY e.observed_at DESC,e.created_at DESC,e.event_id DESC`).all(modelId,dimId,dimId);
   const recentIds=new Set([...new Set(rows.filter(r=>r.recent_eligible).map(r=>r.event_id))].slice(0,5));
   const effortWeights=getSetting(db,'effortWeights'),weights=getSetting(db,'weights');
-  const recent=bucket(rows.filter(r=>recentIds.has(r.event_id)),effortWeights,3,auth.score);
-  const history=bucket(rows.filter(r=>!recentIds.has(r.event_id)),effortWeights,5,auth.score);
+  const dimAuth=new Map();
+  if(dimId==='all') {
+    const referenced=new Set(rows.map(row=>row.dim_id));
+    for(const {id} of db.prepare('SELECT id FROM dimensions WHERE archived=0').all()) {
+      if(referenced.has(id)) dimAuth.set(id,authority(db,modelId,id).score);
+    }
+  }
+  const baselineFor=row=>dimId==='all'?(dimAuth.get(row.dim_id)??null):auth.score;
+  const recent=bucket(rows.filter(r=>recentIds.has(r.event_id)),effortWeights,3,baselineFor);
+  const history=bucket(rows.filter(r=>!recentIds.has(r.event_id)),effortWeights,5,baselineFor);
   const buckets={authority:auth,recent,history};
   const active=Object.fromEntries(Object.entries(buckets).map(([key,b])=>[key,weights[key]*b.confidence]));
   const denominator=Object.values(active).reduce((a,b)=>a+b,0);
@@ -209,7 +226,7 @@ export function computeModelScore(db,modelId,dimId='all') {
   return {total,buckets,preliminary:nEff<3,normalized,missingBuckets:Object.keys(buckets).filter(key=>buckets[key].score===null),totalSamples:recent.samples+history.samples,nEff};
 }
 export function modelScores(db,dimId='all') {
-  const ids=db.prepare('SELECT model_id FROM rating_events UNION SELECT model_id FROM auth_scores UNION SELECT actual_model AS model_id FROM role_runs WHERE actual_model IS NOT NULL ORDER BY model_id').all();
+  const ids=db.prepare('SELECT model_id FROM rating_events WHERE revoked=0 UNION SELECT model_id FROM auth_scores UNION SELECT actual_model AS model_id FROM role_runs WHERE actual_model IS NOT NULL ORDER BY model_id').all();
   return ids.map(({model_id})=>({modelId:model_id,...computeModelScore(db,model_id,dimId)}));
 }
 export function recommendTeam(db,projectId,{models=[],hosts=[],contract}={}) {
@@ -218,15 +235,15 @@ export function recommendTeam(db,projectId,{models=[],hosts=[],contract}={}) {
   requireBoundProject(db,project.root_path);
   const actual=readContract(project.root_path);
   // The on-disk locks take precedence over supplied advisory contract data.
-  const locks={...JSON.parse(project.locked_roles_json)};
+  const locks=project.team_mode==='locked'?{...JSON.parse(project.locked_roles_json)}:{};
   for(const source of [contract?.roles,actual.roles]) for(const [role,lock] of Object.entries(source??{})) {
-    if(typeof lock==='string'||lock.model||lock.modelId||(lock.hostModel&&lock.hostModel!=='inherit')) locks[role]=lock;
+    if(typeof lock==='string'||(lock&&typeof lock==='object'&&(lock.model||lock.modelId||(lock.hostModel&&lock.hostModel!=='inherit')))) locks[role]=lock;
   }
   // Core hardline: independent audit never permits self-audit regardless of global UI toggles.
   const noSelfAudit=true;
   const hostRows=Array.isArray(hosts)?hosts:Object.entries(hosts).map(([host,data])=>({host,...data}));
   const available=models.map(model=>({...model,modelId:model.modelId??model.id??model.name})).filter(model=>{
-    const host=hostRows.find(h=>(h.host??h.id)===model.host);
+    const host=hostRows.find(h=>canonicalHostKey(h.host??h.id)===canonicalHostKey(model.host));
     return typeof model.modelId==='string'&&model.available!==false&&model.authorized!==false&&model.connected!==false&&!!host?.connected&&host.authorized!==false;
   });
   const result={};
@@ -234,15 +251,15 @@ export function recommendTeam(db,projectId,{models=[],hosts=[],contract}={}) {
   for(const role of ['executor',...roles.filter(r=>r!=='executor')]) {
     const lock=locks[role];
     const lockedModel=typeof lock==='string'?lock:lock?.model??lock?.modelId??(lock?.hostModel!=='inherit'?lock?.hostModel:null);
-    const lockedHost=typeof lock==='object'?(lock.host??lock.cli):null;
-    const isLocked=!!lockedModel||project.team_mode==='locked';
+    const lockedHost=lock&&typeof lock==='object'?(lock.host??lock.cli):null;
+    const isLocked=!!lockedModel;
     let candidates=available.filter(m=>!m.roles||m.roles.includes(role));
-    if(isLocked) candidates=candidates.filter(m=>m.modelId===lockedModel&&(!lockedHost||m.host===lockedHost));
+    if(isLocked) candidates=candidates.filter(m=>m.modelId===lockedModel&&(!lockedHost||canonicalHostKey(m.host)===canonicalHostKey(lockedHost)));
     if(role==='auditor'&&noSelfAudit) candidates=candidates.filter(m=>m.modelId!==result.executor?.modelId&&!executorModels.has(m.modelId));
     const ranked=candidates.map(m=>{
       const score=computeModelScore(db,m.modelId,roleDimensions[role]);
-      const host=hostRows.find(h=>(h.host??h.id)===m.host);
-      const penalty=(score.preliminary?15:0)+['left_5h','left_week'].reduce((p,key)=>p+(Number.isFinite(host[key])&&host[key]<25?15:0),0);
+      const host=hostRows.find(h=>canonicalHostKey(h.host??h.id)===canonicalHostKey(m.host));
+      const penalty=(score.preliminary?15:0)+[host.left_5h??host.left5h,host.left_week??host.leftWeek].reduce((p,left)=>p+(Number.isFinite(left)&&left<25?15:0),0);
       return {...m,score:score.total,preliminary:score.preliminary,rank:(score.total??0)-penalty};
     }).sort((a,b)=>b.rank-a.rank||a.modelId.localeCompare(b.modelId)||String(a.host).localeCompare(String(b.host)));
     result[role]=ranked.length?{...ranked[0],alternatives:ranked.slice(1,3),locked:isLocked}:{unavailable:true,reason:isLocked?'LOCKED_MODEL_UNAVAILABLE':'NO_ELIGIBLE_MODEL'};

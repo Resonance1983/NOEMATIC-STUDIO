@@ -52,7 +52,6 @@ interface ProgressState {
 export function HistoryImportModal({
   snapshot,
   hostDetections,
-  activeProjectId,
   onClose,
   onReload,
   onToast,
@@ -317,7 +316,6 @@ export function HistoryImportModal({
       }
 
       if (snippetChunks.length > 0) {
-        const targetProject = activeProjectId || snapshot.projects[0]?.id || undefined;
         for (const chunk of snippetChunks) {
           const label = HOST_LABELS[chunk.host] ?? chunk.host;
           const batchSuffix = chunk.chunkTotal > 1 ? `（第 ${chunk.chunkIndex}/${chunk.chunkTotal} 批）` : '';
@@ -341,8 +339,9 @@ export function HistoryImportModal({
               preferencesPending: number;
               lastError?: string | null;
             }>('coldstart.run_extract', {
-              projectId: targetProject,
               host: chunk.host,
+              includePrefs: wantPrefs,
+              includeRatings: wantRatings,
               snippets: chunk.items.map((i) => ({
                 text: i.text,
                 turns: i.turns,
@@ -427,12 +426,36 @@ export function HistoryImportModal({
     <Modal
       title="历史数据冷启动与导入"
       wide
-      hideFooter
       closeDisabled={busy}
       onClose={onClose}
+      footer={
+        <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <span className="muted">
+            {preview ? '清单已就绪，点击右侧按钮开始导入' : '先扫描预览各平台明细，确认后再写入'}
+          </span>
+          <div className="row-flex" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${!preview ? 'btn-primary' : ''}`}
+              disabled={busy}
+              onClick={() => void handleScanImport()}
+            >
+              {busy && !preview ? '扫描中…' : '扫描并预览清单'}
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${preview ? 'btn-primary' : ''}`}
+              disabled={busy || !preview}
+              onClick={() => void handleConfirmImport()}
+            >
+              {busy && preview ? '导入提炼中…' : '确认导入选中项'}
+            </button>
+          </div>
+        </div>
+      }
     >
       <div className="stack-sm" style={{ gap: 12 }}>
-        <div className="between" style={{ alignItems: 'center' }}>
+        <div className="between" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
           <span className="muted">
             勾选本机平台与要导入的数据类别，先预览清单再写入，全量支持一键无损撤回
           </span>
@@ -476,7 +499,7 @@ export function HistoryImportModal({
               }}
             />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="between">
+              <div className="between" style={{ flexWrap: 'wrap', gap: 6 }}>
                 <div className="row-flex" style={{ gap: 7 }}>
                   <strong style={{ fontSize: 13 }}>历史对话与协作任务用量</strong>
                   <span className="tag ok">0 费用 · 按对话聚合</span>
@@ -504,7 +527,7 @@ export function HistoryImportModal({
               }}
             />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="between">
+              <div className="between" style={{ flexWrap: 'wrap', gap: 6 }}>
                 <div className="row-flex" style={{ gap: 7 }}>
                   <strong style={{ fontSize: 13 }}>个人偏好提炼（审美、交互与协作习惯）</strong>
                   <span className="tag">跨对话采样</span>
@@ -532,7 +555,7 @@ export function HistoryImportModal({
               }}
             />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="between">
+              <div className="between" style={{ flexWrap: 'wrap', gap: 6 }}>
                 <div className="row-flex" style={{ gap: 7 }}>
                   <strong style={{ fontSize: 13 }}>历史模型表现评分</strong>
                   <span className="tag">仅入历史桶</span>
@@ -590,30 +613,6 @@ export function HistoryImportModal({
             <span>{importFeedback.text}</span>
           </div>
         )}
-
-        <div className="between" style={{ marginTop: 2 }}>
-          <span className="muted">
-            {preview ? '清单已就绪，点击右侧按钮开始导入' : '先扫描预览各平台明细，确认后再写入'}
-          </span>
-          <div className="row-flex" style={{ gap: 8 }}>
-            <button
-              type="button"
-              className={`btn btn-sm ${!preview ? 'btn-primary' : ''}`}
-              disabled={busy}
-              onClick={() => void handleScanImport()}
-            >
-              {busy && !preview ? '扫描中…' : '扫描并预览清单'}
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${preview ? 'btn-primary' : ''}`}
-              disabled={busy || !preview}
-              onClick={() => void handleConfirmImport()}
-            >
-              {busy && preview ? '导入提炼中…' : '确认导入选中项'}
-            </button>
-          </div>
-        </div>
 
         {activeBatches.length > 0 && (
           <div style={{ marginTop: 6 }}>

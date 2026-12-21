@@ -83,15 +83,16 @@ export function verifyPrivateHome(homeDir, {create=false,projectRoots=[]}={}) {
     const file=path.join(dir,name);
     const st=fs.lstatSync(file,{throwIfNoEntry:false});
     if(!st) continue;
-    assertLocalPath(file);
+    assertLocalPath(file,{missing:true});
     if(name==='backups') {
       check(st.isDirectory(),'UNSAFE_PATH');
       privateDirectory(file,false);
       for(const backup of fs.readdirSync(file)) {
-        const item=fs.lstatSync(path.join(file,backup));
-        check(/^s2-[a-f0-9]{64}\.sqlite$/.test(backup)&&item.isFile()&&item.nlink===1,'UNSAFE_PATH');
+        const item=fs.lstatSync(path.join(file,backup),{throwIfNoEntry:false});
+        if(!item) continue;
+        check(/^s2-[a-f0-9]{64}\.sqlite(?:\.[0-9a-f-]{8,64}\.tmp)?$/.test(backup)&&item.isFile()&&item.nlink===1,'UNSAFE_PATH');
       }
-    } else check(/^(studio-v4\.sqlite(?:-wal|-shm|-journal)?|schema\.lock|collector\.key|secrets\.dpapi)$/.test(name)&&st.isFile()&&st.nlink===1,'UNSAFE_PATH');
+    } else check(/^(studio-v4\.sqlite(?:-wal|-shm|-journal)?|schema\.lock|collector\.key|secrets\.dpapi(?:\.[0-9a-f-]{8,64}\.tmp)?)$/.test(name)&&st.isFile()&&st.nlink===1,'UNSAFE_PATH');
   }
   return dir;
 }

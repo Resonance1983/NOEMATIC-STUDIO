@@ -14,7 +14,7 @@ interface OnboardingViewProps {
   hostDetectLoading: boolean;
   hostDetectError: string;
   onRefreshHosts: () => Promise<void>;
-  onToggleApi: (channel: 'primary' | 'privateBackup', enabled: boolean) => Promise<void>;
+  onToggleApi: (channel: 'primary' | 'privateBackup', enabled: boolean) => Promise<boolean>;
   onReload: () => Promise<void>;
   onExit: (dismissAutoOpen: boolean) => Promise<void>;
   onToast: (msg: string) => void;
@@ -136,10 +136,10 @@ export function OnboardingView({
 
       {/* CARD 1: 连接本机 AI 工具 */}
       <div className="qs-card stack-sm">
-        <div className="between" style={{ alignItems: 'flex-start' }}>
-          <div className="row-flex" style={{ gap: 11, alignItems: 'flex-start' }}>
+        <div className="between" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <div className="row-media top" style={{ gap: 11 }}>
             <span className={`qs-num ${card1Done ? 'done' : ''}`}>{card1Done ? '✓' : '1'}</span>
-            <div>
+            <div className="row-media-body">
               <strong style={{ fontSize: 15 }}>连接本机 AI 编程工具</strong>
               <div className="muted" style={{ marginTop: 2 }}>
                 自动识别本机安装状态与配置路径；只改 Studio 专属段，随时可一键卸载还原
@@ -187,18 +187,18 @@ export function OnboardingView({
                     key={h.host}
                     style={{ opacity: h.status === 'not_installed' ? 0.65 : 1 }}
                   >
-                    <div className="row-flex" style={{ gap: 10 }}>
+                    <div className="row-media">
                       <span
                         className={`dot ${
                           h.status === 'connected' ? '' : h.status === 'detected' ? 'warn' : 'muted'
                         }`}
                       />
-                      <div>
+                      <div className="row-media-body">
                         <div className="row-flex" style={{ gap: 8 }}>
                           <strong style={{ fontSize: 13 }}>{h.label}</strong>
                           <span className={`tag ${badgeCls}`}>{badgeText}</span>
                         </div>
-                        <div className="muted mono" style={{ fontSize: 11.5, marginTop: 2 }}>
+                        <div className="muted mono" style={{ fontSize: 11.5, marginTop: 2, wordBreak: 'break-all' }}>
                           {h.installed ? `${h.configPath} · ${h.entry}` : `未检测到安装目录 · ${h.entry}`}
                         </div>
                       </div>
@@ -244,10 +244,10 @@ export function OnboardingView({
 
       {/* CARD 2: 配置 AI 摘要助手 */}
       <div className="qs-card elev stack-sm">
-        <div className="between" style={{ alignItems: 'flex-start' }}>
-          <div className="row-flex" style={{ gap: 11, alignItems: 'flex-start' }}>
+        <div className="between" style={{ alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          <div className="row-media top" style={{ gap: 11 }}>
             <span className={`qs-num ${card2Done ? 'done' : ''}`}>{card2Done ? '✓' : '2'}</span>
-            <div>
+            <div className="row-media-body">
               <div className="row-flex" style={{ gap: 8 }}>
                 <strong style={{ fontSize: 15 }}>配置 AI 摘要助手（可选）</strong>
                 {primaryActive && <span className="tag ok">已启用</span>}
@@ -257,7 +257,7 @@ export function OnboardingView({
               </div>
             </div>
           </div>
-          <div className="row-flex" style={{ gap: 8 }}>
+          <div className="row-flex" style={{ gap: 8, flexShrink: 0, flexWrap: 'nowrap' }}>
             <span className="muted">{primaryActive ? '已启用' : '未启用'}</span>
             <button
               type="button"
@@ -297,8 +297,27 @@ export function OnboardingView({
       {connectTarget && (
         <Modal
           title={`${connectTarget.label} · 托管配置预览`}
-          hideFooter
           onClose={() => setConnectTarget(null)}
+          footer={
+            <div className="between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleConnectPreview()}>
+                重新预览
+              </button>
+              <div className="row-flex" style={{ gap: 8 }}>
+                <button type="button" className="btn btn-sm btn-quiet" onClick={() => setConnectTarget(null)}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy || connectPreview?.state !== 'previewed' || !connectPreview.previewId}
+                  onClick={() => void handleConnectApply()}
+                >
+                  {connectUninstall ? '确认卸载' : '确认连接'}
+                </button>
+              </div>
+            </div>
+          }
         >
           <div className="stack-sm">
             <div className="seg" style={{ width: 'fit-content' }}>
@@ -357,8 +376,10 @@ export function OnboardingView({
                 </div>
                 {(connectPreview.diff ?? []).map((item, idx) => (
                   <div className="group-row" key={idx} style={{ alignItems: 'flex-start' }}>
-                    <div>
-                      <div className="mono" style={{ fontSize: 11.5 }}>{item.path}</div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="mono" style={{ fontSize: 11.5, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
+                        {item.path}
+                      </div>
                       <div className="muted">
                         {item.action}
                         {item.section ? ` · ${item.section}` : ''}
@@ -369,24 +390,6 @@ export function OnboardingView({
                 ))}
               </div>
             )}
-            <div className="between" style={{ marginTop: 6 }}>
-              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleConnectPreview()}>
-                重新预览
-              </button>
-              <div className="row-flex" style={{ gap: 8 }}>
-                <button type="button" className="btn btn-sm btn-quiet" onClick={() => setConnectTarget(null)}>
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={busy || connectPreview?.state !== 'previewed' || !connectPreview.previewId}
-                  onClick={() => void handleConnectApply()}
-                >
-                  {connectUninstall ? '确认卸载' : '确认连接'}
-                </button>
-              </div>
-            </div>
           </div>
         </Modal>
       )}

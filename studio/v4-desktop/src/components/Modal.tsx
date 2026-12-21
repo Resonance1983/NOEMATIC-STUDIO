@@ -7,6 +7,7 @@ interface ModalProps {
   confirmLabel?: string;
   infoOnly?: boolean;
   hideFooter?: boolean;
+  footer?: ReactNode;
   wide?: boolean;
   closeDisabled?: boolean;
   children: ReactNode;
@@ -19,6 +20,7 @@ export function Modal({
   confirmLabel = '保存',
   infoOnly = false,
   hideFooter = false,
+  footer,
   wide = false,
   closeDisabled = false,
   children,
@@ -36,8 +38,8 @@ export function Modal({
     // inside modal inputs never accidentally dismisses the dialog.
     <div className="modal-bg">
       <div className={`modal-box ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="between" style={{ marginBottom: 14 }}>
-          <strong style={{ fontSize: 15 }}>{title}</strong>
+        <div className="modal-head">
+          <strong style={{ fontSize: 15 }} title={title}>{title}</strong>
           <button
             type="button"
             className="btn btn-sm btn-quiet"
@@ -48,28 +50,34 @@ export function Modal({
             ✕
           </button>
         </div>
-        <div>{children}</div>
-        {!hideFooter && (
-          <div className="row-flex" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-            {!infoOnly && (
-              <button type="button" className="btn btn-sm" onClick={onClose}>
-                取消
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => {
-                if (infoOnly) {
-                  onClose();
-                } else if (onConfirm) {
-                  onConfirm();
-                }
-              }}
-            >
-              {infoOnly ? '关闭' : confirmLabel}
-            </button>
-          </div>
+        <div className="modal-body">{children}</div>
+        {footer ? (
+          <div className="modal-foot">{footer}</div>
+        ) : (
+          !hideFooter && (
+            <div className="modal-foot">
+              <div className="row-flex" style={{ justifyContent: 'flex-end' }}>
+                {!infoOnly && (
+                  <button type="button" className="btn btn-sm" onClick={onClose}>
+                    取消
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => {
+                    if (infoOnly) {
+                      onClose();
+                    } else if (onConfirm) {
+                      onConfirm();
+                    }
+                  }}
+                >
+                  {infoOnly ? '关闭' : confirmLabel}
+                </button>
+              </div>
+            </div>
+          )
         )}
       </div>
     </div>

@@ -23,8 +23,8 @@ export function redactText(text) {
     ['private_key',/-----BEGIN [^-]*PRIVATE KEY(?:-----[\s\S]*?(?:-----END [^-\r\n]*PRIVATE KEY-----|$))?/gi],
     ['credential',/(?<![A-Za-z0-9_])(?:password|api[_-]?key|(?:access[_-]?)?token|(?:client[_-]?)?secret|authorization)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|(?:Bearer\s+)?[^\s,;，。、；：)\]}'"<>]*)?/gi],
     ['bearer',/(?<![A-Za-z0-9_])Bearer\s+[^\s,;"'，。、；：)\]}]+/gi],
-    ['api_key',/sk-[a-zA-Z0-9_-]+/gi],
-    ['github_token',/gh[pousr]_[a-zA-Z0-9_]+/gi],
+    ['api_key',/(?<![A-Za-z0-9_])sk-[a-zA-Z0-9_-]{8,}/gi],
+    ['github_token',/(?<![A-Za-z0-9_])gh[pousr]_[a-zA-Z0-9_]{8,}/gi],
     ['aws_key',/AKIA[A-Z0-9]{16}/gi],
     ['email',/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi],
     ['user_path',/(["'])[A-Z]:\\Users\\[^\r\n"']+\1/gi],
@@ -266,7 +266,7 @@ function snippetTexts(record,host,file) {
   if(!Array.isArray(message.content)) return [];
   return message.content.filter(part=>['text','input_text'].includes(part?.type)).map(part=>part.text);
 }
-function safeSlice(value,maxLength) {
+export function safeSlice(value,maxLength) {
   let out=String(value??'').slice(0,maxLength);
   if(out.length>0) {
     const last=out.charCodeAt(out.length-1);
@@ -483,8 +483,8 @@ export function completeExtraction(db,job,data={}) {
   const clean=(value,maxLength)=>typeof value==='string'?safeText(readableText(value,maxLength).text):null;
   const extractorModel=clean(data?.extractorModel,80),snippetTurns=payload?.snippetTurns??[];
   const turnsFor=entry=>Number.isInteger(entry.snippetIndex)&&entry.snippetIndex>0?redactTurns(snippetTurns[entry.snippetIndex-1]):null;
-  const ratings=policy.perf?(data?.ratings??[]):[];
-  const preferences=policy.pref?(data?.preferences??[]):[];
+  const ratings=policy.perf&&payload.includeRatings!==false?(data?.ratings??[]):[];
+  const preferences=policy.pref&&payload.includePrefs!==false?(data?.preferences??[]):[];
   check(Array.isArray(ratings)&&ratings.length<=200,'INVALID_RATING');
   check(Array.isArray(preferences)&&preferences.length<=200,'INVALID_INPUT');
   const ratingsImported=addRatings(db,ratings.map(r=>{
@@ -508,12 +508,13 @@ export function completeExtraction(db,job,data={}) {
   updateCount(db,batchId,ratingsImported+preferencesPending);
   return {ratingsImported,preferencesPending};
 }
-export async function runExtractionBatch(db,{confirm=false,enqueueOnly=false,transport,...args}) {
+export async function runExtractionBatch(db,{confirm=false,enqueueOnly=false,transport,includePrefs=true,includeRatings=true,...args}) {
   confirmation(confirm);
+  check(typeof includePrefs==='boolean'&&typeof includeRatings==='boolean','INVALID_INPUT');
   const {policy,preview}=extractionPreview(db,args);
   const batchId=createBatch(db,2,preview.host,{projectId:policy.projectId,snippetCount:preview.snippetCount});
   const job={kind:'extract',projectId:policy.projectId,privacyClass:policy.privacyClass,batchId,
-    payload:{host:preview.host,snippets:preview.items.map(item=>item.text),snippetTurns:preview.items.map(item=>item.turns??null)}};
+    payload:{host:preview.host,includePrefs,includeRatings,snippets:preview.items.map(item=>item.text),snippetTurns:preview.items.map(item=>item.turns??null)}};
   try {
     let lastTransportError=null;
     const trackedTransport=transport&& (async (...params)=>{
@@ -541,8 +542,8 @@ export function quickCalibrate(db,{ratings=[],preferences=[],confirm=false}) {
     return {batchId,layer:3,ratingsAdded,preferencesAdded};
   });
 }
-export function listImportBatches(db) {
-  return db.prepare('SELECT * FROM import_batches ORDER BY created_at DESC,id DESC').all().map(row=>({id:row.id,layer:row.layer,host:row.host,
+export function listImportBatches(db,{limit=-1}={}) {
+  return db.prepare('SELECT * FROM import_batches ORDER BY created_at DESC,id DESC LIMIT ?').all(limit).map(row=>({id:row.id,layer:row.layer,host:row.host,
     scope:JSON.parse(row.scope_json),itemCount:row.item_count,status:row.status,createdAt:row.created_at,revertedAt:row.reverted_at}));
 }
 export function revertImportBatch(db,{batchId,confirm=false}) {
@@ -570,6 +571,7 @@ export function resetStudioData(db,{confirm=false}={}) {
     const removedPreferences=db.prepare('DELETE FROM preferences').run().changes;
     const removedUsage=db.prepare('DELETE FROM usage_entries').run().changes;
     const removedBatches=db.prepare('DELETE FROM import_batches').run().changes;
+    db.exec("DELETE FROM receipts WHERE scope IN ('rating','ratings.revoke','preferences.decide')");
     return {reset:true,removedRatings,removedPreferences,removedUsage,removedBatches,removedQueue};
   });
 }

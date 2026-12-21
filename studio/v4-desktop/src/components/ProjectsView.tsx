@@ -15,12 +15,12 @@ interface ProjectsViewProps {
   snapshot: WorkspaceSnapshot;
   activeProjectId: string;
   onSelectProject: (id: string) => void;
-  onBindProject: (projectRoot: string, name?: string) => Promise<void>;
+  onBindProject: (projectRoot: string, name?: string) => Promise<boolean>;
   onOpenDocs: (projectRoot: string) => Promise<void>;
   onCopyResume: (project: ProjectView) => Promise<void>;
-  onSetPrivacy: (project: ProjectView, patch: { privacyMode?: PrivacyMode; collectPerf?: boolean; collectPref?: boolean }) => Promise<void>;
-  onSetTeam: (project: ProjectView, patch: { teamMode?: 'auto' | 'locked'; lockedRoles?: Record<string, string> }) => Promise<void>;
-  onSaveHandoff: (project: ProjectView, payload: { goal: string; done: string; openItems: string; nextStep: string }) => Promise<void>;
+  onSetPrivacy: (project: ProjectView, patch: { privacyMode?: PrivacyMode; collectPerf?: boolean; collectPref?: boolean }) => Promise<boolean>;
+  onSetTeam: (project: ProjectView, patch: { teamMode?: 'auto' | 'locked'; lockedRoles?: Record<string, string> }) => Promise<boolean>;
+  onSaveHandoff: (project: ProjectView, payload: { goal: string; done: string; openItems: string; nextStep: string }) => Promise<boolean>;
 }
 
 export function ProjectsView({
@@ -102,18 +102,18 @@ export function ProjectsView({
       {project ? (
         <div className="stack">
           <div>
-            <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap' }}>
-              <div>
+            <div className="between" style={{ marginBottom: 14, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+              <div style={{ flex: '1 1 280px', minWidth: 0 }}>
                 <div className="row-flex" style={{ gap: 10 }}>
                   <h2 className="page-title">{project.name}</h2>
                   <span className="tag">{project.stage || '已绑定'}</span>
                   {project.gitChanged && <span className="tag warn">有未同步改动</span>}
                 </div>
-                <div className="muted mono selectable" style={{ marginTop: 3 }}>
+                <div className="muted mono selectable" style={{ marginTop: 3, overflowWrap: 'anywhere' }}>
                   {project.rootPath}
                 </div>
               </div>
-              <div className="row-flex">
+              <div className="row-flex" style={{ flexShrink: 0 }}>
                 <button
                   type="button"
                   className="btn btn-sm"
@@ -133,13 +133,13 @@ export function ProjectsView({
             </div>
 
             <div className="focus-card">
-              <div className="between">
+              <div className="between" style={{ flexWrap: 'wrap', gap: 8 }}>
                 <span className="eyebrow" style={{ margin: 0 }}>当前交接状态</span>
-                <div className="row-flex" style={{ gap: 8 }}>
+                <div className="row-flex" style={{ gap: 8, minWidth: 0, maxWidth: '100%' }}>
                   {project.handoffs.length > 0 && (
                     <select
                       className="select"
-                      style={{ width: 'auto', padding: '3px 8px', fontSize: 12 }}
+                      style={{ width: 'auto', maxWidth: '100%', padding: '3px 8px', fontSize: 12 }}
                       value={Math.min(handoffIndex, project.handoffs.length - 1)}
                       onChange={(e) => setHandoffIndex(Number(e.target.value))}
                     >
@@ -244,25 +244,31 @@ export function ProjectsView({
                 const detailTitle = r.breakdown
                   .map((b) => `${b.model}${b.labels.length ? `（${b.labels.join(' / ')}）` : ''}`)
                   .join(' / ');
-                const lockedId = project.lockedRoles[r.role] ?? r.breakdown[0]?.model ?? '';
+                const rawLock = project.lockedRoles[r.role];
+                const lockedId = typeof rawLock === 'string' ? rawLock : '';
 
                 return (
                   <div className="group-row" key={r.role}>
-                    <div style={{ minWidth: 110 }} className="row-flex">
+                    <div style={{ minWidth: 96, flexShrink: 0 }} className="row-flex">
                       <strong style={{ fontSize: 13 }}>{ROLE_TITLES[r.role] ?? r.role}</strong>
                     </div>
-                    <div style={{ flex: 1 }} title={detailTitle}>
+                    <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }} title={detailTitle}>
                       {project.teamMode === 'locked' && snapshot.models.length > 0 ? (
                         <select
                           className="select"
                           style={{ maxWidth: 240, padding: '4px 8px', fontSize: 12.5 }}
                           value={lockedId}
-                          onChange={(e) =>
-                            onSetTeam(project, {
-                              lockedRoles: { ...project.lockedRoles, [r.role]: e.target.value },
-                            })
-                          }
+                          onChange={(e) => {
+                            const next = { ...project.lockedRoles };
+                            if (e.target.value) next[r.role] = e.target.value;
+                            else delete next[r.role];
+                            void onSetTeam(project, { lockedRoles: next });
+                          }}
                         >
+                          <option value="">未锁定（按推荐）</option>
+                          {lockedId && !snapshot.models.some((m) => m.id === lockedId) && (
+                            <option value={lockedId}>{lockedId}</option>
+                          )}
                           {snapshot.models.map((m) => (
                             <option key={m.id} value={m.id}>
                               {m.name} · {m.host}
@@ -276,7 +282,7 @@ export function ProjectsView({
                         </>
                       )}
                     </div>
-                    <span className="muted num">
+                    <span className="muted num" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
                       {r.multi ? `已记录 ${r.count} 个子Agent` : '已记录'}
                     </span>
                   </div>
@@ -295,10 +301,10 @@ export function ProjectsView({
                 const sub = c.cli ? `外部 CLI · ${c.cli}` : c.note ? c.note.slice(0, 36) : '来自 contract.json';
                 return (
                   <div className="group-row" key={`contract-${roleKey}`}>
-                    <div style={{ minWidth: 110 }} className="row-flex">
+                    <div style={{ minWidth: 96, flexShrink: 0 }} className="row-flex">
                       <strong style={{ fontSize: 13 }}>{ROLE_TITLES[roleKey] ?? roleKey}</strong>
                     </div>
-                    <div style={{ flex: 1 }}>
+                    <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                       <span style={{ fontWeight: 600 }}>{label}</span>{' '}
                       <span className="muted">· {sub}</span>
                     </div>
@@ -309,14 +315,15 @@ export function ProjectsView({
 
               {showUnrecorded &&
                 unrecordedRoles.map((roleKey) => {
-                  const lockedId = project.lockedRoles[roleKey] ?? '';
+                  const rawLock = project.lockedRoles[roleKey];
+                  const lockedId = typeof rawLock === 'string' ? rawLock : '';
                   return (
                     <div className="group-row" key={roleKey} style={{ opacity: 0.68 }}>
-                      <div style={{ minWidth: 110 }} className="row-flex">
+                      <div style={{ minWidth: 96, flexShrink: 0 }} className="row-flex">
                         <strong style={{ fontSize: 13 }}>{ROLE_TITLES[roleKey] ?? roleKey}</strong>
                         <span className="tag">未记录</span>
                       </div>
-                      <div style={{ flex: 1 }}>
+                      <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
                         {project.teamMode === 'locked' && snapshot.models.length > 0 ? (
                           <select
                             className="select"
@@ -326,10 +333,13 @@ export function ProjectsView({
                               const next = { ...project.lockedRoles };
                               if (e.target.value) next[roleKey] = e.target.value;
                               else delete next[roleKey];
-                              onSetTeam(project, { lockedRoles: next });
+                              void onSetTeam(project, { lockedRoles: next });
                             }}
                           >
                             <option value="">未锁定（按推荐）</option>
+                            {lockedId && !snapshot.models.some((m) => m.id === lockedId) && (
+                              <option value={lockedId}>{lockedId}</option>
+                            )}
                             {snapshot.models.map((m) => (
                               <option key={m.id} value={m.id}>
                                 {m.name} · {m.host}
@@ -340,7 +350,7 @@ export function ProjectsView({
                           <span className="muted">暂无执行记录</span>
                         )}
                       </div>
-                      <span className="muted">按需分配</span>
+                      <span className="muted" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>按需分配</span>
                     </div>
                   );
                 })}
@@ -424,13 +434,13 @@ export function ProjectsView({
           onClose={() => setHandoffOpen(false)}
           onConfirm={async () => {
             if (!hGoal.trim()) return;
-            await onSaveHandoff(project, {
+            const ok = await onSaveHandoff(project, {
               goal: hGoal.trim(),
               done: hDone.trim(),
               openItems: hOpen.trim(),
               nextStep: hNext.trim(),
             });
-            setHandoffOpen(false);
+            if (ok) setHandoffOpen(false);
           }}
         >
           <div className="field">
@@ -480,9 +490,11 @@ export function ProjectsView({
           onConfirm={async () => {
             const trimmed = newPath.trim();
             if (!trimmed) return;
-            await onBindProject(trimmed, newName.trim() || undefined);
-            setAddOpen(false);
-            setNewName('');
+            if (await onBindProject(trimmed, newName.trim() || undefined)) {
+              setAddOpen(false);
+              setNewPath('');
+              setNewName('');
+            }
           }}
         >
           <div className="field">

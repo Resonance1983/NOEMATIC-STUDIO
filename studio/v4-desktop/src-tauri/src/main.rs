@@ -368,6 +368,11 @@ impl DaemonBridge {
     fn rpc(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let timeout = match method {
             "coldstart.run_extract" => Duration::from_secs(75),
+            "arbiter.drain" if params["liveExtract"] == true => {
+                // Each queued job may need both 34-second channel attempts.
+                let limit = params["limit"].as_u64().unwrap_or(500).clamp(1, 500);
+                Duration::from_secs(75 * limit)
+            }
             "coldstart.preview_usage" | "coldstart.import_usage" | "coldstart.preview_local_snippets" => Duration::from_secs(30),
             "apis.test" | "quotas.refresh" => Duration::from_secs(25),
             _ => Duration::from_secs(15),
@@ -385,6 +390,7 @@ impl DaemonBridge {
         if self.requests.as_ref().ok_or("DAEMON_STOPPED")?.send((frame, tx)).is_err() {
             self.requests.take();
             let _ = self.child.kill();
+            self.job.take();
             return Err(self.diagnostic("IPC_WRITE_FAILED".into()));
         }
         let response = match rx.recv_timeout(timeout) {
@@ -392,12 +398,14 @@ impl DaemonBridge {
             other => {
                 self.requests.take();
                 let _ = self.child.kill();
+                self.job.take();
                 return Err(self.diagnostic(match other { Ok(Err(error)) => error, _ => "IPC_TIMEOUT".into() }));
             }
         };
         if response["protocolVersion"] != 1 || response["requestId"] != id {
             self.requests.take();
             let _ = self.child.kill();
+            self.job.take();
             return Err("IPC_REPLY_MISMATCH".into());
         }
         if response["ok"] == true { return Ok(response["result"].clone()); }
@@ -435,13 +443,12 @@ impl AppState {
         if daemon.requests.is_none() && daemon.stopped.is_none() && !self.check {
             let _ = daemon.child.wait();
             daemon.job.take();
-            if let Ok(restarted) = DaemonBridge::start() {
-                *daemon = restarted;
-            }
+            *daemon = DaemonBridge::start()?;
         }
         daemon.rpc(method, params)
     }
     fn shutdown(&self) -> bool { self.daemon.lock().map(|mut daemon| daemon.shutdown()).unwrap_or(false) }
+    fn try_shutdown(&self) -> bool { self.daemon.try_lock().map(|mut daemon| daemon.shutdown()).unwrap_or(false) }
 }
 
 #[tauri::command]
@@ -500,7 +507,7 @@ fn perform_window_action(app: &AppHandle, state: &AppState, action: &str) -> Res
         }
         "hide_tray" => window(app, "tray")?.hide().map_err(|_| "WINDOW_HIDE_FAILED".into()),
         "quit" if !state.check => {
-            state.shutdown();
+            state.try_shutdown();
             app.exit(0);
             Ok(())
         }
@@ -575,6 +582,7 @@ fn set_window_theme(app: AppHandle, theme: String) -> Result<String, String> {
             }
         }
     }
+    let _ = app.emit("studio:theme-changed", json!({ "appearance": theme, "resolved": resolved }));
     Ok(resolved.to_string())
 }
 #[tauri::command]
@@ -611,9 +619,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let state = AppState { daemon: Mutex::new(daemon), check, home, instance };
     let app = tauri::Builder::default().manage(state).setup(move |app| {
-        let dark = windows_prefers_dark();
-        let theme = if dark { Theme::Dark } else { Theme::Light };
-        let background = if dark { Color(15, 18, 24, 255) } else { Color(249, 250, 252, 255) };
+        let dark = true;
+        let theme = Theme::Dark;
+        let background = Color(15, 18, 24, 255);
         let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html?view=main".into()))
             .title("NOEMATIC STUDIO").inner_size(1240., 820.).min_inner_size(980., 680.)
             .theme(Some(theme)).background_color(background)
@@ -671,7 +679,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let tauri::RunEvent::Exit = event {
             let state = app.state::<AppState>();
             if let Some(instance) = &state.instance { instance.stop(); }
-            state.shutdown();
+            state.try_shutdown();
         }
     });
     Ok(())

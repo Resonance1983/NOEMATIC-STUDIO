@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { studioRpc } from '../lib/rpc';
 import type { ApiEndpointMeta, ApiTestResult } from '../lib/types';
 
@@ -104,10 +104,31 @@ export function ApiConfigForm({
         }
       : null,
   );
+  const dirtyRef = useRef(false);
+  const lastSyncedTestAtRef = useRef<string | null>(initial.lastTestedAt ?? null);
 
   useEffect(() => {
-    // Keep last test status synced when snapshot refreshes externally
-    if (initial.lastTestOk !== null && initial.lastTestMessage && !testResult) {
+    if (!dirtyRef.current && initial.endpoint) {
+      const nextPresetId = detectPresetId(initial);
+      const nextPreset = PROVIDER_PRESETS.find((p) => p.id === nextPresetId) ?? PROVIDER_PRESETS[0];
+      setPresetId(nextPresetId);
+      setProvider(initial.provider && initial.provider !== '未配置' ? initial.provider : nextPreset.label);
+      setEndpoint(initial.endpoint || nextPreset.endpoint);
+      setModel(initial.model || nextPreset.models[0] || '');
+      setCustomModelMode(
+        nextPresetId === 'custom' || Boolean(initial.model && !nextPreset.models.includes(initial.model)),
+      );
+    }
+  }, [initial.endpoint, initial.model, initial.provider]);
+
+  useEffect(() => {
+    if (
+      initial.lastTestedAt &&
+      initial.lastTestedAt !== lastSyncedTestAtRef.current &&
+      initial.lastTestOk !== null &&
+      initial.lastTestMessage
+    ) {
+      lastSyncedTestAtRef.current = initial.lastTestedAt;
       setTestResult({
         ok: initial.lastTestOk,
         statusCode: null,
@@ -116,12 +137,13 @@ export function ApiConfigForm({
         matchedModel: initial.model || null,
       });
     }
-  }, [initial.lastLatencyMs, initial.lastTestMessage, initial.lastTestOk, initial.model, testResult]);
+  }, [initial.lastTestedAt, initial.lastLatencyMs, initial.lastTestMessage, initial.lastTestOk, initial.model]);
 
   const currentPreset = PROVIDER_PRESETS.find((p) => p.id === presetId) ?? PROVIDER_PRESETS[0];
   const modelOptions = liveModels.length > 0 ? liveModels : currentPreset.models;
 
   const handlePresetChange = (nextId: string) => {
+    dirtyRef.current = true;
     setPresetId(nextId);
     setLiveModels([]);
     const p = PROVIDER_PRESETS.find((x) => x.id === nextId);
@@ -263,7 +285,7 @@ export function ApiConfigForm({
 
   return (
     <div className="stack-sm">
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
         <div className="field" style={{ marginBottom: 0 }}>
           <label>服务商</label>
           <select
@@ -298,6 +320,7 @@ export function ApiConfigForm({
               className="select mono"
               value={model}
               onChange={(e) => {
+                dirtyRef.current = true;
                 setModel(e.target.value);
                 setTestResult(null);
               }}
@@ -313,6 +336,7 @@ export function ApiConfigForm({
               className="input mono"
               value={model}
               onChange={(e) => {
+                dirtyRef.current = true;
                 setModel(e.target.value);
                 setTestResult(null);
               }}
@@ -322,13 +346,14 @@ export function ApiConfigForm({
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr 1fr' : '1fr', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: compact ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)', gap: 10 }}>
         <div className="field" style={{ marginBottom: 0 }}>
           <label>接口地址</label>
           <input
             className="input mono"
             value={endpoint}
             onChange={(e) => {
+              dirtyRef.current = true;
               setEndpoint(e.target.value);
               setTestResult(null);
             }}
@@ -402,7 +427,7 @@ export function ApiConfigForm({
         </div>
       )}
 
-      <div className="between" style={{ marginTop: 4 }}>
+      <div className="between" style={{ marginTop: 4, flexWrap: 'wrap' }}>
         <button
           type="button"
           className="btn btn-sm"

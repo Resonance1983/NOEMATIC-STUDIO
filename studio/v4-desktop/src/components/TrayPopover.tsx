@@ -54,7 +54,7 @@ export function TrayPopover({
         </div>
       </div>
 
-      <div className="tray-sec stack-sm" style={{ flex: 1, overflowY: 'auto' }}>
+      <div className="tray-sec stack-sm" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {connectedHosts.length ? (
           connectedHosts.map((h) => {
             const hasVal = typeof h.left5h === 'number';
@@ -67,16 +67,24 @@ export function TrayPopover({
                 : `5h · ${h.reset5h || '实时窗口'}`;
             return (
               <div key={h.host}>
-                <div className="between" style={{ marginBottom: 4 }}>
-                  <div className="row-flex" style={{ gap: 6 }}>
+                <div className="between" style={{ marginBottom: 4, gap: 8 }}>
+                  <div className="row-media" style={{ gap: 6 }}>
                     <span className={`dot ${!hasVal && h.billingKind !== 'payg' ? 'muted' : warn ? 'warn' : ''}`} />
-                    <strong style={{ fontSize: 12.5 }}>{h.host}</strong>
-                    <span className="muted">{subtitle}</span>
+                    <strong style={{ fontSize: 12.5, whiteSpace: 'nowrap', flexShrink: 0 }}>{h.host}</strong>
+                    <span
+                      className="muted"
+                      style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}
+                      title={subtitle}
+                    >
+                      {subtitle}
+                    </span>
                   </div>
                   <strong
                     className="num"
                     style={{
                       fontSize: 12.5,
+                      flexShrink: 0,
+                      whiteSpace: 'nowrap',
                       color: !hasVal ? 'var(--ink-3)' : warn ? 'var(--amber)' : 'var(--ink)',
                     }}
                   >
@@ -121,7 +129,17 @@ export function TrayPopover({
                 复制接续口令
               </button>
             </div>
-            <div style={{ fontSize: 12.5, color: 'var(--ink-2)' }}>
+            <div
+              style={{
+                fontSize: 12.5,
+                color: 'var(--ink-2)',
+                display: '-webkit-box',
+                WebkitLineClamp: 3,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                overflowWrap: 'anywhere',
+              }}
+            >
               {latestHandoff
                 ? `v${latestHandoff.version} · ${latestHandoff.nextStep || latestHandoff.goal}`
                 : '尚无交接记录 · 显式调用 /noematic-studio 开始'}
@@ -145,7 +163,7 @@ export function TrayPopover({
       {snapshot.preferences.pending.length > 0 && (
         <button
           type="button"
-          className="tray-sec between"
+          className="tray-sec tray-alert between"
           style={{
             width: '100%',
             background: 'var(--amber-soft)',

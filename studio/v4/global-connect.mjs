@@ -13,7 +13,7 @@ function read(file) {
   const st=fs.lstatSync(file,{throwIfNoEntry:false});
   if(!st) return null;
   check(st.isFile()&&st.nlink===1&&st.size<=2*1024*1024,'UNSAFE_PATH');
-  return fs.readFileSync(file,'utf8');
+  return fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'');
 }
 function hash(value) {return value===null?null:sha(value);}
 function configError() {check(false,'CONFIG_CONFLICT');}

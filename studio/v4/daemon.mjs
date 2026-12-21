@@ -8,7 +8,7 @@ import {bindProject,readContract,requireBoundProject,setProjectPrivacy} from './
 import {getGuards,setGuards} from './guards.mjs';
 import {applyConnection,previewConnection,uninstallConnection,detectHostEnvironment,detectAllHosts} from './global-connect.mjs';
 import {clearApiKey,createLiveExtractorTransport,getApiKey,getSecretStatus,setApiKey,testApiEndpoint,validateApiEndpoint} from './secrets.mjs';
-import {computeModelScore,modelScores,recommendTeam,recordRatingEvent,revokeRatingEvent,roles,summarizeProjectRoles,syncAuthoritySources,ratingVerdicts,resolveRatingVerdict,resolveEffectiveScore} from './scoring.mjs';
+import {displayHostName,computeModelScore,modelScores,recommendTeam,recordRatingEvent,revokeRatingEvent,roles,summarizeProjectRoles,syncAuthoritySources,ratingVerdicts,resolveRatingVerdict,resolveEffectiveScore} from './scoring.mjs';
 import {decidePreference,listPreferences,MAX_MESSAGE,resume,saveHandoff,serveLines} from './mcp.mjs';
 import {refreshConnectedQuotas} from './quotas.mjs';
 import {arbiterStatus,enqueueJob,drainQueue,purgeQueue} from './arbiter.mjs';
@@ -157,7 +157,7 @@ async function testApi(db,args,fetchFn) {
   const result=await testApiEndpoint({provider,endpoint,model,apiKey},{fetchFn});
   transaction(db,()=>{
     const apis=apiSettings(db);
-    if((apis[channel].endpoint.trim()&&validateEndpoint(apis[channel].endpoint)===endpoint)||args.saveResult!==false) {
+    if(args.saveResult!==false&&apis[channel].endpoint.trim()&&validateEndpoint(apis[channel].endpoint)===endpoint) {
       apis[channel]={...apis[channel],lastTestedAt:now(),lastTestOk:result.ok,lastTestMessage:result.message,lastLatencyMs:result.latencyMs};
       setSetting(db,'apis',apis);
     }
@@ -187,7 +187,7 @@ function addDimension(db,{name,sources=[]}) {
     return dimension(db.prepare('SELECT * FROM dimensions WHERE id=?').get(id));
   });
 }
-function projectView(db,p) {
+function projectView(db,p,{handoffLimit=-1}={}) {
   let gitChanged=false;
   try {if(fs.existsSync(path.join(p.root_path,'.git'))) gitChanged=resume(db,{projectRoot:p.root_path}).gitChanged;} catch { /* missing or changed binding */ }
   let contract={};
@@ -199,7 +199,7 @@ function projectView(db,p) {
   return {
     id:p.id,name:p.name,rootPath:p.root_path,privacyMode:p.privacy_mode,collectPerf:!!p.collect_perf,collectPref:!!p.collect_pref,
     savedPerf:!!p.saved_perf,savedPref:!!p.saved_pref,teamMode:p.team_mode,lockedRoles:JSON.parse(p.locked_roles_json),stage:p.stage,lane:p.lane,gitChanged,
-    handoffs:db.prepare('SELECT id,version,from_host,goal,architecture,done,open_items,next_step,created_at FROM handoffs WHERE project_id=? ORDER BY version DESC').all(p.id).map(camel),
+    handoffs:db.prepare('SELECT id,version,from_host,goal,architecture,done,open_items,next_step,created_at FROM handoffs WHERE project_id=? ORDER BY version DESC LIMIT ?').all(p.id,handoffLimit).map(camel),
     roles:desktopRoles(db,p.id),contractRoles
   };
 }
@@ -222,6 +222,7 @@ function updateTeam(db,args) {
     check(object(locks),'INVALID_LOCKED_ROLES');
     for(const [role,lock] of Object.entries(locks)) {
       check(roles.includes(role),'INVALID_ROLE');
+      if(lock===null) continue;
       if(typeof lock==='string') safeText(lock);
       else {
         check(object(lock),'INVALID_LOCKED_ROLES');
@@ -354,29 +355,29 @@ function workspaceSnapshot(db) {
       const rawId=/^([A-Za-z0-9][A-Za-z0-9._:-]{0,79})\s*·/.exec(row.label)?.[1];
       const {modelId:id}=normalizeModelRef(rawId);
       if(!id) continue;
-      const stats=observed.get(id)??{count:0,totalTokens:0,totalTurns:0,host:null};
+      const stats=observed.get(id)??{count:0,totalTokens:0,totalTurns:0,turnTokens:0,host:null};
       stats.count++;
       stats.totalTokens+=row.tokens??0;
-      stats.totalTurns+=Number(row.label.match(/\((\d+)\s*轮\)/)?.[1]??0);
+      const turns=row.label.match(/\((\d+)\s*轮\)/);
+      if(turns) {stats.totalTurns+=Number(turns[1]);stats.turnTokens+=row.tokens??0;}
       stats.host ||= row.host;
       observed.set(id,stats);
     }
-    const modelIds=new Set(db.prepare('SELECT model_id FROM rating_events UNION SELECT model_id FROM auth_scores UNION SELECT actual_model FROM role_runs WHERE actual_model IS NOT NULL').all().map(row=>row.model_id).filter(id=>id!==null));
+    const modelIds=new Set(db.prepare('SELECT model_id FROM rating_events WHERE revoked=0 UNION SELECT model_id FROM auth_scores UNION SELECT actual_model FROM role_runs WHERE actual_model IS NOT NULL').all().map(row=>row.model_id).filter(id=>id!==null));
     for(const id of observed.keys()) modelIds.add(id);
-    const hostNames={codex:'Codex',antigravity:'Antigravity',claude:'Claude Code'};
     const models=[...modelIds].sort().map(id=>{
-      const {count,totalTokens,totalTurns,host:usageHost}=observed.get(id)??{count:0,totalTokens:0,totalTurns:0,host:null};
-      const host=db.prepare(`SELECT host FROM (SELECT host,created_at AS at FROM rating_events WHERE model_id=? UNION ALL SELECT host,created_at AS at FROM role_runs WHERE actual_model=?) WHERE host IS NOT NULL AND host<>'' ORDER BY at DESC LIMIT 1`).get(id,id)?.host??(Object.hasOwn(hostNames,usageHost)?hostNames[usageHost]:usageHost??'Unknown');
+      const {count,totalTokens,totalTurns,turnTokens,host:usageHost}=observed.get(id)??{count:0,totalTokens:0,totalTurns:0,turnTokens:0,host:null};
+      const host=displayHostName(db.prepare(`SELECT host FROM (SELECT host,created_at AS at FROM rating_events WHERE model_id=? AND revoked=0 UNION ALL SELECT host,created_at AS at FROM role_runs WHERE actual_model=?) WHERE host IS NOT NULL AND host<>'' ORDER BY at DESC LIMIT 1`).get(id,id)?.host??usageHost??'Unknown');
       const authScores=Object.fromEntries(db.prepare('SELECT source_id,score,verified,raw_metric,unit FROM auth_scores WHERE model_id=?').all(id).map(({source_id,...row})=>[source_id,{...camel(row),verified:!!row.verified}]));
       const overall=computeModelScore(db,id,'all');
       const byDim=Object.fromEntries(dimensions.map(d=>[d.id,computeModelScore(db,id,d.id)]));
       const ratings=db.prepare(`SELECT r.id,r.event_id,r.dim_id,r.score,e.effort,r.split_weight,r.confidence,e.origin,e.recent_eligible,e.observed_at,e.project_id,r.reason,e.summary FROM model_ratings r JOIN rating_events e ON e.event_id=r.event_id WHERE e.model_id=? AND e.revoked=0 AND r.revoked=0 ORDER BY e.observed_at DESC,e.created_at DESC,r.id`).all(id).map(({summary,...row})=>{
         const provenance=parseProvenance(summary),rating={...row,summary};
-        const authorityScore=byDim[row.dim_id]?byDim[row.dim_id].buckets.authority.score:overall.buckets.authority.score;
+        const authorityScore=byDim[row.dim_id]?.buckets.authority.score??null;
         return {...camel(row),...provenance,verdict:provenance.verdict??resolveRatingVerdict(rating),
           effectiveScore:resolveEffectiveScore(rating,authorityScore),recentEligible:!!row.recent_eligible};
       });
-      const usageStats={count,totalTokens,totalTurns,avgTokensPerSession:count>0?Math.round(totalTokens/count):null,avgTokensPerTurn:totalTurns>0?Math.round(totalTokens/totalTurns):null};
+      const usageStats={count,totalTokens,totalTurns,avgTokensPerSession:count>0?Math.round(totalTokens/count):null,avgTokensPerTurn:totalTurns>0?Math.round(turnTokens/totalTurns):null};
       const valueScore=byDim.speed?.total??null;
       const efficiency={avgTokensPerSession:usageStats.avgTokensPerSession,avgTokensPerTurn:usageStats.avgTokensPerTurn,
         passRate:ratings.length?Math.round(1000*ratings.filter(r=>r.verdict?['praise','smooth','minor_fix'].includes(r.verdict):r.score>=75).length/ratings.length)/1000:null,
@@ -384,9 +385,9 @@ function workspaceSnapshot(db) {
         tier:valueScore===null?null:valueScore>=90?'high':valueScore>=82?'balanced':'heavy'};
       return {id,name:id,host,usageStats,authScores,overall,byDim,ratings,efficiency};
     });
-    const result={projects:db.prepare('SELECT * FROM projects WHERE root_path IS NOT NULL ORDER BY name,id').all().map(p=>projectView(db,p)),dimensions,
+    const result={projects:db.prepare('SELECT * FROM projects WHERE root_path IS NOT NULL ORDER BY name,id').all().map(p=>projectView(db,p,{handoffLimit:20})),dimensions,
       authSources:db.prepare('SELECT * FROM auth_sources ORDER BY id').all().map(row=>authSource(db,row)),models,preferences:preferences(db),quotas:quotas(db),usage:usage(db,{limit:200}),guards:guardView(db),settings:settings(db),
-      arbiter:arbiterStatus(db),importBatches:listImportBatches(db),
+      arbiter:arbiterStatus(db),importBatches:listImportBatches(db,{limit:50}),
       diagnostics:{protocolVersion:1,schemaVersion:db.prepare('PRAGMA user_version').get().user_version,dbPath:path.join(homes.get(db),'studio-v4.sqlite'),pid:process.pid,nodeVersion:process.version}};
     // Preserve complete turns for the newest evidence within the stdio response budget.
     const evidence=[...models.flatMap(model=>model.ratings),...result.preferences.pending,...result.preferences.history];
@@ -419,7 +420,7 @@ function workspaceSnapshot(db) {
     }
     db.exec('COMMIT');
     return result;
-  } catch(error) {db.exec('ROLLBACK');throw error;}
+  } catch(error) {if(db.isTransaction) db.exec('ROLLBACK');throw error;}
 }
 function syncConnectionQuota(db,result) {
   const host={antigravity:'Antigravity',codex:'Codex',claude:'Claude Code'}[result.host];
@@ -438,7 +439,10 @@ export function createDispatcher(db,{fetchFn=globalThis.fetch}={}) {
       case 'workspace.snapshot': return workspaceSnapshot(db);
       case 'arbiter.status': return arbiterStatus(db);
       case 'arbiter.enqueue': return enqueueJob(db,args);
-      case 'arbiter.drain': return drainQueue(db,{limit:args.limit});
+      case 'arbiter.drain': {
+        const useLive=args.liveExtract===true&&process.env.STUDIO_OFFLINE_ONLY!=='1';
+        return drainQueue(db,{limit:args.limit,transport:useLive?createLiveExtractorTransport(db,{fetchFn}):undefined,allowInitialEndpoint:useLive});
+      }
       case 'arbiter.purge': return purgeQueue(db,args);
       case 'coldstart.preview_usage': return previewUsageImport(db,args);
       case 'coldstart.import_usage': return importUsageBatch(db,args);
@@ -524,6 +528,14 @@ function acquireInstance(db) {
   try {
     lock=new DatabaseSync(path.join(homes.get(db),'schema.lock'));
     lock.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=0; PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE');
+    for(const name of fs.readdirSync(homes.get(db))) {
+      if(!/^secrets\.dpapi\.[0-9a-f-]{8,64}\.tmp$/.test(name)) continue;
+      const file=path.join(homes.get(db),name);
+      const st=fs.lstatSync(file,{throwIfNoEntry:false});
+      if(st?.isFile()&&st.nlink===1&&Date.now()-st.mtimeMs>5000) {
+        try {fs.unlinkSync(file);} catch(error) {if(error.code!=='ENOENT') throw error;}
+      }
+    }
     return ()=>lock.close();
   } catch(error) {
     lock?.close();
@@ -559,7 +571,7 @@ export async function runDaemon(homeDir) {
         reply={protocolVersion:1,requestId,ok:false,error:{code:error.studioCode??'STUDIO_ERROR'}};
       }
       const output=JSON.stringify(reply,(_,v)=>typeof v==='string'&&!v.isWellFormed()?v.toWellFormed():v);
-      process.stdout.write((Buffer.byteLength(output)<=MAX_MESSAGE?output:JSON.stringify({protocolVersion:1,requestId,ok:false,error:{code:'MESSAGE_TOO_LARGE'}}))+'\n');
+      process.stdout.write((Buffer.byteLength(output)<=MAX_MESSAGE?output:JSON.stringify({protocolVersion:1,...(typeof requestId==='string'&&requestId.length<=128?{requestId}:{}),ok:false,error:{code:'MESSAGE_TOO_LARGE'}}))+'\n');
       return !shutdown;
     });
   } finally {release?.();db.close();}

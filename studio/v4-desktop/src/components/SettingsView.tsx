@@ -19,9 +19,9 @@ interface SettingsViewProps {
   onOpenOnboarding: () => void;
   onSetAppearance: (mode: AppearanceMode) => Promise<void>;
   onTogglePause: () => Promise<void>;
-  onSaveGuards: (guards: GuardConfig) => Promise<void>;
-  onToggleApi: (channel: 'primary' | 'privateBackup', enabled: boolean) => Promise<void>;
-  onResetStudioData: () => Promise<void>;
+  onSaveGuards: (guards: GuardConfig) => Promise<boolean>;
+  onToggleApi: (channel: 'primary' | 'privateBackup', enabled: boolean) => Promise<boolean>;
+  onResetStudioData: () => Promise<boolean>;
   onReload: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -225,7 +225,7 @@ export function SettingsView({
         failed: number;
         revoked: number;
         expired: number;
-      }>('arbiter.drain', { limit: 20 });
+      }>('arbiter.drain', { limit: 20, liveExtract: true });
       await onReload();
       if (res.paused) {
         onToast('全局采集已暂停，队列保持静默');
@@ -253,8 +253,10 @@ export function SettingsView({
           {rows.length ? (
             rows.map((row) => (
               <div className="group-row" key={`${row.host}-${row.guardId}`} style={{ padding: '8px 12px' }}>
-                <strong style={{ fontSize: 12, textTransform: 'capitalize' }}>{row.host}</strong>
-                <span className="muted">
+                <strong style={{ fontSize: 12, textTransform: 'capitalize', minWidth: 84, flexShrink: 0 }}>
+                  {row.host}
+                </strong>
+                <span className="muted" style={{ flex: 1, minWidth: 0 }}>
                   {COVERAGE_TEXT[row.guardId] ?? row.coverage ?? row.guardId} · {LEVEL_TEXT[row.level]}
                 </span>
                 <span className={`tag ${row.level === 'U' ? 'warn' : 'ok'}`}>{row.level}</span>
@@ -394,13 +396,13 @@ export function SettingsView({
                 : '';
             return (
               <div className="group-row interactive" key={det.host} onClick={() => void openConnect(det)}>
-                <div className="row-flex" style={{ gap: 10 }}>
+                <div className="row-media">
                   <span
                     className={`dot ${
                       det.status === 'connected' ? '' : det.status === 'detected' ? 'warn' : 'muted'
                     }`}
                   />
-                  <div>
+                  <div className="row-media-body">
                     <strong style={{ fontSize: 13 }}>{det.label}</strong>
                     <div className="muted">
                       {det.status === 'connected'
@@ -411,9 +413,9 @@ export function SettingsView({
                     </div>
                   </div>
                 </div>
-                <div className="row-flex" style={{ gap: 8 }}>
+                <div className="row-flex" style={{ gap: 8, flexShrink: 0, flexWrap: 'nowrap' }}>
                   <span className={`tag ${tagCls}`}>{statusText}</span>
-                  <span className="muted">配置 ›</span>
+                  <span className="muted" style={{ whiteSpace: 'nowrap' }}>配置 ›</span>
                 </div>
               </div>
             );
@@ -437,7 +439,7 @@ export function SettingsView({
             const active = meta.enabled && !!meta.endpoint.trim();
             return (
               <div className="group-row" key={ch}>
-                <div style={{ minWidth: 0 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
                   <div className="row-flex" style={{ gap: 7, flexWrap: 'wrap' }}>
                     <strong style={{ fontSize: 13 }}>{title}</strong>
                     <span className={`tag ${active ? 'ok' : ''}`}>
@@ -452,11 +454,11 @@ export function SettingsView({
                     )}
                     {meta.lastTestOk === false && <span className="tag bad">✕ 连通失败</span>}
                   </div>
-                  <div className="muted" style={{ marginTop: 2 }}>
+                  <div className="muted" style={{ marginTop: 2, overflowWrap: 'anywhere' }}>
                     {meta.endpoint ? `${meta.provider} · ${meta.endpoint}` : `${meta.provider} · ${roleDesc}`}
                   </div>
                 </div>
-                <div className="row-flex" style={{ gap: 10 }}>
+                <div className="row-flex" style={{ gap: 10, flexShrink: 0, flexWrap: 'nowrap' }}>
                   <button
                     type="button"
                     className="btn btn-sm btn-quiet"
@@ -525,7 +527,7 @@ export function SettingsView({
                 </div>
                 <div className="muted" style={{ marginTop: 2 }}>{summary}</div>
               </div>
-              <div className="row-flex" style={{ gap: 12 }}>
+              <div className="row-flex" style={{ gap: 12, flexShrink: 0, flexWrap: 'nowrap' }}>
                 <button type="button" className="btn btn-sm btn-quiet" onClick={() => openGuard(key)}>
                   详细设置 ›
                 </button>
@@ -550,7 +552,7 @@ export function SettingsView({
         <div className="group-box">
           <details className="diag">
             <summary>查看技术诊断详情</summary>
-            <div className="muted mono selectable" style={{ marginTop: 8 }}>
+            <div className="muted mono selectable" style={{ marginTop: 8, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
               私有库：{snapshot.diagnostics.dbPath} · 协议 v{snapshot.diagnostics.protocolVersion} · 结构 v
               {snapshot.diagnostics.schemaVersion} · 运行时 {snapshot.diagnostics.nodeVersion || '本地服务'}
               {arbiter ? ` · 策略版本 r${arbiter.policyRev} / 端点版本 r${arbiter.endpointRev}` : ''}
@@ -573,9 +575,34 @@ export function SettingsView({
       {resetModalOpen && (
         <Modal
           title="清空所有 Studio 采集数据"
-          hideFooter
           closeDisabled={busy}
           onClose={() => setResetModalOpen(false)}
+          footer={
+            <div className="between">
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                disabled={busy}
+                onClick={() => setResetModalOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-danger-solid"
+                disabled={busy || !resetAck}
+                onClick={() =>
+                  void runBusy(async () => {
+                    if (await onResetStudioData()) {
+                      setResetModalOpen(false);
+                    }
+                  })
+                }
+              >
+                {busy ? '正在清空…' : '确认清空'}
+              </button>
+            </div>
+          }
         >
           <div className="eyebrow">将被清空</div>
           <div className="group-box" style={{ marginBottom: 12 }}>
@@ -614,7 +641,7 @@ export function SettingsView({
             </div>
           </div>
 
-          <label className="confirm-check-box">
+          <label className="confirm-check-box" style={{ marginBottom: 0 }}>
             <input
               type="checkbox"
               disabled={busy}
@@ -625,38 +652,33 @@ export function SettingsView({
               确认清空以上全部采集数据（清空后不可恢复）
             </span>
           </label>
-
-          <div className="between">
-            <button
-              type="button"
-              className="btn btn-sm btn-quiet"
-              disabled={busy}
-              onClick={() => setResetModalOpen(false)}
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm btn-danger-solid"
-              disabled={busy || !resetAck}
-              onClick={() =>
-                void runBusy(async () => {
-                  await onResetStudioData();
-                  setResetModalOpen(false);
-                })
-              }
-            >
-              {busy ? '正在清空…' : '确认清空'}
-            </button>
-          </div>
         </Modal>
       )}
 
       {connectTarget && (
         <Modal
           title={`${connectTarget.label} · 托管接入与卸载预览`}
-          hideFooter
           onClose={() => setConnectTarget(null)}
+          footer={
+            <div className="between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleConnectPreview()}>
+                重新预览差异
+              </button>
+              <div className="row-flex" style={{ gap: 8 }}>
+                <button type="button" className="btn btn-sm btn-quiet" onClick={() => setConnectTarget(null)}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={busy || connectPreview?.state !== 'previewed' || !connectPreview.previewId}
+                  onClick={() => void handleConnectApply()}
+                >
+                  {connectUninstall ? '确认安全卸载' : '确认授权写入'}
+                </button>
+              </div>
+            </div>
+          }
         >
           <div className="stack-sm">
             <div className="notice-strip">
@@ -723,8 +745,10 @@ export function SettingsView({
                 </div>
                 {(connectPreview.diff ?? []).map((item, idx) => (
                   <div className="group-row" key={idx} style={{ alignItems: 'flex-start' }}>
-                    <div>
-                      <div className="mono" style={{ fontSize: 11.5 }}>{item.path}</div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="mono" style={{ fontSize: 11.5, overflowWrap: 'anywhere', wordBreak: 'break-all' }}>
+                        {item.path}
+                      </div>
                       <div className="muted">
                         {item.action}
                         {item.section ? ` · ${item.section}` : ''}
@@ -735,24 +759,6 @@ export function SettingsView({
                 ))}
               </div>
             )}
-            <div className="between" style={{ marginTop: 8 }}>
-              <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void handleConnectPreview()}>
-                重新预览差异
-              </button>
-              <div className="row-flex" style={{ gap: 8 }}>
-                <button type="button" className="btn btn-sm btn-quiet" onClick={() => setConnectTarget(null)}>
-                  取消
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  disabled={busy || connectPreview?.state !== 'previewed' || !connectPreview.previewId}
-                  onClick={() => void handleConnectApply()}
-                >
-                  {connectUninstall ? '确认安全卸载' : '确认授权写入'}
-                </button>
-              </div>
-            </div>
           </div>
         </Modal>
       )}
@@ -762,13 +768,13 @@ export function SettingsView({
           title="安全防线 · 详细设置（项目契约红线高于全局开关）"
           onClose={() => setGuardModal(null)}
           onConfirm={async () => {
-            await onSaveGuards(guardDraft);
-            setGuardModal(null);
+            if (await onSaveGuards(guardDraft)) setGuardModal(null);
           }}
         >
-          <label className="row-flex" style={{ marginBottom: 10 }}>
+          <label className="row-flex" style={{ marginBottom: 10, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
             <input
               type="checkbox"
+              style={{ marginTop: 2 }}
               checked={guardDraft.safety.blockHighRiskGit}
               onChange={(e) =>
                 setGuardDraft({ ...guardDraft, safety: { ...guardDraft.safety, blockHighRiskGit: e.target.checked } })
@@ -776,9 +782,10 @@ export function SettingsView({
             />
             <span className="sub">拦截未经授权的远端推送、硬重置与强删分支</span>
           </label>
-          <label className="row-flex" style={{ marginBottom: 12 }}>
+          <label className="row-flex" style={{ marginBottom: 12, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
             <input
               type="checkbox"
+              style={{ marginTop: 2 }}
               checked={guardDraft.safety.requirePlanOnBigChange}
               onChange={(e) =>
                 setGuardDraft({
@@ -789,7 +796,7 @@ export function SettingsView({
             />
             <span className="sub">红道跨模块大改动强制先出方案确认再动工（日常小改零摩擦）</span>
           </label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
             <div className="field">
               <label>小改动参考文件上限</label>
               <input
@@ -838,8 +845,7 @@ export function SettingsView({
           title="费用与效能 · 详细设置（到阈值轻提醒）"
           onClose={() => setGuardModal(null)}
           onConfirm={async () => {
-            await onSaveGuards(guardDraft);
-            setGuardModal(null);
+            if (await onSaveGuards(guardDraft)) setGuardModal(null);
           }}
         >
           <div className="field">
@@ -860,7 +866,7 @@ export function SettingsView({
               <option value="自定义">自定义阈值</option>
             </select>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }}>
             <div className="field">
               <label>软提醒（k Tokens）</label>
               <input
@@ -890,9 +896,10 @@ export function SettingsView({
               />
             </div>
           </div>
-          <label className="row-flex" style={{ marginBottom: 8 }}>
+          <label className="row-flex" style={{ marginBottom: 8, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
             <input
               type="checkbox"
+              style={{ marginTop: 2 }}
               checked={guardDraft.efficiency.imageGuard}
               onChange={(e) =>
                 setGuardDraft({ ...guardDraft, efficiency: { ...guardDraft.efficiency, imageGuard: e.target.checked } })
@@ -909,17 +916,17 @@ export function SettingsView({
           title="质量把关 · 详细设置"
           onClose={() => setGuardModal(null)}
           onConfirm={async () => {
-            await onSaveGuards(guardDraft);
-            setGuardModal(null);
+            if (await onSaveGuards(guardDraft)) setGuardModal(null);
           }}
         >
           <div className="notice-strip" style={{ marginBottom: 12 }}>
             <span>✦</span>
             <span>禁止作者自审属于核心硬底线，由 Studio 强制执行，不可通过普通开关放宽。</span>
           </div>
-          <label className="row-flex" style={{ marginBottom: 10 }}>
+          <label className="row-flex" style={{ marginBottom: 10, flexWrap: 'nowrap', alignItems: 'flex-start' }}>
             <input
               type="checkbox"
+              style={{ marginTop: 2 }}
               checked={guardDraft.quality.requireTestEvidence}
               onChange={(e) =>
                 setGuardDraft({

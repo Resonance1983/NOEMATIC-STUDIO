@@ -5,7 +5,7 @@ import { Modal } from './Modal';
 
 interface UsageViewProps {
   snapshot: WorkspaceSnapshot;
-  onSaveBudget: (limit: number) => Promise<void>;
+  onSaveBudget: (limit: number) => Promise<boolean>;
   onReload: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -87,7 +87,7 @@ export function UsageView({
       </div>
 
       {connected.length ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(248px, 1fr))', gap: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14 }}>
           {connected.map((h) => {
             const has5h = typeof h.left5h === 'number';
             const hasWeek = typeof h.leftWeek === 'number';
@@ -98,15 +98,26 @@ export function UsageView({
             const updatedLabel = formatFetchedTime(h.fetchedAt);
 
             return (
-              <div className="focus-card" key={h.host} style={{ padding: '16px 18px' }}>
-                <div className="between" style={{ marginBottom: 10 }}>
-                  <div className="row-flex" style={{ gap: 6 }}>
+              <div
+                className="focus-card"
+                key={h.host}
+                style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column' }}
+              >
+                <div className="between" style={{ marginBottom: 10, gap: 8 }}>
+                  <div className="row-media" style={{ gap: 6 }}>
                     <span className={`dot ${!has5h && h.billingKind !== 'payg' ? 'muted' : warn5h ? 'warn' : ''}`} />
-                    <strong>{h.host}</strong>
-                    {h.groupLabel && <span className="muted" style={{ fontSize: 11.5 }}>{h.groupLabel}</span>}
+                    <strong style={{ whiteSpace: 'nowrap' }}>{h.host}</strong>
+                    {h.groupLabel && (
+                      <span
+                        className="muted"
+                        style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        {h.groupLabel}
+                      </span>
+                    )}
                   </div>
-                  <div className="row-flex" style={{ gap: 6 }}>
-                    <span className="muted">{updatedLabel || modeLabel}</span>
+                  <div className="row-flex" style={{ gap: 6, flexShrink: 0 }}>
+                    <span className="muted" style={{ whiteSpace: 'nowrap' }}>{updatedLabel || modeLabel}</span>
                   </div>
                 </div>
 
@@ -137,7 +148,8 @@ export function UsageView({
                   />
                 </div>
 
-                <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--line)' }}>
+                <div style={{ marginTop: 'auto', paddingTop: 12 }}>
+                  <div style={{ paddingTop: 10, borderTop: '1px solid var(--line)' }}>
                   {h.billingKind === 'payg' ? (
                     <div className="muted">按量计费 · 无周额度窗口</div>
                   ) : hasWeek ? (
@@ -158,6 +170,7 @@ export function UsageView({
                   ) : (
                     <div className="muted">周额度余量：未知</div>
                   )}
+                  </div>
                 </div>
               </div>
             );
@@ -237,8 +250,9 @@ export function UsageView({
           onClose={() => setBudgetOpen(false)}
           onConfirm={async () => {
             if (budgetVal <= 0) return;
-            await onSaveBudget(budgetVal);
-            setBudgetOpen(false);
+            if (await onSaveBudget(budgetVal)) {
+              setBudgetOpen(false);
+            }
           }}
         >
           <div className="field">

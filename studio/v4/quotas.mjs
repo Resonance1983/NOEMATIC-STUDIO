@@ -183,7 +183,7 @@ export function refreshConnectedQuotas(db,options={}) {
   return transaction(db,()=>{
     for(const q of updates) {
       if(q.keepOld) {
-        db.prepare('UPDATE quota_snapshots SET stale=CASE WHEN left_5h IS NULL AND left_week IS NULL THEN 1 ELSE 0 END,error_code=? WHERE host=?').run(q.errorCode,q.host);
+        db.prepare("UPDATE quota_snapshots SET stale=CASE WHEN left_5h IS NULL AND left_week IS NULL THEN 1 ELSE 0 END,error_code=? WHERE host=? OR (?='Antigravity' AND host='Antigravity · Claude')").run(q.errorCode,q.host,q.host);
       } else {
         db.prepare(`INSERT INTO quota_snapshots VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(host) DO UPDATE SET
           connected=excluded.connected,billing_kind=excluded.billing_kind,group_label=excluded.group_label,

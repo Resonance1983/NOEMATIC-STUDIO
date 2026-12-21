@@ -3,7 +3,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID} from 'node:crypto';
 import {assertLocalPath,check,homes,safeText,transaction} from './db.mjs';
-import {normalizeModelRef,redactText} from './coldstart.mjs';
+import {normalizeModelRef,redactText,safeSlice} from './coldstart.mjs';
 import {ratingVerdicts,inferExtractorVerdict} from './scoring.mjs';
 
 const channels=['primary','privateBackup'];
@@ -51,7 +51,7 @@ function vaultPath(db) {
 }
 function readSecrets(db) {
   const file=vaultPath(db);
-  const st=fs.lstatSync(file,{throwIfNoEntry:false});
+  const st=fs.lstatSync(file,{bigint:true,throwIfNoEntry:false});
   if(!st) {secretCache.delete(file);return {};}
   const cached=secretCache.get(file);
   if(cached&&cached.mtimeMs===st.mtimeMs&&cached.size===st.size&&cached.ino===st.ino) return {...cached.secrets};
@@ -71,7 +71,7 @@ function writeSecrets(db,secrets) {
     const data=dpapi('protect',Buffer.from(JSON.stringify(secrets),'utf8'));
     fs.writeFileSync(tmp,data,{mode:0o600,flag:'wx'});
     fs.renameSync(tmp,file);
-    const st=fs.lstatSync(file);
+    const st=fs.lstatSync(file,{bigint:true});
     secretCache.set(file,{mtimeMs:st.mtimeMs,size:st.size,ino:st.ino,secrets:{...secrets}});
   } catch(error) {
     secretCache.delete(file);
@@ -140,7 +140,7 @@ async function readErrorDetail(res,apiKey) {
     } catch { /* Plain text or a truncated body. */ }
     if(typeof detail!=='string') return '';
     if(apiKey) detail=detail.split(apiKey).join('[REDACTED]');
-    return detail.replace(/Bearer\s+[^\s,;"']+|sk-[a-z0-9_-]*/gi,'[REDACTED]')
+    return detail.replace(/Bearer\s+[^\s,;"']+|(?<![A-Za-z0-9_])sk-[a-z0-9_-]*/gi,'[REDACTED]')
       .replace(/[\x00-\x1f\x7f-\x9f]/g,' ').trim().slice(0,100);
   } catch {return '';}
 }
@@ -179,6 +179,10 @@ export async function testApiEndpoint({provider='',endpoint,model='',apiKey=null
       void res.body?.cancel().catch(()=>{});
       const body={model:model||(anthropic?'claude-3-5-haiku-latest':'deepseek-flash'),max_tokens:1,messages:[{role:'user',content:'ping'}]};
       res=await fetchFn(base+(anthropic?'/messages':'/chat/completions'),{...request,method:'POST',body:JSON.stringify(body)});
+      if(res.status===404&&!anthropic&&!base.toLowerCase().endsWith('/v1')) {
+        void res.body?.cancel().catch(()=>{});
+        res=await fetchFn(base+'/v1/chat/completions',{...request,method:'POST',body:JSON.stringify(body)});
+      }
       if(res.ok) {
         void res.body?.cancel().catch(()=>{});
         return result(true,res.status,'已连通 · 模型 '+(model||'默认')+' 响应正常',model||null,model?[model]:[]);
@@ -210,7 +214,7 @@ function extractJsonBlock(text) {
 
 // Explicit user-triggered live extractor transport for coldstart Layer 2.
 // Receives ONLY locally redacted snippets; falls back cleanly to arbiter failover/queue on error.
-export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeoutMs=60000}={}) {
+export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeoutMs=34000}={}) {
   return async (channel,endpointMeta,payload)=>{
     const secretChannel=channel==='private_backup'?'privateBackup':'primary';
     const apiKey=getApiKey(db,secretChannel);
@@ -219,7 +223,7 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
     const anthropic=provider.toLowerCase().includes('anthropic')||base.toLowerCase().includes('anthropic.com');
     const model=endpointMeta?.model||(anthropic?'claude-3-5-haiku-latest':'deepseek-flash');
     const snippets=Array.isArray(payload?.snippets)?payload.snippets.slice(0,36):[];
-    const extractorModel=safeText(redactText(provider?provider+' · '+model:model).text.trim().slice(0,80));
+    const extractorModel=safeText(safeSlice(redactText(provider?provider+' · '+model:model).text.trim(),80));
     if(!snippets.length) return {ok:true,data:{extractorModel,preferences:[],ratings:[]}};
 
     const prompt=[
@@ -252,7 +256,7 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
       '严格输出纯 JSON（不要额外解释）：{"preferences":[{"category":"审美风格|交互直觉|协作节奏|沟通习惯","text":"...","narrative":"...","snippetIndex":1}],"ratings":[{"modelId":"...","effort":"High|Medium|Low|unknown","dimId":"ui|code|fix|arch|agent|cn|speed","verdict":"praise|smooth|minor_fix|rework|fail","score":86,"confidence":0.75,"sourceTag":"对话实测","brief":"...","narrative":"...","snippetIndex":1,"relatedPref":null}]}',
       '',
       '历史片段：',
-      ...snippets.map((s,i)=>`[${i+1}] ${redactText(typeof s==='string'?s:s?.text??'').text.slice(0,750)}`)
+      ...snippets.map((s,i)=>`[${i+1}] ${safeSlice(redactText(typeof s==='string'?s:s?.text??'').text,750)}`)
     ].join('\n');
 
     const headers={'content-type':'application/json'};
@@ -266,9 +270,19 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
       const body=anthropic
         ? {model,max_tokens:4096,messages:[{role:'user',content:prompt}]}
         : {model,temperature:0.2,max_tokens:8192,response_format:{type:'json_object'},messages:[{role:'system',content:'你是精准的结构化信息提炼助手，仅输出合法 JSON 对象。'},{role:'user',content:prompt}]};
-      const request=()=>fetchFn(base+(anthropic?'/messages':'/chat/completions'),{
-        method:'POST',headers,signal,redirect:'error',body:JSON.stringify(body)
-      });
+      let chatPath=anthropic?'/messages':'/chat/completions';
+      const request=async()=>{
+        const send=()=>fetchFn(base+chatPath,{
+          method:'POST',headers,signal,redirect:'error',body:JSON.stringify(body)
+        });
+        const response=await send();
+        if(response.status===404&&!anthropic&&chatPath==='/chat/completions'&&!base.toLowerCase().endsWith('/v1')) {
+          void response.body?.cancel().catch(()=>{});
+          chatPath='/v1/chat/completions';
+          return send();
+        }
+        return response;
+      };
       let res=await request();
       if(!anthropic&&res.status===400) {
         void res.body?.cancel().catch(()=>{});
@@ -291,7 +305,7 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
       if(!anthropic&&!rawText.trim()&&choice?.finish_reason==='length') return {ok:false,errorCode:'TRUNCATED_BY_REASONING'};
       const parsed=extractJsonBlock(rawText);
       if(!parsed||(!Array.isArray(parsed.preferences)&&!Array.isArray(parsed.ratings))) return {ok:false,errorCode:'INVALID_EXTRACTOR_JSON'};
-      const clean=(value,length)=>typeof value==='string'?redactText(value).text.trim().slice(0,length):null;
+      const clean=(value,length)=>typeof value==='string'?safeSlice(redactText(value).text.trim(),length):null;
       const snippetIndex=value=>Number.isInteger(value)&&value>=1&&value<=snippets.length?value:null;
       const preferences=Array.isArray(parsed.preferences)?parsed.preferences
         .filter(p=>p&&typeof p.text==='string'&&p.text.trim().length>1)

@@ -4,18 +4,16 @@ import { Modal } from './Modal';
 
 interface PreferencesViewProps {
   snapshot: WorkspaceSnapshot;
-  onDecidePending: (id: string, status: 'active' | 'ignored', text?: string) => Promise<void>;
-  onVerify: (id: string) => Promise<void>;
-  onRevise: (id: string, text: string, reason?: string) => Promise<void>;
-  onToggleStatus: (pref: HistoryPreference) => Promise<void>;
-  onRemove: (id: string) => Promise<void>;
+  onDecidePending: (id: string, status: 'active' | 'ignored', text?: string) => Promise<boolean>;
+  onVerify: (id: string) => Promise<boolean>;
+  onRevise: (id: string, text: string, reason?: string) => Promise<boolean>;
+  onToggleStatus: (pref: HistoryPreference) => Promise<boolean>;
+  onRemove: (id: string) => Promise<boolean>;
 }
 
 const BASE_CATEGORIES = ['全部', '审美风格', '交互直觉', '协作节奏', '沟通习惯'];
 
-type DetailTarget =
-  | { kind: 'pending'; item: PendingPreference }
-  | { kind: 'history'; item: HistoryPreference };
+type DetailTargetRef = { kind: 'pending' | 'history'; id: string };
 
 export function PreferencesView({
   snapshot,
@@ -26,11 +24,21 @@ export function PreferencesView({
   onRemove,
 }: PreferencesViewProps) {
   const [filter, setFilter] = useState('全部');
-  const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
+  const [detailRef, setDetailRef] = useState<DetailTargetRef | null>(null);
   const [editingPending, setEditingPending] = useState<PendingPreference | null>(null);
   const [editingHistory, setEditingHistory] = useState<HistoryPreference | null>(null);
   const [draftText, setDraftText] = useState('');
   const [draftReason, setDraftReason] = useState('');
+
+  const detailTarget = useMemo(() => {
+    if (!detailRef) return null;
+    if (detailRef.kind === 'pending') {
+      const item = snapshot.preferences.pending.find((p) => p.id === detailRef.id);
+      return item ? ({ kind: 'pending' as const, item }) : null;
+    }
+    const item = snapshot.preferences.history.find((p) => p.id === detailRef.id);
+    return item ? ({ kind: 'history' as const, item }) : null;
+  }, [detailRef, snapshot.preferences.history, snapshot.preferences.pending]);
 
   const categories = useMemo(() => {
     const set = new Set(BASE_CATEGORIES);
@@ -60,10 +68,10 @@ export function PreferencesView({
           <div className="eyebrow" style={{ color: 'var(--amber)' }}>
             待确认收录（{snapshot.preferences.pending.length}）
           </div>
-          <div className="group-box" style={{ borderColor: 'rgba(245, 158, 11, 0.30)' }}>
+          <div className="group-box" style={{ borderColor: 'var(--amber-border)' }}>
             {snapshot.preferences.pending.map((it) => (
               <div className="p-line" key={it.id}>
-                <div className="p-main" onClick={() => setDetailTarget({ kind: 'pending', item: it })}>
+                <div className="p-main" onClick={() => setDetailRef({ kind: 'pending', id: it.id })}>
                   <div className="p-text">“{it.text}”</div>
                   <div className="row-flex" style={{ gap: 8, marginTop: 4 }}>
                     <span className="tag">{it.category}</span>
@@ -127,7 +135,7 @@ export function PreferencesView({
               const active = it.status === 'active';
               return (
                 <div className="p-line" key={it.id} style={{ opacity: active ? 1 : 0.48 }}>
-                  <div className="p-main" onClick={() => setDetailTarget({ kind: 'history', item: it })}>
+                  <div className="p-main" onClick={() => setDetailRef({ kind: 'history', id: it.id })}>
                     <div className="p-text" style={{ fontWeight: 550 }}>{it.text}</div>
                     <div className="row-flex" style={{ gap: 8, marginTop: 4 }}>
                       <span className="tag">{it.category}</span>
@@ -180,8 +188,64 @@ export function PreferencesView({
         <Modal
           title="个人偏好提炼详情"
           wide
-          hideFooter
-          onClose={() => setDetailTarget(null)}
+          onClose={() => setDetailRef(null)}
+          footer={
+            <div className="meta-footer" style={{ paddingTop: 0, borderTop: 0 }}>
+              <span>
+                采集模型：
+                <strong style={{ color: 'var(--ink-2)' }}>
+                  {detailTarget.item.extractorModel || '历史提炼'}
+                </strong>{' '}
+                · {detailTarget.item.createdAt.slice(0, 10)}
+              </span>
+              {detailTarget.kind === 'pending' ? (
+                <div className="row-flex" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-quiet"
+                    onClick={async () => {
+                      if (await onDecidePending(detailTarget.item.id, 'ignored')) {
+                        setDetailRef(null);
+                      }
+                    }}
+                  >
+                    忽略
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      const p = detailTarget.item;
+                      setDetailRef(null);
+                      setEditingPending(p);
+                      setDraftText(p.text);
+                    }}
+                  >
+                    改写
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={async () => {
+                      if (await onDecidePending(detailTarget.item.id, 'active')) {
+                        setDetailRef(null);
+                      }
+                    }}
+                  >
+                    确认收录
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-quiet"
+                  onClick={() => setDetailRef(null)}
+                >
+                  关闭
+                </button>
+              )}
+            </div>
+          }
         >
           <div className="detail-section">
             <div className="row-flex" style={{ gap: 8, marginBottom: 8 }}>
@@ -191,7 +255,7 @@ export function PreferencesView({
               )}
               <span className="muted num">{detailTarget.item.createdAt.slice(0, 10)}</span>
             </div>
-            <div style={{ fontSize: 15, fontWeight: 650, color: 'var(--ink)', lineHeight: 1.5 }}>
+            <div style={{ fontSize: 15, fontWeight: 650, color: 'var(--ink)', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
               “{detailTarget.item.text}”
             </div>
           </div>
@@ -203,7 +267,7 @@ export function PreferencesView({
             </div>
           </div>
 
-          <div className="detail-section">
+          <div className="detail-section" style={{ marginBottom: 0 }}>
             <div className="eyebrow">脱敏原始对话</div>
             {detailTarget.item.turns && detailTarget.item.turns.length > 0 ? (
               <div className="transcript-box selectable">
@@ -220,60 +284,6 @@ export function PreferencesView({
               </div>
             )}
           </div>
-
-          <div className="meta-footer">
-            <span>
-              采集模型：
-              <strong style={{ color: 'var(--ink-2)' }}>
-                {detailTarget.item.extractorModel || '历史提炼'}
-              </strong>{' '}
-              · {detailTarget.item.createdAt.slice(0, 10)}
-            </span>
-            {detailTarget.kind === 'pending' ? (
-              <div className="row-flex" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-quiet"
-                  onClick={async () => {
-                    await onDecidePending(detailTarget.item.id, 'ignored');
-                    setDetailTarget(null);
-                  }}
-                >
-                  忽略
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    const p = detailTarget.item;
-                    setDetailTarget(null);
-                    setEditingPending(p);
-                    setDraftText(p.text);
-                  }}
-                >
-                  改写
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={async () => {
-                    await onDecidePending(detailTarget.item.id, 'active');
-                    setDetailTarget(null);
-                  }}
-                >
-                  确认收录
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-sm btn-quiet"
-                onClick={() => setDetailTarget(null)}
-              >
-                关闭
-              </button>
-            )}
-          </div>
         </Modal>
       )}
 
@@ -283,8 +293,9 @@ export function PreferencesView({
           onClose={() => setEditingPending(null)}
           onConfirm={async () => {
             if (!draftText.trim()) return;
-            await onDecidePending(editingPending.id, 'active', draftText.trim());
-            setEditingPending(null);
+            if (await onDecidePending(editingPending.id, 'active', draftText.trim())) {
+              setEditingPending(null);
+            }
           }}
         >
           <div className="field">
@@ -300,8 +311,9 @@ export function PreferencesView({
           onClose={() => setEditingHistory(null)}
           onConfirm={async () => {
             if (!draftText.trim()) return;
-            await onRevise(editingHistory.id, draftText.trim(), draftReason.trim() || undefined);
-            setEditingHistory(null);
+            if (await onRevise(editingHistory.id, draftText.trim(), draftReason.trim() || undefined)) {
+              setEditingHistory(null);
+            }
           }}
         >
           <div className="field">

@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {assertLocalPath,check,contentHash,getSetting,now,openV4Db,safeText,sha,transaction,within} from './db.mjs';
 import {collectionPolicy,requireBoundProject} from './policy.mjs';
 import {getGuards} from './guards.mjs';
-import {modelScores,recommendTeam,recordRatingEvent,summarizeProjectRoles} from './scoring.mjs';
+import {canonicalHostKey,modelScores,recommendTeam,recordRatingEvent,summarizeProjectRoles} from './scoring.mjs';
 
 export const MAX_MESSAGE=512*1024;
 export {safeText};
@@ -177,8 +177,9 @@ export function callTool(db,name,args={},host) {
       const scores=modelScores(db,args.dimId??'all');
       if(!args.recommend) return {scores};
       check(project,'UNBOUND_PROJECT');
-      const hosts=db.prepare('SELECT * FROM quota_snapshots').all().map(h=>({...h,connected:!!h.connected}));
-      const models=db.prepare('SELECT DISTINCT model_id AS modelId,host FROM rating_events WHERE host IS NOT NULL UNION SELECT DISTINCT actual_model AS modelId,host FROM role_runs WHERE actual_model IS NOT NULL').all();
+      const hosts=db.prepare('SELECT * FROM quota_snapshots').all().map(h=>({...h,host:canonicalHostKey(h.host),connected:!!h.connected}));
+      const observed=db.prepare('SELECT DISTINCT model_id AS modelId,host FROM rating_events WHERE host IS NOT NULL AND revoked=0 UNION SELECT DISTINCT actual_model AS modelId,host FROM role_runs WHERE actual_model IS NOT NULL').all().map(m=>({...m,host:canonicalHostKey(m.host)}));
+      const models=[...new Map(observed.map(m=>[JSON.stringify([m.modelId,m.host]),m])).values()];
       return {scores,team:recommendTeam(db,project.id,{models,hosts})};
     }
     case 'studio_capture': return capture(db,args,host);
@@ -224,8 +225,9 @@ export async function runMcp(homeDir,host) {
     await serveLines(process.stdin,line=>{
       let id=null;
       const send=reply=>{
-        const value=JSON.stringify({jsonrpc:'2.0',id,...reply});
-        process.stdout.write((Buffer.byteLength(value)<=MAX_MESSAGE?value:JSON.stringify({jsonrpc:'2.0',id,error:{code:-32603,message:'MESSAGE_TOO_LARGE'}}))+'\n');
+        const wellFormed=(_,v)=>typeof v==='string'?v.toWellFormed():v;
+        const value=JSON.stringify({jsonrpc:'2.0',id,...reply},wellFormed);
+        process.stdout.write((Buffer.byteLength(value)<=MAX_MESSAGE?value:JSON.stringify({jsonrpc:'2.0',id,error:{code:-32603,message:'MESSAGE_TOO_LARGE'}},wellFormed))+'\n');
       };
       try {
         if(line===null) {send({error:{code:-32600,message:'MESSAGE_TOO_LARGE'}});return;}
@@ -243,7 +245,7 @@ export async function runMcp(homeDir,host) {
             check(Object.hasOwn(definitions,name),'METHOD_NOT_FOUND');
             const def=definitions[name];
             check(args&&typeof args==='object'&&Object.keys(args).every(k=>[...def.required,...def.optional].includes(k))&&def.required.every(k=>Object.hasOwn(args,k)));
-            result={content:[{type:'text',text:JSON.stringify(callTool(db,name,args,host))}]};
+            result={content:[{type:'text',text:JSON.stringify(callTool(db,name,args,host),(_,v)=>typeof v==='string'?v.toWellFormed():v)}]};
           } catch(error) {result={isError:true,content:[{type:'text',text:JSON.stringify({code:error.studioCode??'STUDIO_ERROR'})}]};}
         } else {send({error:{code:-32601,message:'METHOD_NOT_FOUND'}});return;}
         send({result});

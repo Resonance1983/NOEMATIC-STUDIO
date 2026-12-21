@@ -90,7 +90,8 @@ export function evaluatePolicy({projectDir,globalGuards={},userPrefs={},stageApp
   const {root}=resolveProjectIdentity(projectDir);
   const contract=readContract(root);
   const layers=[hostPolicy,corePolicy,contract,stageApproval,globalGuards,userPrefs];
-  const forbiddenWriteRoots=[...new Set(['work/s0-baseline',...layers.flatMap(p=>p.boundaries?.forbiddenWriteRoots??p.forbiddenWriteRoots??[])])];
+  const globalReadonly=String(globalGuards.safety?.globalReadonly??'').split(',').map(root=>root.trim()).filter(Boolean);
+  const forbiddenWriteRoots=[...new Set(['work/s0-baseline',...globalReadonly,...layers.flatMap(p=>p.boundaries?.forbiddenWriteRoots??p.forbiddenWriteRoots??[])])];
   const protectedPaths=[...new Set(layers.flatMap(p=>p.lanes?.protectedPaths??p.protectedPaths??[]))];
   const gitSetting=(key,fallback)=>layers.map(layer=>layer.git?.[key]??layer.safety?.[key]).find(value=>typeof value==='boolean')??fallback;
   const git={allowPush:gitSetting('allowPush',false),blockDestructiveReset:gitSetting('blockDestructiveReset',true)};

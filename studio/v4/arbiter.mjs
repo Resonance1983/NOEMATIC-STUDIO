@@ -7,7 +7,7 @@ import {collectionPolicy,requireBoundProject} from './policy.mjs';
 import {completeExtraction} from './coldstart.mjs';
 
 export const MAX_QUEUE_ITEMS=500,MAX_QUEUE_BYTES=4*1024*1024,DEFAULT_TTL_MS=7*24*3600*1000,
-  LEASE_MS=60000,BASE_BACKOFF_MS=1000,MAX_BACKOFF_MS=3600000,MAX_ATTEMPTS=8;
+  LEASE_MS=75000,BASE_BACKOFF_MS=1000,MAX_BACKOFF_MS=3600000,MAX_ATTEMPTS=8;
 const keys=new WeakMap();
 const channels=['primary','private_backup'];
 const iso=ms=>new Date(ms).toISOString();
@@ -98,7 +98,7 @@ function prepareJob(db,job) {
     batchId:job.batchId??null,eventId:job.eventId??null},allowedChannels:policy.allowedChannels,
     endpoints:endpoints(db),policyRev:getSetting(db,'policyRev'),endpointRev:getSetting(db,'endpointRev')};
 }
-function reverify(db,envelope) {
+function reverify(db,envelope,options={}) {
   const policy=collectorPolicy(db,envelope.job);
   envelope.allowedChannels=envelope.allowedChannels.filter(channel=>policy.allowedChannels.includes(channel));
   envelope.job.privacyClass=policy.privacyClass;
@@ -106,8 +106,10 @@ function reverify(db,envelope) {
   const current=endpoints(db);
   for(const channel of envelope.allowedChannels) {
     const before=envelope.endpoints[channel],after=current[channel];
-    check((before.endpoint??'')===(after.endpoint??'')&&
-      !(getSetting(db,'endpointRev')!==envelope.endpointRev&&before.status==='online'&&after.status!=='online'),'ENDPOINT_CHANGED');
+    if((before.endpoint??'')===''&&before.status!=='online'&&options.allowInitialEndpoint===true) {
+      envelope.endpoints[channel]={...after};
+    } else check((before.endpoint??'')===(after.endpoint??'')&&
+      !(before.status==='online'&&after.status!=='online'),'ENDPOINT_CHANGED');
   }
   if(envelope.job.batchId) check(envelope.job.kind==='extract'&&db.prepare("SELECT 1 FROM import_batches WHERE id=? AND layer=2 AND status='active'").get(envelope.job.batchId),'BATCH_REVERTED');
   return {policy,current};
@@ -122,7 +124,9 @@ async function deliver(db,envelope,options,{stillClaimed=()=>true,persist=()=>{}
       attempt=transaction(db,()=>{
         if(!stillClaimed()) return {lost:true};
         const previousClass=envelope.job.privacyClass;
-        const {current}=reverify(db,envelope);
+        const previousEndpoints=JSON.stringify(envelope.endpoints);
+        const {current}=reverify(db,envelope,options);
+        if(previousEndpoints!==JSON.stringify(envelope.endpoints)) persist();
         if(previousClass!==envelope.job.privacyClass) {
           // Commit the new restriction before starting transport, even if the
           // process subsequently dies during the call.
@@ -149,7 +153,7 @@ async function deliver(db,envelope,options,{stillClaimed=()=>true,persist=()=>{}
 }
 function enqueue(db,envelope,options) {
   return transaction(db,()=>{
-    reverify(db,envelope);
+    reverify(db,envelope,options);
     const time=clock(options),id=randomUUID();
     db.prepare('DELETE FROM collector_queue WHERE expires_at<=?').run(iso(time));
     const {n,bytes}=db.prepare('SELECT count(*) n,coalesce(sum(length(payload_enc)),0) bytes FROM collector_queue').get();
@@ -210,14 +214,14 @@ export async function drainQueue(db,options={}) {
         db.prepare('UPDATE collector_queue SET privacy_class=?,allowed_channels_json=?,payload_enc=? WHERE id=? AND lease_until=?')
           .run(envelope.job.privacyClass,JSON.stringify(envelope.allowedChannels),encrypt(db,envelope),row.id,lease);
       };
-      transaction(db,()=>{reverify(db,envelope);persist();});
+      transaction(db,()=>{reverify(db,envelope,options);persist();});
       stats.attempted++;
       result=await deliver(db,envelope,options,{stillClaimed:owns,persist});
       if(!owns()) continue;
       if(result.ok) {
         stats.delivered+=transaction(db,()=>{
           if(!owns()) return 0;
-          reverify(db,envelope);
+          reverify(db,envelope,options);
           if(envelope.job.kind==='extract'&&envelope.job.batchId) completeExtraction(db,envelope.job,result.data);
           return db.prepare('DELETE FROM collector_queue WHERE id=? AND lease_until=?').run(row.id,lease).changes;
         });
