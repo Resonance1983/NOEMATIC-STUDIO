@@ -109,7 +109,7 @@ export function HistoryImportModal({
   const apiReady =
     (primary.enabled && !!primary.endpoint.trim()) ||
     (privateBackup.enabled && !!privateBackup.endpoint.trim());
-  const batches = snapshot.importBatches ?? [];
+  const activeBatches = (snapshot.importBatches ?? []).filter((b) => b.status === 'active');
 
   const runBusy = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -278,6 +278,7 @@ export function HistoryImportModal({
       let queuedBatches = 0;
       let ratingsImported = 0;
       let preferencesPending = 0;
+      const extractErrors: string[] = [];
 
       for (const entry of usageJobs) {
         const label = HOST_LABELS[entry.host] ?? entry.host;
@@ -319,6 +320,7 @@ export function HistoryImportModal({
             queuedCount: number;
             ratingsImported: number;
             preferencesPending: number;
+            lastError?: string | null;
           }>('coldstart.run_extract', {
             projectId: targetProject,
             host: entry.host,
@@ -331,6 +333,9 @@ export function HistoryImportModal({
           queuedBatches += res.queuedCount;
           ratingsImported += res.ratingsImported ?? 0;
           preferencesPending += res.preferencesPending ?? 0;
+          if (res.lastError) {
+            extractErrors.push(`${label}（${res.lastError}）`);
+          }
           doneWeight += 3;
         }
       }
@@ -349,16 +354,22 @@ export function HistoryImportModal({
       if (preferencesPending > 0 || ratingsImported > 0) {
         parts.push(`提炼 ${preferencesPending} 条待确认偏好、${ratingsImported} 条历史模型评分`);
       }
-      if (queuedBatches > 0) parts.push(`已脱敏入队 ${queuedBatches} 批任务`);
+      if (queuedBatches > 0) {
+        parts.push(
+          extractErrors.length
+            ? `提炼请求暂未成功已入容灾队列（${extractErrors.join('、')}）`
+            : `已脱敏入队 ${queuedBatches} 批任务`,
+        );
+      }
       const msg = parts.length ? parts.join('；') : '所选数据均已存在，本次无新增';
 
       setProgress({
         pct: 100,
-        stage: '导入完成',
+        stage: extractErrors.length ? '导入完成（部分提炼待重试）' : '导入完成',
         detail: msg,
         active: false,
       });
-      setImportFeedback({ ok: true, text: `✓ ${msg}` });
+      setImportFeedback({ ok: extractErrors.length === 0, text: `${extractErrors.length ? '⚠' : '✓'} ${msg}` });
       onToast(msg);
     });
 
@@ -574,35 +585,30 @@ export function HistoryImportModal({
           </div>
         </div>
 
-        {batches.length > 0 && (
+        {activeBatches.length > 0 && (
           <div style={{ marginTop: 6 }}>
-            <div className="eyebrow">历史导入批次（支持一键无损撤回）</div>
+            <div className="eyebrow">当前已导入批次（撤回后自动移除）</div>
             <div className="group-box">
-              {batches.slice(0, 10).map((b) => (
+              {activeBatches.slice(0, 10).map((b) => (
                 <div className="group-row" key={b.id}>
                   <div>
                     <div className="row-flex" style={{ gap: 8 }}>
                       <strong style={{ fontSize: 12.5 }}>{LAYER_LABELS[b.layer] ?? `导入批次 #${b.layer}`}</strong>
                       {b.host && <span className="tag">{HOST_LABELS[b.host] ?? b.host}</span>}
-                      <span className={`tag ${b.status === 'active' ? 'ok' : ''}`}>
-                        {b.status === 'active' ? '生效中' : '已撤回'}
-                      </span>
+                      <span className="tag ok">生效中</span>
                     </div>
                     <div className="muted" style={{ marginTop: 2 }}>
                       共 {b.itemCount} 项 · {b.createdAt.slice(0, 16).replace('T', ' ')}
-                      {b.revertedAt ? ` · 撤回于 ${b.revertedAt.slice(0, 16).replace('T', ' ')}` : ''}
                     </div>
                   </div>
-                  {b.status === 'active' && (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-quiet"
-                      disabled={busy}
-                      onClick={() => void handleRevertBatch(b.id)}
-                    >
-                      一键撤回
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-quiet"
+                    disabled={busy}
+                    onClick={() => void handleRevertBatch(b.id)}
+                  >
+                    一键撤回
+                  </button>
                 </div>
               ))}
             </div>

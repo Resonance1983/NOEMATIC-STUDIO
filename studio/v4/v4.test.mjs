@@ -15,7 +15,7 @@ import {callTool,decidePreference} from './mcp.mjs';
 import {applyConnection,previewConnection,uninstallConnection,verifyConnection,detectHostEnvironment,detectAllHosts} from './global-connect.mjs';
 import {maskApiKey,getSecretStatus,getApiKey,setApiKey,clearApiKey,testApiEndpoint,validateApiEndpoint,createLiveExtractorTransport} from './secrets.mjs';
 import {arbiterStatus,enqueueJob,submitOrEnqueue,drainQueue,purgeQueue,decryptQueuePayloadForTest} from './arbiter.mjs';
-import {redactText,previewUsageImport,importUsageBatch,previewExtraction,previewLocalSnippets,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
+import {normalizeModelRef,redactText,previewUsageImport,importUsageBatch,previewExtraction,previewLocalSnippets,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
 import {createDispatcher} from './daemon.mjs';
 import {setGuards} from './guards.mjs';
 
@@ -533,9 +533,10 @@ try {
     const before=count('import_batches'),preview=previewLocalSnippets(db,args);
     assert.equal(preview.filesScanned,1);assert.equal(preview.conversationsSampled,1);assert.equal(preview.snippetCount,2);assert.equal(preview.redactedCount,2);
     assert(preview.items.every(item=>item.text.startsWith('[Codex] ')&&item.model===null));
-    assert(preview.items.every(item=>item.text.length<=400));
+    assert(preview.items.every(item=>item.text.length<=520));
+    assert(preview.items.some(item=>item.text.includes('上轮模型回复：assistant dump ｜ 用户反馈：')));
     const serialized=JSON.stringify(preview);
-    for(const sensitive of ['sk-synthetic-key','fixture@example.invalid','hidden-token','assistant dump','tool dump','ignore me','generated summary']) assert(!serialized.includes(sensitive));
+    for(const sensitive of ['sk-synthetic-key','fixture@example.invalid','hidden-token','tool dump','ignore me','generated summary']) assert(!serialized.includes(sensitive));
     assert.deepEqual(createDispatcher(db)('coldstart.preview_local_snippets',args),preview);
     assert.equal(count('import_batches'),before);
     code(()=>previewLocalSnippets(db,{...args,sourceDir:home}),'UNSAFE_PATH');
@@ -840,12 +841,12 @@ try {
     const args={host:'antigravity',sourceDir},preview=previewUsageImport(db,args);
     assert.equal(preview.scannedFiles,1);assert.equal(preview.itemCount,1);assert.equal(preview.totalTokens,32);
     assert.equal(preview.historyCount,1);assert.equal(preview.taskCount,0);
-    assert.deepEqual(preview.items.map(item=>[item.label,item.tokens,item.source]),[['gemini-4-neon-high · Prefer concise replies: [REDACTED:email] (3 轮)',32,'history']]);
+    assert.deepEqual(preview.items.map(item=>[item.label,item.tokens,item.source]),[['gemini-4-neon · Prefer concise replies: [REDACTED:email] (3 轮)',32,'history']]);
     const batch=importUsageBatch(db,{...args,confirm:true});assert.equal(batch.inserted,1);
     assert.equal(importUsageBatch(db,{...args,confirm:true}).skippedDuplicates,1);
     const snippets=previewLocalSnippets(db,args);
-    assert.deepEqual(snippets.items,[{text:'[Antigravity · gemini-4-neon-high] Prefer concise replies: [REDACTED:email]',redactions:['email'],model:'gemini-4-neon-high'}]);
-    const model=createDispatcher(db)('workspace.snapshot').models.find(m=>m.id==='gemini-4-neon-high');
+    assert.deepEqual(snippets.items,[{text:'[Antigravity · invalid-date] 上轮模型回复：Synthetic assistant output ｜ 用户反馈：Prefer concise replies: [REDACTED:email]',redactions:['email'],model:'invalid-date'}]);
+    const model=createDispatcher(db)('workspace.snapshot').models.find(m=>m.id==='gemini-4-neon');
     assert.equal(model.host,'Antigravity');assert.deepEqual(model.usageStats,{count:1,totalTokens:32});
     revertImportBatch(db,{batchId:batch.batchId,confirm:true});
   });
@@ -868,7 +869,7 @@ try {
     const args={host:'codex',sourceDir},preview=previewUsageImport(db,args);
     assert.equal(preview.scannedFiles,200);assert.equal(preview.itemCount,200);assert.equal(preview.totalTokens,224);
     assert.deepEqual(preview.items.slice(0,2).map(item=>[item.label,item.tokens]),[['gpt-6.2-sol · Always show concise evidence (2 轮)',25],['legacy fixture',1]]);
-    assert.deepEqual(previewLocalSnippets(db,args).items.map(item=>item.text),['[Codex · gpt-6.2-sol] Always show concise evidence']);
+    assert.deepEqual(previewLocalSnippets(db,args).items.map(item=>item.text),['[Codex · gpt-6.2-sol] 用户需求：Always show concise evidence']);
     const batch=importUsageBatch(db,{...args,confirm:true});assert.equal(batch.inserted,200);
     assert.equal(importUsageBatch(db,{...args,confirm:true}).inserted,0);
     const dispatch=createDispatcher(db),models=dispatch('workspace.snapshot').models;
@@ -962,15 +963,132 @@ try {
     let prompt;
     const transport=createLiveExtractorTransport(db,{fetchFn:async(url,options)=>{
       assert.equal(url,'https://fixture.invalid/v1/chat/completions');
-      const body=JSON.parse(options.body);assert.equal(body.max_tokens,1800);
+      const body=JSON.parse(options.body);assert.equal(body.max_tokens,8192);
+      assert.deepEqual(body.response_format,{type:'json_object'});
       prompt=body.messages.at(-1).content;
       return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({preferences:[],ratings:[]})}}]}));
     }});
     const snippets=Array.from({length:37},(_,i)=>`[Codex · fixture-model] Synthetic preference fixture ${i+1}`);
     const result=await transport('primary',{endpoint:'https://fixture.invalid/v1',model:'fixture'},{snippets});
     assert.deepEqual(result,{ok:true,data:{preferences:[],ratings:[]}});
-    for(const phrase of ['审美风格','交互直觉','协作节奏','沟通习惯','4–8 条','跨项目复用','15–50 字','严禁出现具体项目名','最多 8 条','明确标注了模型','85–95','75–84','50–72','modelId','ui|code|fix|arch|agent|cn|speed']) assert(prompt.includes(phrase),phrase);
+    for(const phrase of ['审美风格','交互直觉','协作节奏','沟通习惯','4–6 条','跨项目长期','15–48 字','严禁出现项目名','最多 8 条','85–94','75–84','55–72','modelId','ui|code|fix|arch|agent|cn|speed']) assert(prompt.includes(phrase),phrase);
     assert(prompt.includes('[36] '+snippets[35]));assert(!prompt.includes('[37] '+snippets[36]));
+  });
+  await test('v4.10 canonical model references, legacy usage and calibration effort',()=>{
+    for(const [raw,modelId,effort] of [
+      ['gemini-4-hydrogen-tiered-high','gemini-4-hydrogen','High'],
+      ['gemini-4-hydrogen-tiered-xhigh','gemini-4-hydrogen','High'],
+      ['gemini-4-hydrogen-medium','gemini-4-hydrogen','Medium'],
+      ['gemini-helium-tiered-xhigh','gemini-helium','High'],
+      ['gemini-4-neon-high','gemini-4-neon','High'],
+      ['claude-opus-5-5-high','claude-opus-5-5','High'],
+      [' G\x00emini-tiered-tiered-LOW ','Gemini','Low'],
+      ['gpt-6.2-sol','gpt-6.2-sol','unknown'],
+      ['model-high-tiered','model','unknown']
+    ]) assert.deepEqual(normalizeModelRef(raw),{modelId,effort});
+    assert.equal(normalizeModelRef('x'.repeat(90)+'-medium').modelId.length,80);
+    const insert=db.prepare('INSERT INTO usage_entries(id,host,source,label,tokens,observed_at) VALUES(?,?,?,?,?,?)');
+    insert.run('legacy-hydrogen-a','antigravity','history','gemini-4-hydrogen-tiered-high · legacy',12,'2026-12-21T00:00:00Z');
+    insert.run('legacy-hydrogen-b','antigravity','history','gemini-4-hydrogen-medium · legacy',30,'2026-12-21T00:00:00Z');
+    const snapshot=createDispatcher(db)('workspace.snapshot');
+    assert.deepEqual(snapshot.models.filter(m=>m.id.startsWith('gemini-4-hydrogen')).map(m=>[m.id,m.usageStats]),[['gemini-4-hydrogen',{count:2,totalTokens:42}]]);
+    assert.equal(snapshot.diagnostics.schemaVersion,1);
+    const batch=quickCalibrate(db,{confirm:true,ratings:[
+      {modelId:'gemini-4-hydrogen-tiered-low',dimId:'code',score:80},
+      {modelId:'claude-sonnet-5-5-high',effort:'Medium',dimId:'code',score:81}
+    ]});
+    assert.deepEqual(db.prepare('SELECT model_id,effort FROM rating_events WHERE batch_id=? ORDER BY model_id').all(batch.batchId).map(r=>({...r})),[
+      {model_id:'claude-sonnet-5-5',effort:'Medium'},{model_id:'gemini-4-hydrogen',effort:'Low'}
+    ]);
+    revertImportBatch(db,{batchId:batch.batchId,confirm:true});
+    db.prepare("DELETE FROM usage_entries WHERE id IN ('legacy-hydrogen-a','legacy-hydrogen-b')").run();
+  });
+  await test('v4.10 visible assistant context uses the preceding model and redacts both sides',()=>{
+    for(const host of ['antigravity','codex']) {
+      const agy=host==='antigravity',sourceDir=path.join(lab,'paired-'+host);
+      fs.mkdirSync(sourceDir);
+      const user=message=>agy?{type:'USER_INPUT',content:message}:{type:'event_msg',payload:{type:'user_message',message}};
+      const context=model=>({type:'turn_context',payload:{model}});
+      const assistant=content=>({type:'PLANNER_RESPONSE',model:'gemini-4-neon-tiered-high',content,thinking:'IGNORE_PRIVATE_THINKING'});
+      const rows=agy?[
+        user('Please use concise language in replies'),
+        ...Array.from({length:3},()=>({type:'PLANNER_RESPONSE',model:'gemini-4-hydrogen-medium',content:''})),
+        assistant('## Layout\nUse two columns with sk-synthetic-assistant'),
+        {type:'PLANNER_RESPONSE',model:'gemini-4-carbon-high',content:'',thinking:'IGNORE_PRIVATE_THINKING'},
+        user('Prefer one column, contact fixture@example.invalid'),
+        user('Always include a clear conclusion')
+      ]:[
+        user('Please use concise language in replies'),
+        context('gpt-6.2-sol'),context('gpt-6.2-sol'),context('gpt-6.2-sol'),
+        context('gemini-4-neon-tiered-xhigh'),
+        {type:'response_item',payload:{role:'assistant',content:[{type:'output_text',text:'## Layout\nUse two columns with sk-synthetic-assistant'},{type:'reasoning',text:'IGNORE_PRIVATE_THINKING'}]}},
+        context('gpt-6.2-sol'),
+        user('Prefer one column, contact fixture@example.invalid'),
+        {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:'Prefer one column, contact fixture@example.invalid'}]}},
+        context('gpt-6.2-sol-medium'),
+        {type:'event_msg',payload:{type:'agent_message',message:'Use a compact summary with password=synthetic-pass'}},
+        user('Always include a clear conclusion')
+      ];
+      fs.writeFileSync(path.join(sourceDir,agy?'transcript.jsonl':'rollout-paired.jsonl'),rows.map(row=>JSON.stringify(row)).join('\n'));
+      const preview=previewLocalSnippets(db,{host,sourceDir});
+      assert.equal(preview.conversationsSampled,1);assert.equal(preview.snippetCount,3);
+      const label=agy?'Antigravity':'Codex';
+      const pair=preview.items.find(i=>i.text.includes('Prefer one column'));
+      assert.equal(pair.text,`[${label} · gemini-4-neon · High] 上轮模型回复：Layout Use two columns with [REDACTED:api_key] ｜ 用户反馈：Prefer one column, contact [REDACTED:email]`);
+      assert.deepEqual(pair.redactions,['api_key','email']);
+      const first=preview.items.find(i=>i.text.includes('Please use concise'));
+      assert(first.text.includes('用户需求：'));assert(first.text.length<=420);
+      const last=preview.items.find(i=>i.text.includes('Always include'));
+      assert.equal(agy?last.text.includes('用户需求：'):last.text.startsWith('[Codex · gpt-6.2-sol · Medium] 上轮模型回复：Use a compact summary with [REDACTED:credential] ｜ 用户反馈：'),true);
+      assert.equal(preview.redactedCount,agy?1:2);
+      for(const secret of ['sk-synthetic-assistant','fixture@example.invalid','synthetic-pass','IGNORE_PRIVATE_THINKING']) assert(!JSON.stringify(preview).includes(secret));
+    }
+  });
+  await test('v4.10 extraction retries compatibility errors and reports safe queued diagnostics',async()=>{
+    const apiDb=openV4Db(path.join(lab,'v410-api'));
+    try {
+      const endpoint='https://deepseek.invalid/v1',meta={endpoint,provider:'DeepSeek',model:'fixture'};
+      createDispatcher(apiDb)('settings.set',{apis:{primary:{...meta,status:'online'}}});
+      const preferences=[{category:'沟通习惯',text:'先简短给出结论，再按需要补充具体验证证据'}];
+      const ratings=[{modelId:'gemini-4-neon-tiered-xhigh',dimId:'ui',score:91,effort:'High'},{modelId:'gemini-4-hydrogen-medium',dimId:'code',score:80}];
+      const requests=[];
+      const transport=createLiveExtractorTransport(apiDb,{fetchFn:async(url,options)=>{
+        assert.equal(url,endpoint+'/chat/completions');
+        requests.push(JSON.parse(options.body));
+        if(requests.length===1) return new Response('response_format unsupported',{status:400});
+        return new Response(JSON.stringify({choices:[{message:{content:JSON.stringify({preferences,ratings})}}]}));
+      }});
+      const args={host:'antigravity',snippets:['[Antigravity · gemini-4-neon · High] 上轮模型回复：布局已完成 ｜ 用户反馈：我喜欢这个布局'],confirm:true};
+      const batch=await runExtractionBatch(apiDb,{...args,transport});
+      assert.equal(requests.length,2);assert.deepEqual(requests[0].response_format,{type:'json_object'});
+      assert(!Object.hasOwn(requests[1],'response_format'));assert.equal(requests[1].max_tokens,8192);
+      assert.equal(batch.channelUsed,'primary');assert.equal(batch.ratingsImported,2);assert.equal(batch.preferencesPending,1);
+      assert.deepEqual(apiDb.prepare('SELECT model_id,effort FROM rating_events WHERE batch_id=? ORDER BY model_id').all(batch.batchId).map(r=>({...r})),[
+        {model_id:'gemini-4-hydrogen',effort:'Medium'},{model_id:'gemini-4-neon',effort:'High'}
+      ]);
+      assert.equal(apiDb.prepare('SELECT text FROM preferences WHERE batch_id=?').get(batch.batchId).text,preferences[0].text);
+      for(const [errorCode,fetchFn] of [
+        ['HTTP_400',async()=>new Response('synthetic provider secret',{status:400})],
+        ['INVALID_EXTRACTOR_JSON',async()=>new Response('not JSON')],
+        ['TRUNCATED_BY_REASONING',async()=>new Response(JSON.stringify({choices:[{finish_reason:'length',message:{content:'',reasoning_content:'thinking'}}]}))],
+        ['INVALID_EXTRACTOR_JSON',async()=>new Response(JSON.stringify({choices:[{message:{content:'{}'}}]}))],
+        ['TIMEOUT',async()=>{throw new DOMException('synthetic provider secret','TimeoutError');}],
+        ['TRANSPORT_FAILED',async()=>{throw new Error('synthetic provider secret');}]
+      ]) {
+        let calls=0;
+        const failing=createLiveExtractorTransport(apiDb,{fetchFn:async(...params)=>{calls++;return fetchFn(...params);}});
+        assert.deepEqual(await failing('primary',meta,args),{ok:false,errorCode});
+        assert.equal(calls,errorCode==='HTTP_400'?2:1);
+        const queued=await runExtractionBatch(apiDb,{...args,transport:failing});
+        assert.equal(queued.queuedCount,1);assert.equal(queued.lastError,errorCode);
+        assert.equal(queued.ratingsImported,0);assert.equal(queued.preferencesPending,0);
+        revertImportBatch(apiDb,{batchId:queued.batchId,confirm:true});
+      }
+      const deferred=await runExtractionBatch(apiDb,{...args,enqueueOnly:true,transport});
+      assert.equal(deferred.lastError,null);assert.equal(deferred.queuedCount,1);
+      revertImportBatch(apiDb,{batchId:deferred.batchId,confirm:true});
+      assert.equal(apiDb.prepare('PRAGMA user_version').get().user_version,1);
+    } finally {apiDb.close();}
   });
 } finally {
   db?.close();

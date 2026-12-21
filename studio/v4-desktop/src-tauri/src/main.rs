@@ -335,7 +335,7 @@ impl DaemonBridge {
     }
     fn rpc(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let timeout = match method {
-            "coldstart.run_extract" => Duration::from_secs(55),
+            "coldstart.run_extract" => Duration::from_secs(75),
             "coldstart.preview_usage" | "coldstart.import_usage" | "coldstart.preview_local_snippets" => Duration::from_secs(30),
             "apis.test" | "quotas.refresh" => Duration::from_secs(25),
             _ => Duration::from_secs(15),

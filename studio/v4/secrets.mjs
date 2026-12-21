@@ -3,6 +3,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {createCipheriv,createDecipheriv,createHash,randomBytes,randomUUID} from 'node:crypto';
 import {assertLocalPath,check,homes,transaction} from './db.mjs';
+import {normalizeModelRef} from './coldstart.mjs';
 
 const channels=['primary','privateBackup'];
 function validateChannel(channel) {
@@ -196,7 +197,7 @@ function extractJsonBlock(text) {
 
 // Explicit user-triggered live extractor transport for coldstart Layer 2.
 // Receives ONLY locally redacted snippets; falls back cleanly to arbiter failover/queue on error.
-export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeoutMs=45000}={}) {
+export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeoutMs=60000}={}) {
   return async (channel,endpointMeta,payload)=>{
     const secretChannel=channel==='private_backup'?'privateBackup':'primary';
     const apiKey=getApiKey(db,secretChannel);
@@ -208,26 +209,28 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
     if(!snippets.length) return {ok:true,data:{preferences:[],ratings:[]}};
 
     const prompt=[
-      '你正在帮一位开发者建立个人长期偏好档案与模型使用档案。',
-      '输入是来自多个真实历史对话的已脱敏用户反馈（已标注当时使用的平台与模型）。',
+      '你正在帮一位开发者建立「跨项目长期个人偏好档案」与「历史模型表现档案」。',
+      '输入是来自多个真实历史对话的已脱敏片段（已标注当时使用的平台、规范化 modelId 与可选 effort）。有「上轮模型回复 ｜ 用户反馈」配对时，请结合前文回复和用户真实反应来判断；纯「用户需求」仅用于理解上下文，不作为模型评分依据。',
       '',
-      '一、提取 preferences（个人偏好，4–8 条，跨项目复用）：',
-      '- 必须写得像「给新合作搭档的个人说明书」，具体到能直接照做，拒绝空泛大道理。',
+      '一、提取 preferences（跨项目长期偏好，4–6 条，宁缺毋滥）：',
+      '- 必须满足「换到任意一个全新项目都依然成立」：写得像给新合作搭档的个人说明书，具体到能直接照做。',
+      '- 严禁把一次性任务细节或临时调试指令当作长期偏好：例如某次具体起名/艺名、某次临时修 Bug（冷启动、模型列表报错、要求看提示词、临时等20分钟等）都绝不能入库！',
       '- 按 4 个角度挖掘：',
-      '  1) 审美风格（配色倾向、信息密度、组件克制、反感的布局或样式）',
-      '  2) 交互直觉（功能收纳原则、减少打扰、不暴露底层术语、默认行为预期）',
-      '  3) 协作节奏（先方案或原型再动工、返工容忍度、一次到位与验收习惯）',
-      '  4) 沟通习惯（回复篇幅、直接给结论、证据透明度）',
-      '- 写法要求：每条 15–50 字，直接写具体偏好或雷区，严禁写“注重用户体验”“保持良好架构”等空话，严禁出现具体项目名、目录路径或文件名。',
+      '  1) 审美风格（配色倾向、信息密度、组件克制、视觉比例或离线交付形态）',
+      '  2) 交互直觉（低频功能收纳原则、禁用项置灰可见而非隐藏、减少打扰与不暴露底层术语）',
+      '  3) 协作节奏（先原型或方案确认再动工、一次闭环交付、验收与提交习惯）',
+      '  4) 沟通习惯（逐条编号回应、先给结论和根因、用可验证数据说话）',
+      '- 写法要求：每条 15–48 字，严禁空话（如“注重用户体验”），严禁出现项目名、文件路径、代码标识符；rationale 用一句自然中文概括跨对话共性依据，严禁出现“片段1”“片段9”等编号。',
       '',
-      '二、提取 ratings（历史模型表现评分，仅针对片段中明确标注了模型且有用户正向或负向反馈的记录，最多 8 条）：',
-      '- 根据用户的真实反馈（称赞/一次满意给 85–95；小修可接受给 75–84；明确吐槽/反复返工/跑不通给 50–72）给出客观分值；',
-      '- 必须绑定到片段中实际出现的 modelId 与最匹配的维度 dimId（ui|code|fix|arch|agent|cn|speed），并在 reason 中写明是哪类表现得分或扣分。',
+      '二、提取 ratings（历史模型表现评分，最多 8 条，覆盖出现过真实反馈的不同模型）：',
+      '- 仅针对片段中标注了 modelId 且存在明确用户正向或负向反应的记录：一次满意/称赞 85–94；小修可接受 75–84；误解意图或明确返工/吐槽 55–72。',
+      '- 绑定到规范化 modelId 与最匹配的维度 dimId（ui|code|fix|arch|agent|cn|speed），标签中有 effort 则照录，否则 unknown。',
+      '- 同一模型在同一维度若有多条相似负向反馈，合并为一条客观评价；reason 用自然中文简明说明得分或扣分表现，不写内部任务编号、片段编号或底层报错代号。',
       '',
-      '严格输出纯 JSON（不要额外解释）：{"preferences":[{"category":"审美风格|交互直觉|协作节奏|沟通习惯","text":"...","rationale":"来自片段的共性依据"}],"ratings":[{"modelId":"...","dimId":"ui|code|fix|arch|agent|cn|speed","score":85,"reason":"..."}]}',
+      '严格输出纯 JSON（不要额外解释）：{"preferences":[{"category":"审美风格|交互直觉|协作节奏|沟通习惯","text":"...","rationale":"..."}],"ratings":[{"modelId":"...","effort":"High|Medium|Low|unknown","dimId":"ui|code|fix|arch|agent|cn|speed","score":85,"reason":"..."}]}',
       '',
       '历史片段：',
-      ...snippets.map((s,i)=>`[${i+1}] ${String(s).slice(0,400)}`)
+      ...snippets.map((s,i)=>`[${i+1}] ${String(s).slice(0,520)}`)
     ].join('\n');
 
     const headers={'content-type':'application/json'};
@@ -239,21 +242,33 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
     try {
       const signal=AbortSignal.timeout(timeoutMs);
       const body=anthropic
-        ? {model,max_tokens:1800,messages:[{role:'user',content:prompt}]}
-        : {model,temperature:0.2,max_tokens:1800,messages:[{role:'system',content:'你是精准的结构化信息提炼助手，仅输出合法 JSON 对象。'},{role:'user',content:prompt}]};
-      const res=await fetchFn(base+(anthropic?'/messages':'/chat/completions'),{
+        ? {model,max_tokens:4096,messages:[{role:'user',content:prompt}]}
+        : {model,temperature:0.2,max_tokens:8192,response_format:{type:'json_object'},messages:[{role:'system',content:'你是精准的结构化信息提炼助手，仅输出合法 JSON 对象。'},{role:'user',content:prompt}]};
+      const request=()=>fetchFn(base+(anthropic?'/messages':'/chat/completions'),{
         method:'POST',headers,signal,redirect:'error',body:JSON.stringify(body)
       });
+      let res=await request();
+      if(!anthropic&&res.status===400) {
+        void res.body?.cancel().catch(()=>{});
+        delete body.response_format;
+        res=await request();
+      }
       if(!res.ok) {
         void res.body?.cancel().catch(()=>{});
         return {ok:false,errorCode:'HTTP_'+res.status};
       }
-      const json=await res.json();
+      let json;
+      try {json=await res.json();} catch(error) {
+        if(error instanceof SyntaxError) return {ok:false,errorCode:'INVALID_EXTRACTOR_JSON'};
+        throw error;
+      }
+      const choice=json?.choices?.[0];
       const rawText=anthropic
         ? (json?.content?.find(c=>c?.type==='text')?.text??'')
-        : (json?.choices?.[0]?.message?.content??'');
+        : (choice?.message?.content??'');
+      if(!anthropic&&!rawText.trim()&&choice?.finish_reason==='length') return {ok:false,errorCode:'TRUNCATED_BY_REASONING'};
       const parsed=extractJsonBlock(rawText);
-      if(!parsed||typeof parsed!=='object') return {ok:false,errorCode:'INVALID_EXTRACTOR_JSON'};
+      if(!parsed||(!Array.isArray(parsed.preferences)&&!Array.isArray(parsed.ratings))) return {ok:false,errorCode:'INVALID_EXTRACTOR_JSON'};
       const preferences=Array.isArray(parsed.preferences)?parsed.preferences
         .filter(p=>p&&typeof p.text==='string'&&p.text.trim().length>1)
         .slice(0,10)
@@ -262,11 +277,14 @@ export function createLiveExtractorTransport(db,{fetchFn=globalThis.fetch,timeou
       const ratings=Array.isArray(parsed.ratings)?parsed.ratings
         .filter(r=>r&&typeof r.modelId==='string'&&r.modelId.trim()&&VALID_DIMS.has(r.dimId)&&Number.isFinite(Number(r.score)))
         .slice(0,10)
-        .map(r=>({modelId:r.modelId.trim().slice(0,80),dimId:r.dimId,score:Math.max(0,Math.min(100,Math.round(Number(r.score)))),reason:typeof r.reason==='string'?r.reason.trim().slice(0,200):null}))
+        .map(r=>{
+          const {modelId,effort}=normalizeModelRef(r.modelId);
+          return {modelId,effort:['High','Medium','Low','unknown'].includes(r.effort)?r.effort:effort,dimId:r.dimId,score:Math.max(0,Math.min(100,Math.round(Number(r.score)))),reason:typeof r.reason==='string'?r.reason.trim().slice(0,200):null};
+        }).filter(r=>r.modelId)
         :[];
       return {ok:true,data:{preferences,ratings}};
-    } catch {
-      return {ok:false,errorCode:'TRANSPORT_FAILED'};
+    } catch(error) {
+      return {ok:false,errorCode:['TimeoutError','AbortError'].includes(error?.name)?'TIMEOUT':'TRANSPORT_FAILED'};
     }
   };
 }

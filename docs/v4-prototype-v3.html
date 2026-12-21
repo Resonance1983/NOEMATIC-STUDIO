@@ -1,0 +1,1093 @@
+<!doctype html>
+<html lang="zh-CN" data-resolved-theme="obsidian">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NOEMATIC STUDIO v4.11 — 视觉方案原型 (Rev 4 · 一行总览 + 完整下钻详情)</title>
+<style>
+  :root,
+  [data-resolved-theme="obsidian"] {
+    color-scheme: dark;
+    --stage: #07090d;
+    --win: #0f131a;
+    --side: #0a0d12;
+    --surface: #151b24;
+    --surface-subtle: #10151d;
+    --surface-elev: #1b2330;
+    --hover: rgba(255, 255, 255, 0.048);
+    --active-bg: rgba(255, 255, 255, 0.08);
+    --line: rgba(255, 255, 255, 0.075);
+    --line-strong: rgba(255, 255, 255, 0.14);
+    --ink: #f1f5f9;
+    --ink-2: #9aa6b8;
+    --ink-3: #647287;
+    --accent: #10b981;
+    --accent-ink: #041911;
+    --accent-soft: rgba(16, 185, 129, 0.13);
+    --accent-border: rgba(16, 185, 129, 0.34);
+    --indigo: #60a5fa;
+    --indigo-soft: rgba(96, 165, 250, 0.14);
+    --violet: #a78bfa;
+    --amber: #f59e0b;
+    --amber-soft: rgba(245, 158, 11, 0.13);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.13);
+    --shadow-win: 0 32px 84px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --shadow-pop: 0 18px 48px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.11);
+  }
+  [data-resolved-theme="frost"] {
+    color-scheme: light;
+    --stage: #e6ebf2;
+    --win: #f8fafc;
+    --side: #f1f4f9;
+    --surface: #ffffff;
+    --surface-subtle: #f3f6fa;
+    --surface-elev: #ffffff;
+    --hover: rgba(15, 23, 42, 0.04);
+    --active-bg: rgba(15, 23, 42, 0.075);
+    --line: rgba(15, 23, 42, 0.085);
+    --line-strong: rgba(15, 23, 42, 0.16);
+    --ink: #0f172a;
+    --ink-2: #475569;
+    --ink-3: #64748b;
+    --accent: #0d9488;
+    --accent-ink: #ffffff;
+    --accent-soft: rgba(13, 148, 136, 0.10);
+    --accent-border: rgba(13, 148, 136, 0.30);
+    --indigo: #4f46e5;
+    --indigo-soft: rgba(79, 70, 229, 0.10);
+    --violet: #7c3aed;
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, 0.10);
+    --danger: #dc2626;
+    --danger-soft: rgba(220, 38, 38, 0.09);
+    --shadow-win: 0 24px 64px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.07);
+    --shadow-pop: 0 18px 48px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--stage); color: var(--ink);
+    font-family: "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    font-size: 13.5px; line-height: 1.55; padding: 20px 24px 36px;
+  }
+  .mono, .num {
+    font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  button { cursor: pointer; border: 0; background: transparent; color: inherit; font: inherit; }
+
+  .proto-bar {
+    max-width: 1120px; margin: 0 auto 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 10px 14px; border-radius: 11px; background: var(--surface); border: 1px solid var(--line-strong);
+  }
+  .proto-bar .hint { font-size: 12px; color: var(--ink-2); }
+
+  .window {
+    max-width: 1120px; height: 760px; margin: 0 auto; border-radius: 14px; overflow: hidden;
+    background: var(--win); box-shadow: var(--shadow-win);
+    display: grid; grid-template-columns: 204px minmax(0, 1fr); position: relative;
+  }
+  .sidebar {
+    background: var(--side); border-right: 1px solid var(--line); padding: 16px 10px;
+    display: flex; flex-direction: column;
+  }
+  .mark {
+    width: 22px; height: 22px; border-radius: 6px;
+    background: linear-gradient(135deg, var(--accent), var(--indigo));
+    color: #fff; font-weight: 800; font-size: 11px; display: grid; place-items: center;
+  }
+  .health-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 550;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);
+  }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; flex-shrink: 0; }
+  .dot.indigo { background: var(--indigo); }
+  .dot.violet { background: var(--violet); }
+
+  .nav-item {
+    width: 100%; display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border-radius: 8px;
+    color: var(--ink-2); font-size: 13px; font-weight: 500; text-align: left; margin-bottom: 2px;
+  }
+  .nav-item:hover { background: var(--hover); color: var(--ink); }
+  .nav-item.active { background: var(--active-bg); color: var(--ink); font-weight: 600; }
+  .nav-dot {
+    margin-left: auto; font-size: 10.5px; font-weight: 700;
+    padding: 1px 6px; border-radius: 99px; background: var(--amber-soft); color: var(--amber);
+  }
+
+  .main { padding: 24px 28px 80px; overflow-y: auto; position: relative; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
+  .page-title { font-size: 20px; font-weight: 700; margin: 0; letter-spacing: -0.015em; }
+  .sub { font-size: 12px; color: var(--ink-2); margin: 0; }
+  .muted { font-size: 11.5px; color: var(--ink-3); }
+  .eyebrow { font-size: 11px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); margin: 0 0 8px; }
+
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .between { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .stack { display: flex; flex-direction: column; gap: 18px; }
+  .stack-sm { display: flex; flex-direction: column; gap: 10px; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    padding: 6px 12px; border-radius: 7px; font-size: 12px; font-weight: 550;
+    border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+    transition: all 0.14s;
+  }
+  .btn:hover { background: var(--hover); }
+  .btn:disabled { opacity: 0.38; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); border-color: transparent; color: var(--accent-ink); font-weight: 650; }
+  .btn-primary:hover { filter: brightness(1.06); background: var(--accent); }
+  .btn-quiet { border-color: transparent; background: transparent; color: var(--ink-2); }
+  .btn-quiet:hover { background: var(--hover); color: var(--ink); }
+  .btn-danger { border-color: rgba(248, 113, 113, 0.35); background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+  .btn-danger-solid { border-color: transparent; background: var(--danger); color: #fff; font-weight: 650; }
+  .btn-active-mode { background: var(--indigo-soft); border-color: rgba(96, 165, 250, 0.4); color: var(--indigo); font-weight: 650; }
+
+  .tag {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 6px;
+    background: var(--active-bg); color: var(--ink-2);
+  }
+  .tag.ok { background: var(--accent-soft); color: var(--accent); }
+  .tag.indigo { background: var(--indigo-soft); color: var(--indigo); }
+  .tag.warn { background: var(--amber-soft); color: var(--amber); }
+  .tag.bad { background: var(--danger-soft); color: var(--danger); }
+
+  .tabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); }
+  .tab-btn {
+    padding: 8px 2px 10px; font-size: 13px; font-weight: 550; color: var(--ink-3);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tab-btn.active { color: var(--ink); border-bottom-color: var(--accent); font-weight: 650; }
+
+  .group-box { background: var(--surface); border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
+  .group-row {
+    padding: 12px 15px; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .group-row:last-child { border-bottom: 0; }
+  .group-row.interactive:hover { background: var(--hover); cursor: pointer; }
+
+  /* Ultra-clean Leaderboard */
+  .lb-head, .lb-item {
+    display: grid; grid-template-columns: 30px minmax(200px, 1.45fr) 156px 84px;
+    align-items: center; gap: 14px; padding: 12px 15px; transition: background 0.12s;
+  }
+  .lb-compare .lb-head, .lb-compare .lb-item {
+    grid-template-columns: 26px 30px minmax(190px, 1.45fr) 148px 84px;
+  }
+  .lb-head { font-size: 11px; color: var(--ink-3); font-weight: 600; border-bottom: 1px solid var(--line); padding-top: 9px; padding-bottom: 9px; }
+  .lb-item { border-bottom: 1px solid var(--line); }
+  .lb-item:last-child { border-bottom: 0; }
+  .lb-item:hover { background: var(--hover); cursor: pointer; }
+  .lb-item.selected { background: rgba(96, 165, 250, 0.08); }
+  .lb-check { width: 15px; height: 15px; accent-color: var(--indigo); cursor: pointer; }
+
+  .stack-bar { display: flex; height: 6px; border-radius: 99px; overflow: hidden; background: var(--active-bg); }
+  .stack-bar > span { height: 100%; }
+
+  .compare-dock {
+    position: sticky; bottom: 12px; margin-top: 14px; padding: 10px 14px; border-radius: 11px;
+    background: var(--surface-elev); border: 1px solid rgba(96, 165, 250, 0.38); box-shadow: var(--shadow-pop);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; animation: pop 0.16s ease;
+  }
+
+  /* ==================== Model Detail Modal: Level 1 (1-line ultra-short) ==================== */
+  .hero-score-card {
+    display: grid; grid-template-columns: 132px 1fr; gap: 18px; align-items: center;
+    padding: 15px 18px; border-radius: 11px;
+    background: var(--surface); border: 1px solid var(--line-strong); margin-bottom: 16px;
+  }
+  .hero-score-left { padding-right: 16px; border-right: 1px solid var(--line); }
+  .hero-score-num { font-size: 34px; font-weight: 780; line-height: 1.05; color: var(--accent); }
+  .weight-row {
+    display: grid; grid-template-columns: 74px 1fr 104px; align-items: center; gap: 10px; font-size: 12px;
+  }
+  .weight-row + .weight-row { margin-top: 7px; }
+
+  /* Compact 1-Line Scannable Rating Row */
+  .r-line {
+    display: grid;
+    grid-template-columns: 38px 66px 64px minmax(0, 1fr) 48px 44px;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+  .r-line:last-child { border-bottom: 0; }
+  .r-line:hover { background: var(--hover); }
+  .r-score { font-size: 15px; font-weight: 750; color: var(--accent); }
+  .r-score.mid { color: var(--amber); }
+  .r-score.low { color: var(--danger); }
+  .r-brief {
+    font-size: 13px; color: var(--ink);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  /* ==================== Level 2: Full Drill-Down Detail View ==================== */
+  .detail-section { margin-bottom: 16px; }
+  .summary-prose {
+    padding: 13px 15px; border-radius: 10px;
+    background: var(--surface); border: 1px solid var(--line-strong);
+    font-size: 13.5px; color: var(--ink); line-height: 1.7;
+  }
+
+  /* Full Readable Multi-Turn Redacted Transcript */
+  .transcript-box {
+    max-height: 280px;
+    overflow-y: auto;
+    border-radius: 10px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .turn {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--win);
+    border: 1px solid var(--line);
+  }
+  .turn.user {
+    border-left: 3px solid var(--accent);
+  }
+  .turn.assistant {
+    border-left: 3px solid var(--indigo);
+  }
+  .turn-role {
+    font-size: 11px; font-weight: 650; color: var(--ink-3);
+    margin-bottom: 4px; display: flex; justify-content: space-between;
+  }
+  .turn-body {
+    font-size: 12.5px; color: var(--ink-2); line-height: 1.65; white-space: pre-wrap;
+  }
+  .turn.user .turn-body { color: var(--ink); }
+
+  .meta-footer {
+    padding-top: 12px; border-top: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    font-size: 12px; color: var(--ink-3);
+  }
+
+  /* Preferences Ultra-Clean Level 1 Row */
+  .p-line {
+    padding: 12px 15px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    transition: background 0.12s;
+  }
+  .p-line:last-child { border-bottom: 0; }
+  .p-line:hover { background: var(--hover); }
+  .p-main { flex: 1; min-width: 0; cursor: pointer; }
+  .p-text { font-size: 13.5px; font-weight: 600; color: var(--ink); line-height: 1.45; }
+
+  .confirm-check-box {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 13px; border-radius: 9px;
+    background: var(--danger-soft); border: 1px solid rgba(248, 113, 113, 0.30);
+    cursor: pointer; margin-bottom: 14px; user-select: none;
+  }
+  .confirm-check-box input { width: 16px; height: 16px; accent-color: var(--danger); cursor: pointer; flex-shrink: 0; }
+
+  .modal-bg {
+    position: absolute; inset: 0; z-index: 50;
+    background: rgba(0, 0, 0, 0.58); backdrop-filter: blur(4px);
+    display: grid; place-items: center; padding: 18px;
+  }
+  .modal-box {
+    width: 680px; max-width: 100%; max-height: 88%; overflow-y: auto;
+    background: var(--win); border: 1px solid var(--line-strong);
+    border-radius: 14px; padding: 20px 22px; box-shadow: var(--shadow-win);
+  }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .bar { height: 5px; border-radius: 99px; background: var(--active-bg); overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 99px; }
+
+  @keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<div class="proto-bar">
+  <div class="row">
+    <span class="tag ok">NOEMATIC STUDIO v4.11 原型 (Rev 4)</span>
+    <span class="hint">一级列表极度精简（一行扫完）→ 点任意评价或偏好下钻完整详情页（完整一段话总结 + 完整多段脱敏对话原文 + 底部采集模型）</span>
+  </div>
+  <div class="row">
+    <button class="btn" onclick="toggleTheme()">切换白天 / 黑夜</button>
+  </div>
+</div>
+
+<div class="window">
+  <aside class="sidebar">
+    <div class="row" style="padding: 4px 10px 10px;">
+      <div class="mark">N</div>
+      <strong style="font-size: 13px;">NOEMATIC</strong>
+    </div>
+    <div style="padding: 0 8px 14px;">
+      <span class="health-pill"><span class="dot"></span>本地服务正常</span>
+    </div>
+    <nav>
+      <button class="nav-item active" data-nav="models" onclick="switchNav('models')">★ 模型经验</button>
+      <button class="nav-item" data-nav="preferences" onclick="switchNav('preferences')">♥ 个人偏好 <span class="nav-dot">3</span></button>
+      <button class="nav-item" data-nav="settings" onclick="switchNav('settings')">⚙ 连接与设置</button>
+    </nav>
+    <div style="margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line);">
+      <div class="muted" style="padding: 0 8px;">v4.11 Rev 4 审阅版</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- ==================== VIEW 1: MODELS ==================== -->
+    <section id="view-models" class="stack">
+      <div class="page-head" style="margin-bottom: 0;">
+        <div>
+          <h2 class="page-title">模型经验</h2>
+          <p class="sub" style="margin-top: 3px;">综合多源权威基准与个人历史实测，点击任意模型查看得分构成与历史评价</p>
+        </div>
+        <div class="row">
+          <button class="btn" id="compareModeBtn" onclick="toggleCompareMode()">⇄ 模型对比</button>
+          <button class="btn btn-quiet">⚙ 规则</button>
+          <button class="btn btn-primary">+ 录入评价</button>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab-btn active" id="tab-board" onclick="switchModelTab('board')">能力排行</button>
+        <button class="tab-btn" id="tab-sources" onclick="switchModelTab('sources')">权威来源 (<span id="authCount">8</span>/8)</button>
+      </div>
+
+      <div id="sub-board" class="stack-sm">
+        <div class="between" style="flex-wrap: wrap;">
+          <div class="row" style="gap: 4px;">
+            <button class="btn btn-primary">综合</button>
+            <button class="btn btn-quiet">前端审美</button>
+            <button class="btn btn-quiet">工程实现</button>
+            <button class="btn btn-quiet">缺陷修复</button>
+            <button class="btn btn-quiet">架构推理</button>
+            <button class="btn btn-quiet">自主执行</button>
+            <button class="btn btn-quiet">中文表达</button>
+          </div>
+          <span class="muted"><span class="dot indigo"></span> 权威 · <span class="dot"></span> 近期 · <span class="dot violet"></span> 历史</span>
+        </div>
+
+        <div class="group-box" id="lbWrap">
+          <div class="lb-head">
+            <span class="col-check hidden">选</span>
+            <span style="text-align: center;">#</span>
+            <span>模型</span>
+            <span>得分构成</span>
+            <span style="text-align: right;">综合分</span>
+          </div>
+          <div id="lbRows"></div>
+        </div>
+
+        <div class="compare-dock hidden" id="compareDock">
+          <div class="row">
+            <span class="tag indigo">对比模式</span>
+            <span class="sub">已选 <strong class="num" id="pickedCount">0</strong> / 4 个模型</span>
+          </div>
+          <div class="row">
+            <button class="btn btn-quiet" onclick="toggleCompareMode()">退出对比</button>
+            <button class="btn btn-primary" id="openRadarBtn" disabled onclick="openRadarModal()">查看雷达对比 ›</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="sub-sources" class="stack-sm hidden">
+        <div class="between card" style="padding: 13px 16px;">
+          <div>
+            <strong style="font-size: 13.5px;">多源权威基准（8 个源已生效）</strong>
+            <div class="muted" style="margin-top: 2px;">内置 2026-12 已核验公开基准快照，支持一键同步；未收录模型自动归一化跳过</div>
+          </div>
+          <button class="btn btn-primary" id="syncAuthBtn" onclick="simulateAuthSync()">↻ 同步权威基准</button>
+        </div>
+        <div class="group-box" id="authSourceList"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: PREFERENCES ==================== -->
+    <section id="view-preferences" class="stack hidden">
+      <div class="page-head" style="margin-bottom: 0;">
+        <div>
+          <h2 class="page-title">个人偏好</h2>
+          <p class="sub" style="margin-top: 3px;">列表保持极简，点击任意条目查看完整提炼总结与脱敏原始对话</p>
+        </div>
+      </div>
+
+      <div>
+        <div class="eyebrow" style="color: var(--amber);">待确认收录（3）</div>
+        <div class="group-box" style="border-color: rgba(245, 158, 11, 0.30);" id="prefList"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: SETTINGS ==================== -->
+    <section id="view-settings" class="stack hidden" style="max-width: 780px;">
+      <div class="page-head" style="margin-bottom: 0;">
+        <div>
+          <h2 class="page-title">连接与设置</h2>
+          <p class="sub" style="margin-top: 3px;">历史数据导入与一键清空均收拢于此</p>
+        </div>
+      </div>
+      <div>
+        <div class="eyebrow">数据与历史</div>
+        <div class="group-box">
+          <div class="group-row interactive">
+            <div>
+              <div class="row" style="gap: 7px;">
+                <strong style="font-size: 13px;">历史数据冷启动</strong>
+                <span class="tag ok">已导入 2 批</span>
+              </div>
+              <div class="muted" style="margin-top: 2px;">按需导入历史对话用量、个人偏好与模型历史评分（16MB 长会话全覆盖）</div>
+            </div>
+            <span class="muted">导入 / 管理 ›</span>
+          </div>
+          <div class="group-row">
+            <div>
+              <strong style="font-size: 13px; color: var(--danger);">清空所有 Studio 采集数据</strong>
+              <div class="muted" style="margin-top: 2px;">一键清空评价、个人偏好、历史用量与批次记录（保留工具连接、API 密钥与外观设置）</div>
+            </div>
+            <button class="btn btn-danger" onclick="openResetModal()">一键清空…</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== MODAL: MODEL DETAIL (Level 1 List <-> Level 2 Drill-down) ==================== -->
+  <div class="modal-bg hidden" id="modelModal">
+    <div class="modal-box">
+      <!-- State A: Model Overview + Ultra-short 1-Line Rating List -->
+      <div id="mmListView">
+        <div class="between" style="margin-bottom: 14px;">
+          <div class="row" style="gap: 8px;">
+            <strong style="font-size: 16px;" id="mmTitle"></strong>
+            <span class="tag" id="mmHost"></span>
+          </div>
+          <button class="btn btn-quiet" onclick="closeModal('modelModal')">✕</button>
+        </div>
+
+        <div class="hero-score-card" id="mmHero"></div>
+
+        <div class="between" style="margin-bottom: 8px;">
+          <span class="eyebrow" style="margin: 0;">历史评价（点击任意一行查看完整总结与脱敏原文）</span>
+        </div>
+        <div class="group-box" id="mmRatings"></div>
+      </div>
+
+      <!-- State B: Full Drill-down Detail for ONE Rating -->
+      <div id="mmDetailView" class="hidden">
+        <div class="between" style="margin-bottom: 14px;">
+          <button class="btn btn-quiet" style="padding: 4px 8px;" onclick="backToModelList()">← 返回列表</button>
+          <button class="btn btn-quiet" onclick="closeModal('modelModal')">✕</button>
+        </div>
+        <div id="mmDetailBody"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PREFERENCE DETAIL (Level 2) ==================== -->
+  <div class="modal-bg hidden" id="prefModal">
+    <div class="modal-box">
+      <div class="between" style="margin-bottom: 14px;">
+        <strong style="font-size: 15.5px;">个人偏好提炼详情</strong>
+        <button class="btn btn-quiet" onclick="closeModal('prefModal')">✕</button>
+      </div>
+      <div id="pmBody"></div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: RADAR COMPARE ==================== -->
+  <div class="modal-bg hidden" id="radarModal">
+    <div class="modal-box" style="width: 720px;">
+      <div class="between" style="margin-bottom: 14px;">
+        <strong style="font-size: 15.5px;">多模型能力雷达对比</strong>
+        <button class="btn btn-quiet" onclick="closeModal('radarModal')">✕</button>
+      </div>
+      <div style="display: grid; grid-template-columns: 290px 1fr; gap: 18px; align-items: center;">
+        <div class="card" style="text-align: center;">
+          <div class="row" style="justify-content: center; margin-bottom: 8px;" id="radarLegend"></div>
+          <svg viewBox="0 0 280 250" id="radarSvg" style="width: 100%; max-width: 260px;"></svg>
+        </div>
+        <div class="group-box" id="radarBars"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: RESET ALL DATA (Zero-Typing) ==================== -->
+  <div class="modal-bg hidden" id="resetModal">
+    <div class="modal-box" style="width: 490px;">
+      <div class="between" style="margin-bottom: 12px;">
+        <strong style="font-size: 15.5px; color: var(--danger);">清空所有 Studio 采集数据</strong>
+        <button class="btn btn-quiet" onclick="closeModal('resetModal')">✕</button>
+      </div>
+      <div class="eyebrow">将被清空</div>
+      <div class="group-box" style="margin-bottom: 12px;">
+        <div class="group-row" style="padding: 8px 13px;"><span>模型历史评价</span><strong class="num">24 条</strong></div>
+        <div class="group-row" style="padding: 8px 13px;"><span>个人偏好与修订记录</span><strong class="num">8 条</strong></div>
+        <div class="group-row" style="padding: 8px 13px;"><span>历史对话与任务用量</span><strong class="num">161 场</strong></div>
+        <div class="group-row" style="padding: 8px 13px;"><span>导入批次与容灾队列</span><strong class="num">4 批 / 0 项</strong></div>
+      </div>
+      <div class="card" style="padding: 10px 13px; margin-bottom: 14px; background: var(--surface-subtle);">
+        <strong style="font-size: 12px; color: var(--accent);">✓ 保留基础配置（无需重配）</strong>
+        <div class="muted" style="margin-top: 2px;">开发工具连接、API 密钥、已绑定项目、主题与工程守卫。</div>
+      </div>
+      <label class="confirm-check-box">
+        <input type="checkbox" id="resetAckCheck" onchange="toggleResetBtn()" />
+        <span style="font-size: 12.5px; font-weight: 550; color: var(--danger);">确认清空以上全部采集数据（不可恢复）</span>
+      </label>
+      <div class="between">
+        <button class="btn btn-quiet" onclick="closeModal('resetModal')">取消</button>
+        <button class="btn btn-danger-solid" id="resetExecBtn" disabled onclick="executeReset()">确认清空</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const MODELS = [
+  {
+    id: 'gpt-6.2-sol', host: 'Codex', total: 89.4, auth: 91.2, recent: null, history: 87.5,
+    wAuth: 50, wRec: 0, wHist: 50, samples: 12, calls: 35, tokensM: 68.4,
+    dims: { ui: 82, code: 93, fix: 91, arch: 89, agent: 92, cn: 85, speed: 88 },
+    ratings: [
+      {
+        score: 90, dim: '工程实现', sourceTag: '委派交付', sourceCls: 'indigo', date: '12-21',
+        brief: '模型规范化与单测一次全绿零返工',
+        effort: 'High', bucket: '更早历史', extractor: 'DeepSeek · deepseek-flash',
+        narrative: '[委派交付] 用户要求实现界面上模型名称规范化（剥离内部路由标识与思考档位后缀）以及上轮回复上下文配对采样，该模型独立完成全部 4 个核心后端模块修改并补齐 3 项回归用例，离线测试 30/30 与历史回归 9/9 全部通过，零返工，用户并未提出问题并直接进入下一阶段。',
+        relatedPref: '方案确认后一次做完整闭环并附可验证测试数据',
+        turns: [
+          {
+            role: '委派任务目标（脱敏）', kind: 'user',
+            body: '实现 normalizeModelRef 统一剥离内部 -tiered 与末尾 -xhigh/-high/-medium/-low 后缀，并将思考档位保留为评价权重元数据；升级 previewLocalSnippets 使其按时间序追踪前一条可见模型回复（忽略思考链）并与用户反馈配对；为 DeepSeek 提炼端点开启 json_object 模式并透传安全错误码；补齐 3 项离线单测并确保全部历史用例通过。'
+          },
+          {
+            role: '模型交付结果（gpt-6.2-sol · 脱敏）', kind: 'assistant',
+            body: '已完成全部 4 个后端文件修改：\n1. coldstart.mjs：新增 normalizeModelRef，升级跨对话配对采样并保留前文可见回复与对应模型；\n2. daemon.mjs：历史用量模型发现统一归一化，旧记录自动归并；\n3. secrets.mjs：开启 json_object 强约束与 HTTP 400 自动降级重试；\n4. v4.test.mjs：新增 3 项回归用例。\n\n验证结果：v4 测试 30/30 PASS，S2 回归 9/9 PASS，无报错退出。'
+          }
+        ]
+      },
+      {
+        score: 85, dim: '自主执行', sourceTag: '委派交付', sourceCls: 'indigo', date: '12-20',
+        brief: '桌面 RPC 与事务边界顺滑交付',
+        effort: 'High', bucket: '更早历史', extractor: 'DeepSeek · deepseek-flash',
+        narrative: '[委派交付] 按阶段简报独立实现桌面端受约束 RPC 接口与 SQLite 幂等事务边界，完整通过协议与并发异常测试，交付过程稳定无破坏性变更，主流程直接验收提交。',
+        relatedPref: null,
+        turns: [
+          {
+            role: '委派任务目标（脱敏）', kind: 'user',
+            body: '补齐 Phase 2 桌面端 12 个 RPC 路由、参数校验与 SQLite WAL 事务边界，确保 schema 版本维持 v1 且不改动只读基线目录。'
+          },
+          {
+            role: '模型交付结果（gpt-6.2-sol · 脱敏）', kind: 'assistant',
+            body: '已完成全部 RPC 与参数边界校验，新增对应并发与幂等单测，离线测试全量通过，零回归失败。'
+          }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'gemini-4-neon', host: 'Antigravity', total: 85.8, auth: 90.0, recent: 86.0, history: 81.2,
+    wAuth: 40, wRec: 20, wHist: 40, samples: 15, calls: 56, tokensM: 54.2,
+    dims: { ui: 91, code: 83, fix: 86, arch: 88, agent: 87, cn: 84, speed: 85 },
+    ratings: [
+      {
+        score: 88, dim: '缺陷修复', sourceTag: '对话实测', sourceCls: 'ok', date: '12-21',
+        brief: '三项编辑器交互缺陷一次修通获验收',
+        effort: 'High', bucket: '近 5 条', extractor: 'DeepSeek · deepseek-flash',
+        narrative: '[对话实测] 针对行为树节点拖线命中区过小等 3 项编辑器交互问题，该模型全部定位准确根因并一次修复，交付时附带了完整的编译动作数、耗时与零警告数据，用户直接验收并要求将全部改动提交推送。',
+        relatedPref: '汇报先给根因并附可验证编译/测试数据',
+        turns: [
+          {
+            role: '模型回复（gemini-4-neon · 脱敏）', kind: 'assistant',
+            body: '三个问题已全部定位根因、完成修复并通过编译验证（8/8 动作，耗时 12.63s，0 错误 / 0 代码警告）：\n1. 行为树拖线必须精准对准顶部一小块 → 已支持落在节点任意区域直接连接（原引脚命中区仅覆盖顶部居中窄条）；\n2. 节点取消选中状态残留 → 已同步刷新图面板选中集合；\n3. 滚轮缩放偏移 → 已改为以鼠标光标位置为缩放锚点。'
+          },
+          {
+            role: '你的反馈（脱敏）', kind: 'user',
+            body: '帮我把目前的都提交推送上传了把，包括我修改的内容'
+          }
+        ]
+      },
+      {
+        score: 64, dim: '前端审美', sourceTag: '对话实测', sourceCls: 'bad', date: '12-19',
+        brief: '误解元素布局位置且整体比例偏小',
+        effort: 'High', bucket: '更早历史', extractor: 'DeepSeek · deepseek-flash',
+        narrative: '[对话实测] 在调整主视觉资产与 1080p 界面比例时，模型误将图形元素按 0.56x 比例缩回四角锚定，未按用户预期替换到柱形图区域，且整体 UX 偏小，被用户明确打回要求重新布局并调大比例。',
+        relatedPref: null,
+        turns: [
+          {
+            role: '模型回复（gemini-4-neon · 脱敏）', kind: 'assistant',
+            body: '编译通过（42/42 Actions，25.37s，0 错误 0 警告）。现在可以进实机看调整后的效果：\n- 四角装饰资产：已恢复原版网点美术资产（0.56x 比例锚定四角，既保留辨识度又不挤占手牌区）；\n- 1080p 整体比例：顶部铭牌与状态栏已同步按紧凑比例对齐。'
+          },
+          {
+            role: '你的反馈（脱敏）', kind: 'user',
+            body: '不对不对，我的意思是可以把手指替代在柱形图那块，然后整体的UX比例可以调整一下，太小了'
+          }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'gemini-helium', host: 'Antigravity', total: 86.1, auth: 85.5, recent: null, history: 86.7,
+    wAuth: 50, wRec: 0, wHist: 50, samples: 6, calls: 11, tokensM: 12.6,
+    dims: { ui: 80, code: 85, fix: 86, arch: 89, agent: 87, cn: 86, speed: 88 },
+    ratings: [
+      {
+        score: 88, dim: '架构推理', sourceTag: '对话实测', sourceCls: 'ok', date: '12-20',
+        brief: '双人复核草案零污染一次过审',
+        effort: 'High', bucket: '更早历史', extractor: 'DeepSeek · deepseek-flash',
+        narrative: '[对话实测] 按双人复核机制完成战斗设计规范修订草案，清晰划分了核心需求与低优先级暂不开发待办，且工作区保持零多余文件改动，用户直接回复「可以，没问题」放行交接。',
+        relatedPref: '方案先确认再动工，工作区保持整洁',
+        turns: [
+          {
+            role: '模型回复（gemini-helium · 脱敏）', kind: 'assistant',
+            body: '已按双人复核机制完成设计规范修订草案，并在文档中将 3 个专精扩展包明确标记为「未来低优先级待办（暂不开发）」，本次仅更新设计说明文档，工作区其余文件零改动。'
+          },
+          {
+            role: '你的反馈（脱敏）', kind: 'user',
+            body: '可以，没问题，完成后交接'
+          }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'claude-opus-5-5', host: 'Antigravity', total: 85.2, auth: 89.4, recent: null, history: 81.0,
+    wAuth: 50, wRec: 0, wHist: 50, samples: 5, calls: 9, tokensM: 8.1,
+    dims: { ui: 86, code: 89, fix: 87, arch: 90, agent: 86, cn: 88, speed: 76 },
+    ratings: [
+      {
+        score: 81, dim: '架构推理', sourceTag: '对话实测', sourceCls: 'ok', date: '12-18',
+        brief: '模块解耦方案清晰获直接采纳',
+        effort: 'High', bucket: '更早历史', extractor: 'DeepSeek · deepseek-flash',
+        narrative: '[对话实测] 在复杂状态机与专精扩展包的分层评审中给出了清晰的单向依赖边界，消除了潜在循环引用，用户无异议直接采纳并顺滑推进落地。',
+        relatedPref: null,
+        turns: [
+          {
+            role: '模型回复（claude-opus-5-5 · 脱敏）', kind: 'assistant',
+            body: '建议将高频通用判定保留在核心状态机，复杂专精玩法通过独立接口挂接扩展包，核心层不反向依赖扩展模块，避免后续重构牵连基础手感。'
+          },
+          {
+            role: '你的反馈（脱敏）', kind: 'user',
+            body: '行，按这个分层往下推进'
+          }
+        ]
+      }
+    ]
+  },
+  {
+    id: 'gemini-4-hydrogen', host: 'Antigravity', total: 78.6, auth: 84.0, recent: null, history: 73.2,
+    wAuth: 50, wRec: 0, wHist: 50, samples: 8, calls: 37, tokensM: 18.9,
+    dims: { ui: 75, code: 76, fix: 78, arch: 81, agent: 80, cn: 79, speed: 92 },
+    ratings: [
+      {
+        score: 62, dim: '工程实现', sourceTag: '对话实测', sourceCls: 'bad', date: '12-19',
+        brief: '编译通过但 6 处核心行为偏差返工',
+        effort: 'High', bucket: '更早历史', extractor: 'DeepSeek · deepseek-flash',
+        narrative: '[对话实测] 虽然代码编译通过，但交付后实测发现时间比例未生效、出现未自定义标签与动作阶段显示异常等共 6 处核心行为偏差，被用户逐条指出打回重修。',
+        relatedPref: null,
+        turns: [
+          {
+            role: '模型回复（gemini-4-hydrogen · 脱敏）', kind: 'assistant',
+            body: '已完成全部逻辑接入，编译通过，可进实机验证。'
+          },
+          {
+            role: '你的反馈（脱敏）', kind: 'user',
+            body: '有 6 个问题要修：比例时间完全不生效、出现了未自定义的标签、噪声参数异常、打断等级和通知类型不对、动作阶段显示也没联动。'
+          }
+        ]
+      }
+    ]
+  }
+];
+
+const AUTH_SOURCES = [
+  { id: 'webdev_arena', name: 'WebDev Arena', focus: '前端审美与交互落地', status: 'online', models: 10, updated: '2026-12-21 · 基准快照' },
+  { id: 'swebench', name: 'SWE-bench Verified', focus: '真实仓库工程实现与缺陷修复', status: 'online', models: 10, updated: '2026-12-21 · 基准快照' },
+  { id: 'livecode', name: 'LiveCodeBench', focus: '算法与无污染编码能力', status: 'online', models: 10, updated: '2026-12-21 · 基准快照' },
+  { id: 'aider', name: 'Aider Polyglot', focus: '多语言代码重构与精准改错', status: 'online', models: 10, updated: '2026-12-21 · 基准快照' },
+  { id: 'gpqa', name: 'GPQA Diamond', focus: '高难架构与深度推理', status: 'online', models: 10, updated: '2026-12-21 · 基准快照' },
+  { id: 'termbench', name: 'Terminal-Bench / τ-bench', focus: '自主工具执行与长程任务闭环', status: 'online', models: 10, updated: '2026-12-21 · 基准快照' },
+  { id: 'arena_overall', name: 'Chatbot Arena', focus: '人类盲测综合与中文表达', status: 'online', models: 10, updated: '2026-12-21 · 基准快照' },
+  { id: 'aa_index', name: 'Artificial Analysis', focus: '吞吐速度、延迟与稳定性', status: 'online', models: 10, updated: '2026-12-21 · 基准快照' }
+];
+
+const PREFS = [
+  {
+    id: 'p1', cat: '交互直觉', date: '12-21', extractor: 'DeepSeek · deepseek-flash',
+    text: '低频功能收成单一入口放进二级浮窗，仅零配置时自动弹向导。',
+    narrative: '用户反复反馈历史数据冷启动属于不常用功能，应该收缩成一个按钮并用二级界面浮窗的形式呈现，仅在完全没有任何配置的时候才自动弹出引导，这体现了用户对低频功能收敛、减少主界面噪音与零打扰交互逻辑的长期个人偏好。',
+    turns: [
+      {
+        role: '模型回复（gemini-4-neon · 脱敏）', kind: 'assistant',
+        body: '已将历史数据冷启动大卡片放置在设置页中部，并在用量页右上角和首次向导底部保留了快捷跳转入口。'
+      },
+      {
+        role: '你的反馈（脱敏）', kind: 'user',
+        body: '大致流程是跑通了，但问题仍然很大：\n1. 历史数据冷启动是一个不常用功能，应该收缩成一个按钮，用二级界面浮窗的形式做，把界面里散落的这个功能收纳起来，仅在用户完全没有任何配置的时候自动弹出即可\n2. 为什么提炼出来的个人偏好就两条？历史模型评分也完全没有'
+      }
+    ]
+  },
+  {
+    id: 'p2', cat: '交互直觉', date: '12-20', extractor: 'DeepSeek · deepseek-flash',
+    text: '配置项不可用时优先置灰保留可见，不要因条件直接隐藏整行。',
+    narrative: '在编辑器属性面板评审中，用户明确否定根据前置开关直接隐藏整行控件的做法，要求改为置灰保留可见，让操作者始终看清完整的可选项结构，体现了表单可见性与可预期感的稳定偏好。',
+    turns: [
+      {
+        role: '模型回复（gemini-4-neon · 脱敏）', kind: 'assistant',
+        body: '已按开关条件配置了联动隐藏：未勾选父级开关时，子属性行将自动从面板中隐藏。'
+      },
+      {
+        role: '你的反馈（脱敏）', kind: 'user',
+        body: '不要隐藏整行，改为置灰可见，不然根本不知道下面还有哪些可以配的参数。'
+      }
+    ]
+  },
+  {
+    id: 'p3', cat: '协作节奏', date: '12-21', extractor: 'DeepSeek · deepseek-flash',
+    text: '方案或原型先确认再动工，确认后一次做完整闭环并统一提交。',
+    narrative: '用户在多轮界面改版与跨模块改造中始终坚持先出视觉原型或施工方案对齐预期，确认后再一次性完成实现与测试验证，减少方向偏差造成的反复返工。',
+    turns: [
+      {
+        role: '你的反馈（脱敏）', kind: 'user',
+        body: '上述内容先给视觉方案再动手；基本没问题了，连带着之前的施工方案一起做完我再统一核对。'
+      }
+    ]
+  }
+];
+
+let compareMode = false;
+let pickedIds = new Set();
+let currentModel = null;
+
+function toggleTheme() {
+  const el = document.documentElement;
+  el.dataset.resolvedTheme = el.dataset.resolvedTheme === 'obsidian' ? 'frost' : 'obsidian';
+}
+function switchNav(key) {
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.nav === key));
+  ['models', 'preferences', 'settings'].forEach(k => document.getElementById('view-' + k).classList.toggle('hidden', k !== key));
+}
+function switchModelTab(t) {
+  document.getElementById('tab-board').classList.toggle('active', t === 'board');
+  document.getElementById('tab-sources').classList.toggle('active', t === 'sources');
+  document.getElementById('sub-board').classList.toggle('hidden', t !== 'board');
+  document.getElementById('sub-sources').classList.toggle('hidden', t !== 'sources');
+}
+function toggleCompareMode() {
+  compareMode = !compareMode;
+  if (!compareMode) pickedIds.clear();
+  const btn = document.getElementById('compareModeBtn');
+  btn.classList.toggle('btn-active-mode', compareMode);
+  btn.textContent = compareMode ? '✕ 退出对比' : '⇄ 模型对比';
+  document.getElementById('lbWrap').classList.toggle('lb-compare', compareMode);
+  document.querySelectorAll('.col-check').forEach(el => el.classList.toggle('hidden', !compareMode));
+  document.getElementById('compareDock').classList.toggle('hidden', !compareMode);
+  renderLeaderboard();
+}
+function togglePick(id, ev) {
+  ev.stopPropagation();
+  if (pickedIds.has(id)) pickedIds.delete(id);
+  else if (pickedIds.size < 4) pickedIds.add(id);
+  renderLeaderboard();
+}
+
+function renderLeaderboard() {
+  document.getElementById('lbRows').innerHTML = MODELS.map((m, idx) => {
+    const isPicked = pickedIds.has(m.id);
+    return `
+      <div class="lb-item ${compareMode && isPicked ? 'selected' : ''}" onclick="${compareMode ? `togglePick('${m.id}', event)` : `openModelModal('${m.id}')`}">
+        <span class="col-check ${compareMode ? '' : 'hidden'}">
+          <input type="checkbox" class="lb-check" ${isPicked ? 'checked' : ''} onclick="togglePick('${m.id}', event)" />
+        </span>
+        <span class="num muted" style="text-align:center;font-weight:650;">${idx + 1}</span>
+        <div>
+          <div class="row" style="gap:6px;">
+            <strong style="font-size:13.5px;">${m.id}</strong>
+            <span class="tag">${m.host}</span>
+          </div>
+          <div class="muted num" style="margin-top:2px;">
+            权威 ${m.auth.toFixed(1)} · ${m.samples} 条评价 · ${m.calls} 场调用（${m.tokensM}M Token）
+          </div>
+        </div>
+        <div title="权威 ${m.wAuth}% · 近期 ${m.wRec}% · 历史 ${m.wHist}%">
+          <div class="stack-bar">
+            <span style="width:${m.wAuth}%;background:var(--indigo);"></span>
+            <span style="width:${m.wRec}%;background:var(--accent);"></span>
+            <span style="width:${m.wHist}%;background:var(--violet);"></span>
+          </div>
+        </div>
+        <div style="text-align:right;">
+          <span class="num" style="font-size:18px;font-weight:750;color:var(--accent);">${m.total.toFixed(1)}</span>
+          <span class="muted"> ›</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+  document.getElementById('pickedCount').textContent = String(pickedIds.size);
+  document.getElementById('openRadarBtn').disabled = pickedIds.size < 2;
+}
+
+function openModelModal(id) {
+  const m = MODELS.find(x => x.id === id);
+  if (!m) return;
+  currentModel = m;
+  document.getElementById('mmListView').classList.remove('hidden');
+  document.getElementById('mmDetailView').classList.add('hidden');
+  document.getElementById('mmTitle').textContent = `${m.id} · 综合维度`;
+  document.getElementById('mmHost').textContent = m.host;
+
+  document.getElementById('mmHero').innerHTML = `
+    <div class="hero-score-left">
+      <div class="muted">综合得分</div>
+      <div class="hero-score-num num">${m.total.toFixed(1)}</div>
+      <div class="muted num" style="margin-top:4px;">${m.samples} 条评价 · ${m.calls} 场</div>
+    </div>
+    <div>
+      <div class="weight-row">
+        <span class="row" style="gap:5px;"><span class="dot indigo"></span><span>权威基准</span></span>
+        <div class="bar"><i style="width:${m.auth}%;background:var(--indigo);"></i></div>
+        <span class="num muted" style="text-align:right;"><strong style="color:var(--ink);">${m.auth.toFixed(1)}</strong> · ${m.wAuth}%</span>
+      </div>
+      <div class="weight-row">
+        <span class="row" style="gap:5px;"><span class="dot"></span><span>近 5 条</span></span>
+        <div class="bar"><i style="width:${m.recent ?? 0}%;background:var(--accent);"></i></div>
+        <span class="num muted" style="text-align:right;">${m.recent !== null ? `<strong style="color:var(--ink);">${m.recent.toFixed(1)}</strong> · ${m.wRec}%` : '暂无 · 0%'}</span>
+      </div>
+      <div class="weight-row">
+        <span class="row" style="gap:5px;"><span class="dot violet"></span><span>历史实测</span></span>
+        <div class="bar"><i style="width:${m.history}%;background:var(--violet);"></i></div>
+        <span class="num muted" style="text-align:right;"><strong style="color:var(--ink);">${m.history.toFixed(1)}</strong> · ${m.wHist}%</span>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('mmRatings').innerHTML = m.ratings.map((r, idx) => {
+    const cls = r.score >= 80 ? '' : r.score >= 70 ? 'mid' : 'low';
+    return `
+      <div class="r-line" onclick="openRatingDetail(${idx})">
+        <span class="r-score num ${cls}">${r.score}</span>
+        <strong style="font-size:12.5px;">${r.dim}</strong>
+        <span class="tag ${r.sourceCls}">${r.sourceTag}</span>
+        <span class="r-brief">${r.brief}</span>
+        <span class="muted num" style="text-align:right;">${r.date}</span>
+        <span class="muted" style="text-align:right;">详情 ›</span>
+      </div>
+    `;
+  }).join('');
+  document.getElementById('modelModal').classList.remove('hidden');
+}
+
+function openRatingDetail(idx) {
+  if (!currentModel) return;
+  const r = currentModel.ratings[idx];
+  const cls = r.score >= 80 ? '' : r.score >= 70 ? 'mid' : 'low';
+  document.getElementById('mmListView').classList.add('hidden');
+  document.getElementById('mmDetailView').classList.remove('hidden');
+
+  document.getElementById('mmDetailBody').innerHTML = `
+    <div class="between" style="margin-bottom:14px;">
+      <div class="row" style="gap:8px;">
+        <span class="r-score num ${cls}" style="font-size:24px;">${r.score}</span>
+        <strong style="font-size:15px;">${currentModel.id} · ${r.dim}</strong>
+        <span class="tag ${r.sourceCls}">${r.sourceTag}</span>
+      </div>
+      <span class="muted num">2026-${r.date}</span>
+    </div>
+
+    <div class="detail-section">
+      <div class="eyebrow">采集模型总结</div>
+      <div class="summary-prose">${r.narrative}</div>
+      ${r.relatedPref ? `
+        <div class="row" style="margin-top:8px;gap:6px;">
+          <span class="tag ok">同片段提炼偏好</span>
+          <span style="font-size:12.5px;color:var(--ink-2);">“${r.relatedPref}”</span>
+        </div>
+      ` : ''}
+    </div>
+
+    <div class="detail-section">
+      <div class="eyebrow">脱敏原始记录</div>
+      <div class="transcript-box">
+        ${r.turns.map(t => `
+          <div class="turn ${t.kind}">
+            <div class="turn-role"><span>${t.role}</span></div>
+            <div class="turn-body">${t.body}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="meta-footer">
+      <span>采集模型：<strong style="color:var(--ink-2);">${r.extractor}</strong> · 思考档位 ${r.effort} · 归属${r.bucket}</span>
+      <button class="btn btn-quiet" style="color:var(--danger);">撤销此条评价</button>
+    </div>
+  `;
+}
+
+function backToModelList() {
+  document.getElementById('mmDetailView').classList.add('hidden');
+  document.getElementById('mmListView').classList.remove('hidden');
+}
+
+function renderPrefs() {
+  document.getElementById('prefList').innerHTML = PREFS.map((p, idx) => `
+    <div class="p-line">
+      <div class="p-main" onclick="openPrefDetail(${idx})">
+        <div class="p-text">“${p.text}”</div>
+        <div class="row" style="gap:8px;margin-top:4px;">
+          <span class="tag">${p.cat}</span>
+          <span class="muted num">${p.date}</span>
+          <span class="muted">点击查看详情 ›</span>
+        </div>
+      </div>
+      <div class="row" style="flex-shrink:0;">
+        <button class="btn btn-primary">收录</button>
+        <button class="btn">改写</button>
+        <button class="btn btn-quiet">忽略</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function openPrefDetail(idx) {
+  const p = PREFS[idx];
+  document.getElementById('pmBody').innerHTML = `
+    <div class="detail-section">
+      <div class="row" style="gap:8px;margin-bottom:8px;">
+        <span class="tag">${p.cat}</span>
+        <span class="muted num">2026-${p.date}</span>
+      </div>
+      <div style="font-size:15px;font-weight:650;color:var(--ink);line-height:1.5;">“${p.text}”</div>
+    </div>
+
+    <div class="detail-section">
+      <div class="eyebrow">采集模型总结</div>
+      <div class="summary-prose">${p.narrative}</div>
+    </div>
+
+    <div class="detail-section">
+      <div class="eyebrow">脱敏原始对话</div>
+      <div class="transcript-box">
+        ${p.turns.map(t => `
+          <div class="turn ${t.kind}">
+            <div class="turn-role"><span>${t.role}</span></div>
+            <div class="turn-body">${t.body}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+
+    <div class="meta-footer">
+      <span>采集模型：<strong style="color:var(--ink-2);">${p.extractor}</strong> · 2026-${p.date}</span>
+      <div class="row" style="gap:6px;">
+        <button class="btn btn-quiet" onclick="closeModal('prefModal')">忽略</button>
+        <button class="btn" onclick="closeModal('prefModal')">改写</button>
+        <button class="btn btn-primary" onclick="closeModal('prefModal')">确认收录</button>
+      </div>
+    </div>
+  `;
+  document.getElementById('prefModal').classList.remove('hidden');
+}
+
+function openRadarModal() {
+  const list = MODELS.filter(m => pickedIds.has(m.id));
+  const colors = ['var(--accent)', 'var(--indigo)', 'var(--violet)', 'var(--amber)'];
+  const dims = [['ui','前端审美'],['code','工程实现'],['fix','缺陷修复'],['arch','架构推理'],['agent','自主执行'],['cn','中文表达'],['speed','效率稳定']];
+  document.getElementById('radarLegend').innerHTML = list.map((m, i) => `<span class="tag" style="color:${colors[i]}">${m.id}</span>`).join('');
+  let svg = '';
+  [25, 50, 75, 100].forEach(v => {
+    const pts = dims.map((_, i) => {
+      const a = Math.PI * 2 * i / dims.length - Math.PI / 2;
+      return `${140 + Math.cos(a)*(v/100)*82},${125 + Math.sin(a)*(v/100)*82}`;
+    }).join(' ');
+    svg += `<polygon points="${pts}" fill="none" stroke="var(--line-strong)" />`;
+  });
+  dims.forEach(([, name], i) => {
+    const a = Math.PI * 2 * i / dims.length - Math.PI / 2;
+    svg += `<line x1="140" y1="125" x2="${140+Math.cos(a)*82}" y2="${125+Math.sin(a)*82}" stroke="var(--line)" />`;
+    svg += `<text x="${140+Math.cos(a)*103}" y="${125+Math.sin(a)*103}" fill="var(--ink-2)" font-size="10.5" text-anchor="middle" dominant-baseline="middle">${name}</text>`;
+  });
+  list.forEach((m, mi) => {
+    const pts = dims.map(([k], i) => {
+      const a = Math.PI * 2 * i / dims.length - Math.PI / 2;
+      const val = m.dims[k] || 0;
+      return `${140 + Math.cos(a)*(val/100)*82},${125 + Math.sin(a)*(val/100)*82}`;
+    }).join(' ');
+    svg += `<polygon points="${pts}" fill="${colors[mi]}" fill-opacity="0.16" stroke="${colors[mi]}" stroke-width="2" />`;
+  });
+  document.getElementById('radarSvg').innerHTML = svg;
+  document.getElementById('radarBars').innerHTML = dims.map(([k, name]) => `
+    <div class="group-row" style="display:block;padding:9px 13px;">
+      <div class="between" style="margin-bottom:5px;">
+        <strong style="font-size:12px;">${name}</strong>
+        <div class="row" style="gap:10px;">
+          ${list.map((m, i) => `<span class="num" style="font-size:11.5px;font-weight:650;color:${colors[i]}">${m.id} ${m.dims[k]}</span>`).join('')}
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:4px;">
+        ${list.map((m, i) => `<div class="bar"><i style="width:${m.dims[k]}%;background:${colors[i]};"></i></div>`).join('')}
+      </div>
+    </div>
+  `).join('');
+  document.getElementById('radarModal').classList.remove('hidden');
+}
+
+function renderAuthSources() {
+  document.getElementById('authSourceList').innerHTML = AUTH_SOURCES.map((s, idx) => `
+    <div class="group-row">
+      <div>
+        <div class="row" style="gap:7px;">
+          <strong style="font-size:13px;">${s.name}</strong>
+          <span class="tag ${s.status==='online'?'ok':'bad'}">${s.status==='online'?'已生效':'已停用'}</span>
+          <span class="tag mono">${s.models} 个主流模型</span>
+        </div>
+        <div class="muted" style="margin-top:2px;">${s.focus} · ${s.updated}</div>
+      </div>
+      <button class="btn btn-quiet" onclick="toggleSource(${idx})">${s.status==='online'?'模拟失效':'恢复生效'}</button>
+    </div>
+  `).join('');
+  document.getElementById('authCount').textContent = String(AUTH_SOURCES.filter(x => x.status === 'online').length);
+}
+function toggleSource(idx) {
+  AUTH_SOURCES[idx].status = AUTH_SOURCES[idx].status === 'online' ? 'down' : 'online';
+  renderAuthSources();
+}
+function simulateAuthSync() {
+  const btn = document.getElementById('syncAuthBtn');
+  btn.disabled = true; btn.textContent = '同步中…';
+  setTimeout(() => {
+    AUTH_SOURCES.forEach(s => { s.status = 'online'; s.updated = '2026-12-21 · 刚刚已同步'; });
+    renderAuthSources();
+    btn.disabled = false; btn.textContent = '✓ 已同步 8 个权威源';
+    setTimeout(() => { btn.textContent = '↻ 同步权威基准'; }, 1800);
+  }, 450);
+}
+function openResetModal() {
+  document.getElementById('resetAckCheck').checked = false;
+  document.getElementById('resetExecBtn').disabled = true;
+  document.getElementById('resetModal').classList.remove('hidden');
+}
+function toggleResetBtn() {
+  document.getElementById('resetExecBtn').disabled = !document.getElementById('resetAckCheck').checked;
+}
+function executeReset() {
+  closeModal('resetModal');
+  alert('原型演示：已原子清空所有采集数据（保留工具连接、API 密钥与基础设置）');
+}
+function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+
+renderLeaderboard();
+renderAuthSources();
+renderPrefs();
+</script>
+</body>
+</html>

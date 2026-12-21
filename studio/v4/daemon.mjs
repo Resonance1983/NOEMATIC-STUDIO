@@ -12,7 +12,7 @@ import {computeModelScore,modelScores,recommendTeam,recordRatingEvent,revokeRati
 import {decidePreference,listPreferences,MAX_MESSAGE,resume,saveHandoff,serveLines} from './mcp.mjs';
 import {refreshConnectedQuotas} from './quotas.mjs';
 import {arbiterStatus,enqueueJob,drainQueue,purgeQueue} from './arbiter.mjs';
-import {previewUsageImport,importUsageBatch,previewExtraction,previewLocalSnippets,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
+import {normalizeModelRef,previewUsageImport,importUsageBatch,previewExtraction,previewLocalSnippets,runExtractionBatch,quickCalibrate,listImportBatches,revertImportBatch} from './coldstart.mjs';
 
 function projectId(db,args,{optional=false}={}) {
   if(args.projectRoot) return requireBoundProject(db,args.projectRoot).id;
@@ -330,7 +330,8 @@ function workspaceSnapshot(db) {
     const dimensions=db.prepare('SELECT * FROM dimensions WHERE archived=0 ORDER BY sort_order,id').all().map(dimension);
     const observed=new Map();
     for(const row of db.prepare('SELECT label,tokens,host FROM usage_entries ORDER BY observed_at DESC,id').iterate()) {
-      const id=/^([A-Za-z0-9][A-Za-z0-9._:-]{2,60})\s*·/.exec(row.label)?.[1];
+      const rawId=/^([A-Za-z0-9][A-Za-z0-9._:-]{0,79})\s*·/.exec(row.label)?.[1];
+      const {modelId:id}=normalizeModelRef(rawId);
       if(!id) continue;
       const stats=observed.get(id)??{count:0,totalTokens:0,host:null};
       stats.count++;

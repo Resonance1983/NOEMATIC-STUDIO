@@ -25,12 +25,24 @@ export function redactText(text) {
     ['aws_key',/\bAKIA[A-Z0-9]{16}\b/g],
     ['email',/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi],
     ['user_path',/(["'])[A-Z]:\\Users\\[^\r\n"']+\1/gi],
-    ['user_path',/\b[A-Z]:\\Users\\(?:[^\\\r\n"'<>|;,]+\\)*[^\s\\"'<>|;,]+/gi]
+    ['user_path',/\b[A-Z]:\\Users\\(?:[^\\\r\n"'<>|;,]+\\)*[^\s\\"'<>|;,]+/gi],
+    ['user_path',/(?:file:\/\/\/)?[A-Z]:\/Users\/[^\s"'<>|;,)\]]+/gi]
   ];
   for(const [type,pattern] of patterns) text=text.replace(pattern,()=>{
     redactions.push(type);return `[REDACTED:${type}]`;
   });
   return {text,redactions};
+}
+export function normalizeModelRef(raw) {
+  let modelId=typeof raw==='string'?raw.replace(/[\x00-\x1f\x7f-\x9f]/g,'').trim():'';
+  const suffix=modelId.match(/-(xhigh|high|medium|low)$/i)?.[1].toLowerCase();
+  const effort=({xhigh:'High',high:'High',medium:'Medium',low:'Low'})[suffix]??'unknown';
+  let previous;
+  do {
+    previous=modelId;
+    modelId=modelId.replace(/-(?:xhigh|high|medium|low)$/i,'').replace(/-tiered(?=-|$)/gi,'');
+  } while(modelId!==previous);
+  return {modelId:redactText(modelId).text.slice(0,80).trim(),effort};
 }
 function records(value) {
   if(Array.isArray(value)) return value;
@@ -53,9 +65,10 @@ function usageRecord(record,host,relPath,index,sessionModel) {
   const observedAt=date.toISOString(),rawLabel=codexCount?'Codex 会话 '+path.basename(relPath,'.jsonl').slice(0,28):
     (record.label??record.session_id??record.model??usage.label??usage.session_id??usage.model??host);
   const cleanLabel=value=>redactText(typeof value==='string'?value.slice(0,256):host).text.replace(/[\x00-\x1f]/g,' ');
-  const model=typeof record.model==='string'&&record.model.trim()?record.model.trim():null;
+  const rawModel=record.model??usage.model??sessionModel;
+  const {modelId:model}=normalizeModelRef(rawModel);
   const label=cleanLabel(planner?(model?`${model} · Antigravity 对话`:'Antigravity 对话'):
-    (codexCount&&sessionModel?`${sessionModel} · ${rawLabel}`:rawLabel));
+    (model?(rawLabel===rawModel?model:`${model} · ${rawLabel}`):rawLabel));
   // Keep the original import identity when a historical label gains its model tag.
   return {tokens,observedAt,label,source:'history',dedupeKey:sha(JSON.stringify([host,relPath,index,observedAt,tokens,cleanLabel(rawLabel)]))};
 }
@@ -79,13 +92,22 @@ function primaryConversationModel(rows,host,{usageOnly=false}={}) {
     let model=null;
     if(host==='antigravity'&&record?.type==='PLANNER_RESPONSE'&&(!usageOnly||validPlannerTurn(record))) model=record.model;
     if(host==='codex'&&record?.type==='turn_context') model=record.payload?.model;
-    if(typeof model!=='string'||!model.trim()) continue;
-    const clean=redactText(model.trim()).text.replace(/[\x00-\x1f\x7f-\x9f]/g,'').slice(0,80);
-    if(clean) counts.set(clean,(counts.get(clean)??0)+1);
+    const {modelId,effort}=normalizeModelRef(model);
+    if(!modelId) continue;
+    const stats=counts.get(modelId)??{count:0,efforts:new Map()};
+    stats.count++;
+    stats.efforts.set(effort,(stats.efforts.get(effort)??0)+1);
+    counts.set(modelId,stats);
   }
-  let primaryModel=null,maxCount=0;
-  for(const [model,count] of counts) if(count>maxCount) {primaryModel=model;maxCount=count;}
-  return primaryModel;
+  let primary={modelId:'',effort:'unknown'},maxCount=0;
+  for(const [modelId,{count,efforts}] of counts) {
+    if(count<=maxCount) continue;
+    maxCount=count;
+    let effort='unknown',maxEffortCount=0;
+    for(const [value,n] of efforts) if(n>maxEffortCount) {effort=value;maxEffortCount=n;}
+    primary={modelId,effort};
+  }
+  return primary;
 }
 function conversationUsage(rows,host,relPath,file) {
   let totalTokens=0,turns=0,latest=-Infinity,hasLastUsage=false,fallbackTokens=0,fallbackTurns=0;
@@ -122,7 +144,7 @@ function conversationUsage(rows,host,relPath,file) {
   let summary=redactText(rawSummarySource.replace(/^\s*(?:(?:\/(?:compact|grill-me)\b|#\s+)\s*)+/i,'').replace(/\s+/g,' ')).text.replace(/[\x00-\x1f\x7f-\x9f]/g,'').trim();
   if(summary.length>44) summary=summary.slice(0,41)+'...';
   summary ||= source==='task'?'协作子任务':'对话会话';
-  const model=primaryConversationModel(rows,host,{usageOnly:true});
+  const {modelId:model}=primaryConversationModel(rows,host,{usageOnly:true});
   const label=`${model?model+' · ':''}${summary} (${turns} 轮)`;
   return {tokens:totalTokens,observedAt,label,source,dedupeKey:sha(JSON.stringify([host,'conv-v2',relPath,totalTokens,turns,observedAt]))};
 }
@@ -246,16 +268,47 @@ export function previewLocalSnippets(db,{host,sourceDir,limit=24}) {
     try {assertLocalPath(file);text=readHistoryFile(file,st);} catch {continue;}
     if(text===null) continue;
     filesScanned++;
-    const rows=historyRecords(file,text),model=primaryConversationModel(rows,host),candidates=[],localSeen=new Set();
-    for(const record of rows.reverse()) {
+    const rows=historyRecords(file,text),convModelRef=primaryConversationModel(rows,host),candidates=[],localSeen=new Set();
+    let prevAssistantText='',prevAssistantModelRef=null,prevAssistantRedactions=[],currentModelRef=null,previousUser=null;
+    for(const record of rows) {
+      let assistantText;
+      if(host==='antigravity'&&record?.type==='PLANNER_RESPONSE') {
+        assistantText=record.content;
+      } else if(host==='codex') {
+        if(record?.type==='turn_context') {
+          const modelRef=normalizeModelRef(record.payload?.model);
+          if(modelRef.modelId) currentModelRef=modelRef;
+        }
+        if(record?.type==='response_item'&&record.payload?.role==='assistant'&&Array.isArray(record.payload.content)) {
+          assistantText=record.payload.content.filter(part=>['output_text','text'].includes(part?.type)&&typeof part.text==='string').map(part=>part.text).join(' ');
+        } else if(record?.type==='event_msg'&&record.payload?.type==='agent_message') assistantText=record.payload.message;
+      }
+      if(typeof assistantText==='string'&&assistantText.trim()) {
+        const redacted=redactText(assistantText.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,''));
+        prevAssistantText=redacted.text.replace(/(?:^|\n)\s*#{1,6}\s+/g,' ').replace(/\s+/g,' ').trim().slice(0,160);
+        prevAssistantRedactions=redacted.redactions;
+        prevAssistantModelRef=host==='antigravity'?normalizeModelRef(record.model):currentModelRef;
+        previousUser=null;
+      }
       for(const snippet of snippetTexts(record,host,file)) {
         if(typeof snippet!=='string'||snippet.trim().length<12||snippet.length>500||snippet.split(/\r\n|\n|\r/).length>10||delegatedBrief.test(snippet)||systemNoise.test(snippet)) continue;
+        // Codex can record the same user turn as both a response item and an event.
+        if(host==='codex'&&snippet===previousUser) continue;
+        previousUser=snippet;
         const redacted=redactText(snippet);
-        const text=`[${hostLabel}${model?' · '+model:''}] ${redacted.text.trim()}`.slice(0,400);
+        const paired=prevAssistantText.length>=8;
+        const modelRef=prevAssistantModelRef?.modelId?prevAssistantModelRef:convModelRef;
+        const {modelId,effort}=modelRef;
+        const header=`[${hostLabel}${modelId?' · '+modelId:''}${modelId&&effort!=='unknown'?' · '+effort:''}]`;
+        const combined=redactText(paired?`${header} 上轮模型回复：${prevAssistantText} ｜ 用户反馈：${redacted.text.trim()}`:`${header} 用户需求：${redacted.text.trim()}`);
+        const text=combined.text.slice(0,paired?520:420);
+        const redactions=[...(paired?prevAssistantRedactions:[]),...redacted.redactions,...combined.redactions];
+        prevAssistantText='';prevAssistantModelRef=null;prevAssistantRedactions=[];
         if(localSeen.has(text)) continue;
-        localSeen.add(text);candidates.push({item:{text,redactions:redacted.redactions,model},feedback:feedbackCue.test(snippet)});
+        localSeen.add(text);candidates.push({item:{text,redactions,model:modelId||null},feedback:feedbackCue.test(snippet)});
       }
     }
+    candidates.reverse();
     candidates.sort((a,b)=>Number(b.feedback)-Number(a.feedback));
     if(candidates.length) conversations.push({candidates,index:0,sampled:0});
   }
@@ -327,10 +380,11 @@ function addRatings(db,ratings,{batchId,host=null,projectId=null,origin}) {
   check(Array.isArray(ratings)&&ratings.length<=200,'INVALID_RATING');
   for(const rating of ratings) {
     check(rating&&typeof rating==='object','INVALID_RATING');
-    const {modelId,effort,observedAt,summary}=rating;
+    const {modelId,effort:normalizedEffort}=normalizeModelRef(rating.modelId);
+    const {effort,observedAt,summary}=rating;
     const items=rating.items??[{dimId:rating.dimId??rating.dimension,score:rating.score,confidence:rating.confidence,reason:rating.reason}];
     check(Array.isArray(items)&&items.every(item=>item&&typeof item==='object'),'INVALID_RATING');
-    recordRatingEvent(db,{eventId:randomUUID(),modelId,host:host??rating.host??null,projectId,origin,batchId,effort:effort??(origin==='manual'?'High':'unknown'),
+    recordRatingEvent(db,{eventId:randomUUID(),modelId,host:host??rating.host??null,projectId,origin,batchId,effort:effort??(normalizedEffort==='unknown'&&origin==='manual'?'High':normalizedEffort),
       observedAt,summary:summary==null?null:redactText(summary).text,recentEligible:origin!=='import',
       items:items.map(({dimId,dimension,score,splitWeight,split_weight,confidence,reason})=>({dimId:dimId??dimension,score,splitWeight:splitWeight??split_weight,confidence,reason:reason==null?null:redactText(reason).text}))});
   }
@@ -367,9 +421,17 @@ export async function runExtractionBatch(db,{confirm=false,enqueueOnly=false,tra
   const job={kind:'extract',projectId:policy.projectId,privacyClass:policy.privacyClass,batchId,
     payload:{host:preview.host,snippets:preview.items.map(item=>item.text)}};
   try {
-    const result=await submitOrEnqueue(db,job,{enqueueOnly,transport});
+    let lastTransportError=null;
+    const trackedTransport=transport&& (async (...params)=>{
+      lastTransportError=null;
+      const result=await transport(...params);
+      if(/^(?:HTTP_[1-5]\d{2}|INVALID_EXTRACTOR_JSON|TRUNCATED_BY_REASONING|TIMEOUT|TRANSPORT_FAILED)$/.test(result?.errorCode)) lastTransportError=result.errorCode;
+      return result;
+    });
+    const result=await submitOrEnqueue(db,job,{enqueueOnly,transport:trackedTransport});
     const imported=result.queued?{ratingsImported:0,preferencesPending:0}:transaction(db,()=>completeExtraction(db,job,result.data));
-    return {batchId,layer:2,host:preview.host,channelUsed:result.channelUsed??null,queuedCount:Number(result.queued),...imported};
+    return {batchId,layer:2,host:preview.host,channelUsed:result.channelUsed??null,queuedCount:Number(result.queued),...imported,
+      ...(result.queued?{lastError:lastTransportError??result.errorCode??null}:{})};
   } catch(error) {
     db.prepare("DELETE FROM import_batches WHERE id=? AND status='active'").run(batchId);
     throw error;
