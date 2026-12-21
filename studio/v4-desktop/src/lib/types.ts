@@ -1,0 +1,267 @@
+export type AppearanceMode = 'frost' | 'obsidian' | 'system';
+export type PrivacyMode = 'standard' | 'private' | 'silent';
+export type TeamMode = 'auto' | 'locked';
+export type NavKey = 'projects' | 'models' | 'preferences' | 'usage' | 'settings';
+export type RoleKey = 'manager' | 'architect' | 'frontend' | 'executor' | 'tester' | 'auditor';
+
+export interface HandoffItem {
+  id: string;
+  version: number;
+  fromHost: string | null;
+  goal: string;
+  architecture: string;
+  done: string;
+  openItems: string;
+  nextStep: string;
+  createdAt: string;
+}
+
+export interface RoleBreakdown {
+  model: string;
+  count: number;
+  host: string | null;
+  labels: string[];
+}
+
+export interface RecordedRoleSummary {
+  role: RoleKey;
+  count: number;
+  multi: boolean;
+  heterogeneous: boolean;
+  displayName: string;
+  breakdown: RoleBreakdown[];
+}
+
+export interface ProjectRolesSummary {
+  recordedRoles: RecordedRoleSummary[];
+  unrecordedRoles: RoleKey[];
+}
+
+export interface ProjectView {
+  id: string;
+  name: string;
+  rootPath: string;
+  privacyMode: PrivacyMode;
+  collectPerf: boolean;
+  collectPref: boolean;
+  savedPerf: boolean;
+  savedPref: boolean;
+  teamMode: TeamMode;
+  lockedRoles: Record<string, string>;
+  stage: string;
+  lane: string;
+  gitChanged: boolean;
+  handoffs: HandoffItem[];
+  roles: ProjectRolesSummary;
+}
+
+export interface DimensionItem {
+  id: string;
+  name: string;
+  sources: string[];
+  builtin: boolean;
+  archived: boolean;
+}
+
+export interface AuthSourceItem {
+  id: string;
+  name: string;
+  focus: string;
+  status: string;
+  updatedAt: string;
+}
+
+export interface BucketSummary {
+  score: number | null;
+  confidence: number;
+  samples: number;
+  nEff?: number;
+  healthyCount?: number;
+  mappedSources?: string[];
+  skippedSources?: Array<{ source: string; reason: string }>;
+}
+
+export interface ScoreResult {
+  total: number | null;
+  buckets: {
+    authority: BucketSummary;
+    recent: BucketSummary;
+    history: BucketSummary;
+  };
+  preliminary: boolean;
+  normalized: {
+    authority: number;
+    recent: number;
+    history: number;
+  };
+  missingBuckets: string[];
+  totalSamples: number;
+  nEff: number;
+}
+
+export interface RatingEntry {
+  id: string;
+  eventId: string;
+  dimId: string;
+  score: number;
+  effort: 'High' | 'Medium' | 'Low' | 'unknown';
+  splitWeight: number;
+  confidence: number;
+  origin: 'live' | 'import' | 'manual';
+  recentEligible: boolean;
+  observedAt: string;
+  projectId: string | null;
+  reason: string | null;
+}
+
+export interface ModelView {
+  id: string;
+  name: string;
+  host: string;
+  authScores: Record<string, { score: number; verified: boolean; rawMetric: number | null; unit: string | null }>;
+  overall: ScoreResult;
+  byDim: Record<string, ScoreResult>;
+  ratings: RatingEntry[];
+}
+
+export interface PendingPreference {
+  id: string;
+  category: string;
+  text: string;
+  rationale: string | null;
+  sourceProject: string | null;
+  privacyClass: 'standard' | 'project_only';
+  createdAt: string;
+}
+
+export interface PreferenceRevision {
+  revision: number;
+  text: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface HistoryPreference {
+  id: string;
+  status: 'active' | 'paused' | 'ignored';
+  privacyClass: 'standard' | 'project_only';
+  category: string;
+  text: string;
+  rationale: string | null;
+  sourceProject: string | null;
+  verifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  revisions: PreferenceRevision[];
+}
+
+export interface QuotaView {
+  host: string;
+  connected: boolean;
+  billingKind: 'subscription' | 'payg' | 'unknown';
+  groupLabel: string | null;
+  left5h: number | null;
+  reset5h: string | null;
+  leftWeek: number | null;
+  resetWeek: string | null;
+  stale: boolean;
+  errorCode: string | null;
+  fetchedAt: string | null;
+}
+
+export interface UsageEntry {
+  id: string;
+  host: string;
+  source: string;
+  projectId: string | null;
+  label: string;
+  tokens: number;
+  observedAt: string;
+  batchId: string | null;
+}
+
+export interface GuardConfig {
+  safety: {
+    enabled: boolean;
+    blockHighRiskGit: boolean;
+    requirePlanOnBigChange: boolean;
+    greenMaxFiles: number;
+    onProtected: string;
+    globalReadonly: string;
+  };
+  efficiency: {
+    enabled: boolean;
+    contextPreset: string;
+    softK: number;
+    hardK: number;
+    imageGuard: boolean;
+    imageThresholdK: number;
+    imageAutoCleanup: boolean;
+  };
+  quality: {
+    enabled: boolean;
+    noSelfAudit: boolean;
+    requireTestEvidence: boolean;
+  };
+}
+
+export interface GuardCapabilityRow {
+  host: string;
+  hostVersion: string | null;
+  guardId: string;
+  level: 'H' | 'C' | 'S' | 'U';
+  coverage: string | null;
+  verifiedAt: string | null;
+  reason: string | null;
+}
+
+export interface ApiEndpointMeta {
+  name: string;
+  provider: string;
+  endpoint: string;
+  status: 'online' | 'down' | string;
+}
+
+export interface WorkspaceSettings {
+  appearance: AppearanceMode;
+  paused: boolean;
+  weights: { authority: number; recent: number; history: number };
+  effortWeights: { High: number; Medium: number; Low: number; unknown: number };
+  apis: {
+    primary: ApiEndpointMeta;
+    privateBackup: ApiEndpointMeta;
+  };
+  apiBudget: { currency: string; limit: number };
+}
+
+export interface WorkspaceSnapshot {
+  projects: ProjectView[];
+  dimensions: DimensionItem[];
+  authSources: AuthSourceItem[];
+  models: ModelView[];
+  preferences: {
+    pending: PendingPreference[];
+    history: HistoryPreference[];
+  };
+  quotas: QuotaView[];
+  usage: UsageEntry[];
+  guards: {
+    config: GuardConfig;
+    capabilities: GuardCapabilityRow[];
+  };
+  settings: WorkspaceSettings;
+  diagnostics: {
+    protocolVersion: number;
+    schemaVersion: number;
+    dbPath: string;
+    pid: number;
+    nodeVersion: string;
+  };
+}
+
+export interface AppEnv {
+  check: boolean;
+  platform: string;
+  version: string;
+  homeDir: string;
+}

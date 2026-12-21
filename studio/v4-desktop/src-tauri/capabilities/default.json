@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Local v4 desktop commands; no filesystem or shell plugin access",
+  "windows": ["main", "tray"],
+  "permissions": []
+}

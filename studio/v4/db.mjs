@@ -22,6 +22,8 @@ export const dimensions = {
   cn: ['arena_overall'], speed: ['aa_index']
 };
 export const sources = ['webdev_arena','swebench','livecode','aider','gpqa','termbench','arena_overall','aa_index'];
+export const dimensionNames = {ui:'前端审美',code:'工程实现',fix:'缺陷修复',arch:'架构推理',agent:'自主执行',cn:'中文表达',speed:'效率稳定'};
+export const sourceNames = {webdev_arena:'WebDev Arena',swebench:'SWE-bench Verified',livecode:'LiveCodeBench',aider:'Aider Polyglot',gpqa:'GPQA Diamond',termbench:'Terminal-Bench / τ-bench',arena_overall:'Chatbot Arena',aa_index:'Artificial Analysis'};
 export const defaultGuards = {
   safety: {blockDestructiveReset:true, allowPush:false, privacy:true},
   efficiency: {budget:true, context:true},
@@ -141,8 +143,8 @@ export function transaction(db,fn) {
   }
 }
 function seed(db) {
-  Object.entries(dimensions).forEach(([id,mapped],index)=>db.prepare('INSERT INTO dimensions VALUES(?,?,?,?,?,?)').run(id,id,JSON.stringify(mapped),1,0,index));
-  for(const id of sources) db.prepare('INSERT INTO auth_sources VALUES(?,?,?,?,?)').run(id,id,'benchmark','unknown',now());
+  Object.entries(dimensions).forEach(([id,mapped],index)=>db.prepare('INSERT INTO dimensions VALUES(?,?,?,?,?,?)').run(id,dimensionNames[id],JSON.stringify(mapped),1,0,index));
+  for(const id of sources) db.prepare('INSERT INTO auth_sources VALUES(?,?,?,?,?)').run(id,sourceNames[id],'benchmark','unknown',now());
   for(const [key,value] of Object.entries({weights:{authority:40,recent:20,history:40},effortWeights:{High:100,Medium:70,Low:45,unknown:60},appearance:'system',paused:false,guards:defaultGuards})) setSetting(db,key,value);
   for(const host of ['antigravity','codex','claude']) {
     for(const [guard,level,coverage] of [['privacy','C','Studio capture'],['binding','C','Studio project scope'],['workflow','S','Explicit skill'],['nativeWrite','U','Unverified'],['nativeGit','U','Unverified'],['budget','U','Unverified']]) {

@@ -1,0 +1,427 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ModelsView } from './components/ModelsView';
+import { PreferencesView } from './components/PreferencesView';
+import { ProjectsView } from './components/ProjectsView';
+import { SettingsView } from './components/SettingsView';
+import { TrayPopover } from './components/TrayPopover';
+import { UsageView } from './components/UsageView';
+import {
+  copyToClipboard,
+  createEmptySnapshot,
+  getAppEnv,
+  isTauriRuntime,
+  openProjectDocs,
+  reportCheck,
+  studioRpc,
+  windowAction,
+} from './lib/rpc';
+import type {
+  ApiEndpointMeta,
+  AppearanceMode,
+  GuardConfig,
+  HistoryPreference,
+  NavKey,
+  PrivacyMode,
+  ProjectView,
+  WorkspaceSnapshot,
+} from './lib/types';
+
+function resolveTheme(mode: AppearanceMode): 'frost' | 'obsidian' {
+  if (mode === 'system') {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+      ? 'obsidian'
+      : 'frost';
+  }
+  return mode;
+}
+
+export function App() {
+  const viewMode = useMemo<'tray' | 'main'>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('view') === 'tray' ? 'tray' : 'main';
+  }, []);
+
+  const [snapshot, setSnapshot] = useState<WorkspaceSnapshot>(() => createEmptySnapshot());
+  const [nav, setNav] = useState<NavKey>('projects');
+  const [activeProjectId, setActiveProjectId] = useState<string>('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastRefresh, setLastRefresh] = useState(() => new Date().toTimeString().slice(0, 5));
+  const [toastMsg, setToastMsg] = useState<string>('');
+  const [errorBanner, setErrorBanner] = useState<string>('');
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMsg) return;
+    const t = window.setTimeout(() => setToastMsg(''), 2400);
+    return () => window.clearTimeout(t);
+  }, [toastMsg]);
+
+  const applyTheme = useCallback((appearance: AppearanceMode) => {
+    document.documentElement.dataset.resolvedTheme = resolveTheme(appearance);
+  }, []);
+
+  useEffect(() => {
+    applyTheme(snapshot.settings.appearance);
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!mq) return;
+    const onChange = () => {
+      if (snapshot.settings.appearance === 'system') applyTheme('system');
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [snapshot.settings.appearance, applyTheme]);
+
+  const loadSnapshot = useCallback(async (isInitial = false) => {
+    if (!isTauriRuntime()) {
+      setLastRefresh(new Date().toTimeString().slice(0, 5));
+      return;
+    }
+    setRefreshing(true);
+    try {
+      const env = await getAppEnv();
+      const data = await studioRpc<WorkspaceSnapshot>('workspace.snapshot', {});
+      setSnapshot(data);
+      setErrorBanner('');
+      setActiveProjectId((prev) =>
+        data.projects.some((p) => p.id === prev) ? prev : data.projects[0]?.id ?? '',
+      );
+      setLastRefresh(new Date().toTimeString().slice(0, 5));
+      if (isInitial && env.check) {
+        await reportCheck(
+          true,
+          `view=${viewMode} projects=${data.projects.length} dims=${data.dimensions.length} protocol=${data.diagnostics.protocolVersion}`,
+        );
+      }
+    } catch (err) {
+      const code = err instanceof Error ? err.message : String(err);
+      setErrorBanner(`本机服务暂不可用（${code}）`);
+      if (isInitial && isTauriRuntime()) {
+        const env = await getAppEnv().catch(() => ({ check: false }));
+        if (env.check) {
+          await reportCheck(false, `load_failed:${code}`);
+        }
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    void loadSnapshot(true);
+    const onFocus = () => void loadSnapshot(false);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [loadSnapshot]);
+
+  const runMutation = useCallback(
+    async (fn: () => Promise<void>, okMessage: string) => {
+      try {
+        await fn();
+        await loadSnapshot(false);
+        if (okMessage) showToast(okMessage);
+      } catch (err) {
+        const code = err instanceof Error ? err.message : String(err);
+        showToast(`操作未完成：${code}`);
+      }
+    },
+    [loadSnapshot, showToast],
+  );
+
+  const handleTogglePause = useCallback(async () => {
+    const nextPaused = !snapshot.settings.paused;
+    await runMutation(
+      async () => {
+        if (isTauriRuntime()) {
+          await studioRpc('settings.set', { paused: nextPaused });
+        } else {
+          setSnapshot((s) => ({ ...s, settings: { ...s.settings, paused: nextPaused } }));
+        }
+      },
+      nextPaused ? '已暂停全局采集' : '已恢复全局采集',
+    );
+  }, [runMutation, snapshot.settings.paused]);
+
+  const handleCopyResume = useCallback(
+    async (project?: ProjectView | null) => {
+      const p = project ?? snapshot.projects.find((x) => x.id === activeProjectId) ?? snapshot.projects[0];
+      if (!p) return;
+      const cmd = `/noematic-studio 接续 ${p.name}`;
+      await copyToClipboard(cmd);
+      showToast(`已复制：${cmd}`);
+    },
+    [activeProjectId, showToast, snapshot.projects],
+  );
+
+  if (viewMode === 'tray') {
+    return (
+      <>
+        <TrayPopover
+          snapshot={snapshot}
+          activeProjectId={activeProjectId}
+          refreshing={refreshing}
+          lastRefresh={lastRefresh}
+          onSelectProject={(id) => setActiveProjectId(id)}
+          onRefresh={() => void loadSnapshot(false)}
+          onOpenMain={(targetNav) => {
+            if (targetNav) setNav(targetNav);
+            void windowAction('open_main');
+          }}
+          onCopyResume={() => void handleCopyResume()}
+          onTogglePause={() => void handleTogglePause()}
+        />
+        {toastMsg && <div className="toast">{toastMsg}</div>}
+      </>
+    );
+  }
+
+  const navItems: Array<{ id: NavKey; label: string; badge?: number; icon: string }> = [
+    {
+      id: 'projects',
+      label: '项目与工作流',
+      icon: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+    },
+    {
+      id: 'models',
+      label: '模型经验',
+      icon: 'M12 2l3 6.5 7 .8-5 4.7 1.2 7L12 17.8 5.8 21 7 14 2 9.3l7-.8L12 2z',
+    },
+    {
+      id: 'preferences',
+      label: '个人偏好',
+      badge: snapshot.preferences.pending.length || undefined,
+      icon: 'M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21.3l7.8-7.8 1-1.1a5.5 5.5 0 0 0 0-7.8z',
+    },
+    {
+      id: 'usage',
+      label: '额度与用量',
+      icon: 'M3 3v18h18M7 14l4-4 4 3 5-7',
+    },
+    {
+      id: 'settings',
+      label: '连接与设置',
+      icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
+    },
+  ];
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="row-flex" style={{ padding: '4px 10px 18px' }}>
+          <div className="mark">N</div>
+          <strong style={{ fontSize: 13 }}>NOEMATIC</strong>
+        </div>
+
+        <nav>
+          {navItems.map((n) => (
+            <button
+              type="button"
+              key={n.id}
+              className={`nav-item ${nav === n.id ? 'active' : ''}`}
+              onClick={() => setNav(n.id)}
+            >
+              <svg viewBox="0 0 24 24">
+                <path d={n.icon} />
+              </svg>
+              <span>{n.label}</span>
+              {n.badge ? <span className="nav-dot">{n.badge}</span> : null}
+            </button>
+          ))}
+        </nav>
+
+        <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+          <button
+            type="button"
+            className="nav-item"
+            onClick={() => void windowAction('toggle_tray')}
+          >
+            <span className="muted">← 收回托盘</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="main-col">
+        <div className="main-body">
+          {errorBanner && (
+            <div className="notice-strip" style={{ marginBottom: 16 }}>
+              <span>⚠</span>
+              <span>{errorBanner}</span>
+              <button
+                type="button"
+                className="btn btn-sm btn-quiet"
+                style={{ marginLeft: 'auto' }}
+                onClick={() => void loadSnapshot(false)}
+              >
+                重试
+              </button>
+            </div>
+          )}
+
+          {nav === 'projects' && (
+            <ProjectsView
+              snapshot={snapshot}
+              activeProjectId={activeProjectId}
+              onSelectProject={setActiveProjectId}
+              onBindProject={async (projectRoot, name) =>
+                runMutation(async () => {
+                  await studioRpc('project.bind', { projectRoot, name, confirm: true });
+                }, '已绑定项目（默认标准模式）')
+              }
+              onOpenDocs={async (projectRoot) => {
+                try {
+                  const opened = await openProjectDocs(projectRoot);
+                  showToast(`已打开目录：${opened}`);
+                } catch (err) {
+                  showToast(`打开目录失败：${err instanceof Error ? err.message : String(err)}`);
+                }
+              }}
+              onCopyResume={(p) => handleCopyResume(p)}
+              onSetPrivacy={async (project, patch: { privacyMode?: PrivacyMode; collectPerf?: boolean; collectPref?: boolean }) =>
+                runMutation(async () => {
+                  await studioRpc('project.privacy.set', {
+                    projectId: project.id,
+                    ...patch,
+                  });
+                }, '已更新项目采集隐私策略')
+              }
+              onSetTeam={async (project, patch) =>
+                runMutation(async () => {
+                  await studioRpc('project.team.set', {
+                    projectId: project.id,
+                    ...patch,
+                  });
+                }, '已更新协作分工策略')
+              }
+            />
+          )}
+
+          {nav === 'models' && (
+            <ModelsView
+              snapshot={snapshot}
+              onSaveRules={async (weights, effortWeights) =>
+                runMutation(async () => {
+                  await studioRpc('settings.set', { weights, effortWeights });
+                }, '已更新评分与思考档位规则')
+              }
+              onAddDimension={async (name) =>
+                runMutation(async () => {
+                  await studioRpc('dimensions.add', { name });
+                }, '已新增能力维度')
+              }
+              onAddRating={async ({ modelId, host, dimId, effort, score, reason }) =>
+                runMutation(async () => {
+                  await studioRpc('ratings.record', {
+                    eventId: `manual-${Date.now()}`,
+                    modelId,
+                    host,
+                    projectId: activeProjectId || null,
+                    origin: 'manual',
+                    effort,
+                    items: [{ dimId, score, splitWeight: 1, confidence: 1, reason }],
+                  });
+                }, '已录入评价并重算综合分')
+              }
+              onRevokeRating={async (eventId) =>
+                runMutation(async () => {
+                  await studioRpc('ratings.revoke', { eventId });
+                }, '已撤销该评价事件并重算')
+              }
+              onToggleAuthSource={async (id, status) =>
+                runMutation(async () => {
+                  await studioRpc('auth_sources.toggle', { id, status });
+                }, status === 'online' ? '权威源已标为在线' : '已模拟权威源失效（自动容错重算）')
+              }
+            />
+          )}
+
+          {nav === 'preferences' && (
+            <PreferencesView
+              snapshot={snapshot}
+              onDecidePending={async (id, status, text) =>
+                runMutation(async () => {
+                  await studioRpc('preferences.decide', { id, status, text });
+                }, status === 'active' ? '已收录个人偏好' : '已忽略该候选偏好')
+              }
+              onVerify={async (id) =>
+                runMutation(async () => {
+                  await studioRpc('preferences.verify', { id });
+                }, '已核验依然符合')
+              }
+              onRevise={async (id, text, reason) =>
+                runMutation(async () => {
+                  await studioRpc('preferences.revise', { id, text, reason });
+                }, '已改写并记录修订历史')
+              }
+              onToggleStatus={async (pref: HistoryPreference) =>
+                runMutation(async () => {
+                  await studioRpc('preferences.decide', {
+                    id: pref.id,
+                    status: pref.status === 'active' ? 'paused' : 'active',
+                  });
+                }, pref.status === 'active' ? '已暂停该偏好' : '已重新启用该偏好')
+              }
+              onRemove={async (id) =>
+                runMutation(async () => {
+                  await studioRpc('preferences.remove', { id });
+                }, '已移出偏好库')
+              }
+            />
+          )}
+
+          {nav === 'usage' && (
+            <UsageView
+              snapshot={snapshot}
+              onSaveBudget={async (limit) =>
+                runMutation(async () => {
+                  await studioRpc('settings.set', {
+                    apiBudget: { ...snapshot.settings.apiBudget, limit },
+                  });
+                }, '已更新月度参考预算')
+              }
+            />
+          )}
+
+          {nav === 'settings' && (
+            <SettingsView
+              snapshot={snapshot}
+              onSetAppearance={async (appearance) => {
+                applyTheme(appearance);
+                await runMutation(
+                  async () => {
+                    if (isTauriRuntime()) {
+                      await studioRpc('settings.set', { appearance });
+                    } else {
+                      setSnapshot((s) => ({ ...s, settings: { ...s.settings, appearance } }));
+                    }
+                  },
+                  appearance === 'frost'
+                    ? '已切至白天 Frost'
+                    : appearance === 'obsidian'
+                    ? '已切至黑夜 Obsidian'
+                    : '已切至跟随系统',
+                );
+              }}
+              onTogglePause={handleTogglePause}
+              onSaveGuards={async (guards: GuardConfig) =>
+                runMutation(async () => {
+                  await studioRpc('guards.set', { guards });
+                }, '已保存工程守卫设置')
+              }
+              onSaveApi={async (channel, meta: ApiEndpointMeta) =>
+                runMutation(async () => {
+                  await studioRpc('settings.set', {
+                    apis: { ...snapshot.settings.apis, [channel]: meta },
+                  });
+                }, '已更新采集通道元信息')
+              }
+            />
+          )}
+        </div>
+      </div>
+
+      {toastMsg && <div className="toast">{toastMsg}</div>}
+    </div>
+  );
+}

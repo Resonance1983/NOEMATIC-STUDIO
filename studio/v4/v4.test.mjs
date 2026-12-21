@@ -236,6 +236,96 @@ try {
       await closed;
     }
   });
+  await test('Phase 2 workspace RPCs, validation, persistence and schema compatibility',()=>{
+    const rpc=(requestId,method,params={})=>({protocolVersion:1,requestId,method,params});
+    const at='2026-12-01T00:00:00.000Z';
+    db.prepare('INSERT INTO preferences(id,status,privacy_class,category,text,source_project,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run('phase2-pref','active','project_only','workflow','original fixture',project.id,at,at);
+    db.prepare('INSERT INTO preferences(id,status,privacy_class,category,text,created_at,updated_at) VALUES(?,?,?,?,?,?,?)')
+      .run('phase2-pending','pending','standard','style','pending fixture',at,at);
+    db.prepare('INSERT INTO usage_entries(id,host,source,project_id,label,tokens,observed_at) VALUES(?,?,?,?,?,?,?)')
+      .run('usage-1','codex','fixture',project.id,'synthetic tokens',123,at);
+    db.prepare('INSERT INTO usage_entries(id,host,source,label,tokens,observed_at) VALUES(?,?,?,?,?,?)')
+      .run('usage-2','claude','other','synthetic tokens',456,at);
+    db.prepare("INSERT INTO auth_scores(model_id,source_id,score,verified,raw_metric,unit) VALUES('auth-only','swebench',82,1,'82','percent')").run();
+    // Simulate unchanged v1 databases with the old ID-based display names.
+    db.prepare("UPDATE dimensions SET name=id WHERE id='ui'").run();
+    db.prepare("UPDATE auth_sources SET name=id WHERE id='swebench'").run();
+    const requests=[
+      rpc('p2-initial','workspace.snapshot'),
+      rpc('p2-settings','settings.set',{appearance:'frost',paused:false,weights:{authority:30,recent:30,history:40},effortWeights:{High:100,Medium:70,Low:0,unknown:60},apis:{primary:{provider:'fixture',endpoint:'https://example.invalid/v1'}},apiBudget:{limit:25}}),
+      rpc('p2-invalid-weights','settings.set',{appearance:'obsidian',weights:{authority:0,recent:50,history:50}}),
+      rpc('p2-invalid-effort','settings.set',{effortWeights:{High:101,Medium:70,Low:0,unknown:60}}),
+      rpc('p2-invalid-budget','settings.set',{apiBudget:{limit:0}}),
+      rpc('p2-secret','settings.set',{apis:{primary:{name:'sk-abcdefghijklmnopqrst'}}}),
+      rpc('p2-secret-key','settings.set',{apis:{primary:{apiKey:'fixture'}}}),
+      rpc('p2-dimension','dimensions.add',{name:'合成维度',sources:['swebench']}),
+      rpc('p2-bad-source','dimensions.add',{name:'bad',sources:['missing']}),
+      rpc('p2-toggle','auth_sources.toggle',{id:'swebench',status:'online'}),
+      rpc('p2-bad-toggle','auth_sources.toggle',{id:'swebench',status:'invalid'}),
+      rpc('p2-team','project.team.set',{projectId:project.id,teamMode:'locked',lockedRoles:{executor:'phase2-model'}}),
+      rpc('p2-role','role_runs.record',{projectRoot:root,role:'executor',host:'codex',actualModel:'phase2-model',agentLabel:'fixture',mode:'high',status:'done'}),
+      rpc('p2-bad-role','role_runs.record',{projectId:project.id,role:'invalid',actualModel:'fixture'}),
+      rpc('p2-unbound','project.team.set',{projectId:'missing',teamMode:'auto'}),
+      rpc('p2-quota','quotas.upsert',{host:'codex',connected:true,billingKind:'subscription',left5h:0,leftWeek:null,stale:false}),
+      rpc('p2-bad-quota','quotas.upsert',{host:'codex',leftWeek:101}),
+      rpc('p2-quotas','quotas.list'),
+      rpc('p2-usage','usage.list',{host:'codex',source:'fixture'}),
+      rpc('p2-guards','guards.set',{guards:{safety:{greenMaxFiles:4},efficiency:{contextPreset:'A',softK:120,hardK:160},quality:{noSelfAudit:false}}}),
+      rpc('p2-bad-guards','guards.set',{guards:{efficiency:{hardK:10}}}),
+      rpc('p2-revise1','preferences.revise',{id:'phase2-pref',text:'first revision',reason:'fixture'}),
+      rpc('p2-revise2','preferences.revise',{id:'phase2-pref',text:'second revision'}),
+      rpc('p2-verify','preferences.verify',{id:'phase2-pref'}),
+      rpc('p2-snapshot','workspace.snapshot',{projectId:project.id,dimId:'code'}),
+      rpc('p2-remove','preferences.remove',{id:'phase2-pref'}),
+      rpc('p2-end','shutdown')
+    ];
+    const replies=new Map(runProtocol('./daemon.mjs',[home],requests).map(reply=>[reply.requestId,reply]));
+    const result=id=>{const reply=replies.get(id);assert.equal(reply.ok,true,JSON.stringify(reply.error));return reply.result;};
+    const error=id=>{const reply=replies.get(id);assert.equal(reply.ok,false);return reply.error.code;};
+    const initial=result('p2-initial');
+    assert.equal(initial.dimensions.find(d=>d.id==='ui').name,'前端审美');
+    assert.equal(initial.authSources.find(s=>s.id==='swebench').name,'SWE-bench Verified');
+    assert.equal(initial.diagnostics.schemaVersion,1);
+    assert.equal(initial.settings.apiBudget.limit,40);
+    assert.equal(initial.guards.config.quality.noSelfAudit,true);
+    assert.equal(initial.guards.config.safety.globalReadonly,'work/s0-baseline');
+    assert.equal(result('p2-settings').appearance,'frost');
+    for(const id of ['p2-invalid-weights','p2-invalid-effort','p2-invalid-budget','p2-secret','p2-secret-key','p2-bad-source','p2-bad-toggle','p2-bad-role','p2-unbound','p2-bad-quota','p2-bad-guards']) error(id);
+    const dim=result('p2-dimension');assert.match(dim.id,/^custom_\w+_[a-f0-9]{8}$/);assert.equal(dim.builtin,false);
+    assert.equal(result('p2-toggle').status,'online');
+    assert.equal(result('p2-team').lockedRoles.executor,'phase2-model');
+    const role=result('p2-role').summary.recordedRoles.find(r=>r.role==='executor');
+    assert(role.breakdown.some(b=>b.modelName==='phase2-model'&&b.model==='phase2-model'&&b.labels.includes('fixture')));
+    assert.equal(result('p2-guards').guards.safety.greenMaxFiles,4);
+    const quota=result('p2-quota');assert.equal(quota.left5h,0);assert.equal(quota.leftWeek,null);assert.equal(quota.stale,false);
+    assert.deepEqual(result('p2-quotas'),[quota]);
+    assert.deepEqual(result('p2-usage').map(u=>u.id),['usage-1']);
+    assert.equal(result('p2-revise1').revisions[0].revision,1);
+    assert.equal(result('p2-revise2').revisions[0].revision,2);
+    assert(result('p2-verify').verifiedAt);
+    const snapshot=result('p2-snapshot');
+    assert.equal(snapshot.settings.appearance,'frost');assert.equal(snapshot.settings.apiBudget.limit,25);
+    assert.equal(snapshot.settings.apis.primary.endpoint,'https://example.invalid/v1');
+    assert(snapshot.projects.every(p=>p.rootPath&&typeof p.collectPerf==='boolean'));
+    assert(snapshot.projects.find(p=>p.id===project.id).gitChanged);
+    assert(snapshot.projects.find(p=>p.name==='third').gitChanged===false);
+    assert(snapshot.dimensions.some(d=>d.id===dim.id));
+    assert.equal(snapshot.guards.config.efficiency.hardK,160);
+    assert.equal(snapshot.guards.config.quality.noSelfAudit,true);
+    assert.equal(snapshot.models.find(m=>m.id==='auth-only').host,'Unknown');
+    assert.equal(snapshot.models.find(m=>m.id==='auth-only').authScores.swebench.verified,true);
+    assert.equal(snapshot.models.find(m=>m.id==='phase2-model').host,'codex');
+    assert.equal(snapshot.models.find(m=>m.id==='split').ratings.length,0);
+    assert(snapshot.models.every(m=>Object.hasOwn(m.byDim,dim.id)));
+    assert(snapshot.preferences.pending.some(p=>p.id==='phase2-pending'));
+    assert.deepEqual(snapshot.preferences.history.find(p=>p.id==='phase2-pref').revisions.map(r=>r.revision),[2,1]);
+    assert.equal(snapshot.usage.length,2);
+    assert.equal(result('p2-remove').removed,true);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM preference_revisions WHERE preference_id='phase2-pref'").get().n,0);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM preferences WHERE id='phase2-pref'").get().n,0);
+    assert.equal(result('p2-end').shutdown,true);
+  });
   await test('JSON and TOML preview, conflict, install, rollback and uninstall',()=>{
     for(const host of ['antigravity','claude','codex']) {
       const dir=path.join(lab,host);fs.mkdirSync(dir);

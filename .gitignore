@@ -15,6 +15,7 @@
 *.tgz
 *.tar.gz
 node_modules/
+dist/
 target/
 .cache/
 .gemini/
