@@ -12,7 +12,8 @@ export function packagePlugin({ source = root, outDir = path.join(source, 'dist'
   const absSource = path.resolve(source);
   const manifest = readJsonSafe(path.join(absSource, 'plugin.json'), {}) || {};
   const version = String(manifest.version || '0.0.0').trim();
-  const zipName = filename ? path.basename(filename) : `noematic-studio-v${version}.zip`;
+  const rawName = filename ? path.basename(filename) : `noematic-studio-v${version}.zip`;
+  const zipName = /\.zip$/i.test(rawName) ? rawName : `${rawName}.zip`;
   const absOutDir = path.resolve(outDir);
   const zipPath = path.join(absOutDir, zipName);
   const sumsPath = path.join(absOutDir, 'SHA256SUMS.txt');

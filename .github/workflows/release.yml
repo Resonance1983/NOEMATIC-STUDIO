@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
@@ -41,9 +45,11 @@ jobs:
           echo "is_tag=${IS_TAG}" >> "${GITHUB_OUTPUT}"
 
       - name: Verify zip contents contain zero private/secret files
+        env:
+          ASSET_NAME: ${{ steps.pkg.outputs.asset_name }}
         run: |
-          unzip -l "dist/${{ steps.pkg.outputs.asset_name }}"
-          if unzip -l "dist/${{ steps.pkg.outputs.asset_name }}" | grep -E '(\.git/|\.agents/|PREFERENCES\.md|GLOBAL_PITFALLS\.md|guard-config\.json|guard-policy\.json|\.env)'; then
+          unzip -l "dist/${ASSET_NAME}"
+          if unzip -l "dist/${ASSET_NAME}" | grep -E '(\.git/|\.agents/|PREFERENCES\.md|GLOBAL_PITFALLS\.md|advisor-cache\.json|guard-config\.json|guard-policy\.json|auth\.json|\.env|\.(pem|key|p12))'; then
             echo "Forbidden file found in packaged zip!" >&2
             exit 1
           fi

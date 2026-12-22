@@ -173,7 +173,7 @@ node ~/.gemini/config/plugins/noematic-studio/scripts/sync-agents.mjs sync
 
 **Q：如何打包分享给朋友，或自动发布到 GitHub Releases？**
 - **本地一键打包**：在源码仓库根目录运行 `node scripts/package-plugin.mjs`，自动经白名单与零密钥校验后在 `dist/` 生成纯净的 `noematic-studio-v<version>.zip` 与 `SHA256SUMS.txt`；
-- **GitHub 自动发包**：本仓内置 `.github/workflows/release.yml`——每次推送到 `main` 会自动跑通全部单元测试并更新置顶的 `latest` Release（`noematic-studio-latest.zip`）；推送版本标签（如 `v1.0.0`）时会自动创建永久冻结的正式 Release。
+- **GitHub 自动发包**：本仓内置 `.github/workflows/release.yml`——每次推送到 `main` 会自动跑通全部单元测试并更新 `latest` 预发布构建（`noematic-studio-latest.zip`）；推送版本标签（如 `v1.0.0`）时会自动创建永久冻结的正式 Release。
 
 **Q：我想开发/二次修改这个插件怎么跑测试？**
 在源码仓库根目录运行 `node --test tests/*.test.mjs` 即可完成全部确定性单元测试（无需联网、不碰真实配置目录）。

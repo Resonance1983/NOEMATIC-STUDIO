@@ -9,7 +9,7 @@ import {addPreference,ensurePreferencesFile,parsePreferences} from '../scripts/p
 import {installLocal} from '../scripts/install-local.mjs';
 import {packagePlugin} from '../scripts/package-plugin.mjs';
 import {execFileSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {ensurePitfalls} from '../scripts/runtime-config.mjs';
 import {DEFAULT_CONTRACT,loadProjectContract,validateContractObject} from '../scripts/contract.mjs';
 const REPO_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -51,7 +51,7 @@ test('installed runtime resolves isolated global directory',t=>{
  const homeDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-guard-'));t.after(()=>fs.rmSync(homeDir,{recursive:true,force:true}));
  const globalDir=path.join(homeDir,'global');
  runSync({homeDir,globalDir});
- const url=new URL('file:///'+path.join(globalDir,'contract.mjs').replaceAll('\\','/'));
+ const url=pathToFileURL(path.join(globalDir,'contract.mjs'));
  const env={...process.env};delete env.NOEMATIC_GLOBAL_DIR;delete env.NOEMATIC_HOME_DIR;
  const actual=execFileSync(process.execPath,['--input-type=module','-e','import {GLOBAL_AGENTS_DIR} from '+JSON.stringify(url.href)+';console.log(GLOBAL_AGENTS_DIR)'],{env,encoding:'utf8'}).trim();
  assert.equal(actual,globalDir);
