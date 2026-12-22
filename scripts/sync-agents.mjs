@@ -26,11 +26,21 @@ function ensureManagedBlock(existingContent, blockContent) {
   const next=existingContent.replace(pattern,()=>{if(seen)return '';seen=true;return blockContent.trim();});
   return seen?next:next+(next?(next.endsWith('\n')?'\n':'\n\n'):'')+blockContent.trim()+'\n';
 }
-function buildPitfallsBlock(file,platform){
+function extractManagedBlock(raw) {
+  const m = raw.match(/<!-- (?:NOEMATIC|AGY)-GLOBAL-PITFALLS:START -->([\s\S]*?)<!-- (?:NOEMATIC|AGY)-GLOBAL-PITFALLS:END -->/);
+  return m ? m[1] : null;
+}
+function buildPitfallsBlock(file,platform,refreshDefaults=false){
   const defaults=defaultPitfalls(platform);
   const raw=fs.existsSync(file)?fs.readFileSync(file,'utf8'):'';
+  const managed=extractManagedBlock(raw);
+  if(!refreshDefaults&&managed&&raw.includes(START_MARKER)){
+    const cleaned=managed.split(/\r?\n/).filter(line=>!/费用成倍暴涨|图片零驻留/.test(line)).join('\n').trim();
+    return START_MARKER+'\n'+cleaned+'\n'+END_MARKER+'\n';
+  }
+  const sourceText=managed!==null?managed:raw;
   const allDefaults=defaultPitfalls('win32')+defaultPitfalls('linux');
-  const custom=raw.split(/\r?\n/).filter(line=>line.startsWith('- ')&&!allDefaults.includes(line)&&!/费用成倍暴涨|图片零驻留/.test(line));
+  const custom=sourceText.split(/\r?\n/).filter(line=>line.startsWith('- ')&&!allDefaults.includes(line)&&!/费用成倍暴涨|图片零驻留/.test(line));
   return START_MARKER+'\n'+defaults+(custom.length?custom.join('\n')+'\n':'')+END_MARKER+'\n';
 }
 function syncMarkdownFile(targetPath, blockContent, dryRun) {
@@ -41,15 +51,19 @@ function syncMarkdownFile(targetPath, blockContent, dryRun) {
   if (changed && !dryRun) {
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
     const tmp = `${targetPath}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, next, 'utf8');
-    fs.renameSync(tmp, targetPath);
+    try {
+      fs.writeFileSync(tmp, next, 'utf8');
+      fs.renameSync(tmp, targetPath);
+    } finally {
+      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
+    }
   }
   return { path: targetPath, existed, changed };
 }
 
 function installGlobalRuntime(dryRun, refreshDefaultPitfalls, {globalDir,homeDir,platform}) {
   const GLOBAL_AGENTS_DIR=globalDir, GLOBAL_POLICY_PATH=path.join(globalDir,'guard-policy.json'), GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md'), LOCAL_BIN_DIR=path.join(homeDir,'.local','bin');
-  const DEFAULT_GLOBAL_PITFALLS=buildPitfallsBlock(GLOBAL_PITFALLS_PATH,platform);
+  const DEFAULT_GLOBAL_PITFALLS=buildPitfallsBlock(GLOBAL_PITFALLS_PATH,platform,refreshDefaultPitfalls);
   const results = [];
   const scriptsToSync = ['contract.mjs', 'cli-brain.mjs', 'shell-guard.mjs'];
   if (!dryRun) {
@@ -225,7 +239,7 @@ export function runSync({dryRun=false,includeGemini=false,refreshDefaultPitfalls
   const GLOBAL_AGENTS_DIR=globalDir, GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md');
   const options={globalDir,homeDir,platform};
   if(!dryRun)ensurePreferencesFile(options);
-  const DEFAULT_GLOBAL_PITFALLS=buildPitfallsBlock(GLOBAL_PITFALLS_PATH,platform);
+  const DEFAULT_GLOBAL_PITFALLS=buildPitfallsBlock(GLOBAL_PITFALLS_PATH,platform,refreshDefaultPitfalls);
   const digest=buildPreferencesDigest(options);
   const preferenceBlock='<!-- NOEMATIC-GLOBAL-PREFERENCES:START -->\n'+digest+'\n<!-- NOEMATIC-GLOBAL-PREFERENCES:END -->';
   const runtime = installGlobalRuntime(dryRun, refreshDefaultPitfalls,options);
@@ -290,7 +304,7 @@ export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform
   };
 
   const pendingReasons = [];
-  if (!preferencesExists) pendingReasons.push('PREFERENCES.md missing');
+  if (!preferencesExists) pendingReasons.push('未初始化 ~/.agents/global/PREFERENCES.md');
   if (!globalPitfallsExists) pendingReasons.push('未初始化 ~/.agents/global/GLOBAL_PITFALLS.md');
   if (!runtimeInSync) pendingReasons.push('~/.agents/global/ 脚本版本落后于插件');
   if (platform === 'win32' ? !cliBrainCmdShim : !cliBrainShShim) {
@@ -317,7 +331,7 @@ export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform
   };
 }
 
-function appendGlobalPitfall(text) {
+function appendGlobalPitfall(text, { includeGemini = false } = {}) {
   const GLOBAL_PITFALLS_PATH=path.join(globalPath(),'GLOBAL_PITFALLS.md');
   const cleanText = String(text || '').replace(/[\r\n]+/g, ' ').trim();
   if (!cleanText) throw new Error('请提供要沉淀的通用避坑条目文本');
@@ -325,7 +339,7 @@ function appendGlobalPitfall(text) {
     throw new Error('避坑条目不能包含受管区块起止标记');
   }
   if (!fs.existsSync(GLOBAL_PITFALLS_PATH)) {
-    runSync();
+    runSync({ includeGemini });
   }
   const raw = fs.readFileSync(GLOBAL_PITFALLS_PATH, 'utf8');
   const idx = raw.lastIndexOf(END_MARKER);
@@ -333,7 +347,7 @@ function appendGlobalPitfall(text) {
   const line = `- ${cleanText}\n`;
   const updated = `${raw.slice(0, idx).trimEnd()}\n${line}${raw.slice(idx)}`;
   fs.writeFileSync(GLOBAL_PITFALLS_PATH, updated, 'utf8');
-  return runSync({ dryRun: false });
+  return runSync({ dryRun: false, includeGemini });
 }
 
 function main() {
@@ -359,7 +373,7 @@ function main() {
   }
   if (cmd === 'add-pitfall') {
     const entry = args.slice(1).filter((a) => !a.startsWith('--')).join(' ');
-    process.stdout.write(`${JSON.stringify(appendGlobalPitfall(entry), null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(appendGlobalPitfall(entry, { includeGemini }), null, 2)}\n`);
     return;
   }
   process.stdout.write(

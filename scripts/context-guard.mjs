@@ -24,62 +24,7 @@ const HOOKS_PATH = path.join(PLUGIN_ROOT, 'hooks.json');
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
 const BASELINE_TOKENS = 45000;
 
-const DEFAULT_CONFIG = {
-  schemaVersion: 4,
-  contextBudget: {
-    enabled: true,
-    preset: 'B',
-    presets: {
-      A: { label: '省钱档', softWarnTokens: 120000, hardWarnTokens: 160000 },
-      B: { label: '均衡档（默认推荐）', softWarnTokens: 150000, hardWarnTokens: 220000 },
-      C: { label: '宽松档', softWarnTokens: 200000, hardWarnTokens: 280000 },
-    },
-    custom: { softWarnTokens: null, hardWarnTokens: null },
-    warnOnInlineImage: true,
-  },
-  imageGuard: {
-    enabled: true,
-    inboxRelativeDir: '.agents/agy-studio/images',
-    autoIgnoreInGitExclude: true,
-    autoCleanupInbox: true,
-    blockMainSessionReadAboveTokens: 0,
-  },
-  handoff: {
-    enabled: true,
-    relativePath: '.agents/agy-studio/handoff.md',
-    historyRelativeDir: '.agents/agy-studio/history',
-    autoIgnoreInGitExclude: true,
-    sniffOnSessionStart: true,
-    suggestOnHardOrInlineImage: true,
-  },
-  autoAccelerate: {
-    enabled: true,
-    codegraphAutoInit: true,
-    codegraphMinSourceFiles: 5,
-    ponytailAutoInject: true,
-    ponytailInjectMode: 'compact',
-    ponytailTargetTypes: [
-      'agy-studio-executor',
-      'agy-studio-architect',
-      'agy-studio-tester',
-    ],
-    codegraphHintAutoInject: true,
-    contractAutoInject: true,
-  },
-  contractGuard: {
-    enabled: true,
-    laneGuardEnabled: true,
-    forbiddenRootsEnabled: true,
-    rootArtifactHygieneEnabled: true,
-  },
-  shellGuard: {
-    enabled: true,
-    blockCliStdinPipe: true,
-    blockClaudePlanHang: true,
-    guardGitPush: true,
-    guardDestructiveGit: true,
-  },
-};
+const FALLBACK_PRESET_B = { label: '均衡档（默认推荐）', softWarnTokens: 150000, hardWarnTokens: 220000 };
 
 function readJsonSafe(filePath, fallback = null) {
   try {
@@ -128,7 +73,7 @@ function resolveThresholds(cfg) {
     Number.isFinite(Number(entry.hardWarnTokens)) &&
     Number(entry.softWarnTokens) > 0 &&
     Number(entry.hardWarnTokens) >= Number(entry.softWarnTokens);
-  const safeEntry = validEntry ? entry : DEFAULT_CONFIG.contextBudget.presets.B;
+  const safeEntry = validEntry ? entry : FALLBACK_PRESET_B;
   return {
     presetName: `${validEntry ? key : 'B'} (${safeEntry.label || key})`,
     soft: Math.round(Number(safeEntry.softWarnTokens)),
@@ -684,101 +629,111 @@ async function runCli(args) {
     return;
   }
   const cfg = loadConfig();
+  const overrides = readJsonSafe(CONFIG_PATH, {}) || {};
+  const setOverride = (section, key, value) => {
+    cfg[section] = cfg[section] || {};
+    cfg[section][key] = value;
+    overrides[section] = overrides[section] && typeof overrides[section] === 'object' && !Array.isArray(overrides[section])
+      ? overrides[section]
+      : {};
+    overrides[section][key] = value;
+  };
 
   let dirty = false;
   let action = 'status';
   let actionArg = '';
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
-    if (a === '--status') {
+    if (a === '--help' || a === '-h') {
+      action = 'help';
+    } else if (a === '--status') {
       action = 'status';
     } else if (a === '--set-preset') {
       const p = String(args[++i] || '').toUpperCase();
       if (!['A', 'B', 'C'].includes(p)) throw new Error(`未知档位 ${p}，可选 A / B / C`);
-      cfg.contextBudget.preset = p;
+      setOverride('contextBudget', 'preset', p);
       dirty = true;
     } else if (a === '--set-custom') {
       const soft = parseTokensArg(args[++i]);
       const hard = parseTokensArg(args[++i]);
       if (hard < soft) throw new Error('强提醒阈值必须大于等于软提醒阈值');
-      cfg.contextBudget.preset = 'custom';
-      cfg.contextBudget.custom = { softWarnTokens: soft, hardWarnTokens: hard };
+      setOverride('contextBudget', 'preset', 'custom');
+      setOverride('contextBudget', 'custom', { softWarnTokens: soft, hardWarnTokens: hard });
       dirty = true;
     } else if (a === '--toggle-context') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.contextBudget.enabled = v === 'on' || v === 'true';
+      setOverride('contextBudget', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-image') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.imageGuard.enabled = v === 'on' || v === 'true';
+      setOverride('imageGuard', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-cleanup') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.imageGuard.autoCleanupInbox = v === 'on' || v === 'true';
+      setOverride('imageGuard', 'autoCleanupInbox', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-handoff') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.handoff.enabled = v === 'on' || v === 'true';
+      setOverride('handoff', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-accelerate') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.autoAccelerate.enabled = v === 'on' || v === 'true';
+      setOverride('autoAccelerate', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-codegraph-auto') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.autoAccelerate.codegraphAutoInit = v === 'on' || v === 'true';
+      setOverride('autoAccelerate', 'codegraphAutoInit', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-ponytail-auto') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.autoAccelerate.ponytailAutoInject = v === 'on' || v === 'true';
+      setOverride('autoAccelerate', 'ponytailAutoInject', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--set-ponytail-mode') {
       const m = String(args[++i] || '').toLowerCase();
       if (!['compact', 'full'].includes(m)) throw new Error('请传 compact 或 full');
-      cfg.autoAccelerate.ponytailInjectMode = m;
+      setOverride('autoAccelerate', 'ponytailInjectMode', m);
       dirty = true;
     } else if (a === '--toggle-contract-guard') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.contractGuard.enabled = v === 'on' || v === 'true';
+      setOverride('contractGuard', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-lane-guard') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.contractGuard.laneGuardEnabled = v === 'on' || v === 'true';
+      setOverride('contractGuard', 'laneGuardEnabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-shell-guard') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.shellGuard.enabled = v === 'on' || v === 'true';
+      setOverride('shellGuard', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-contract-inject') {
       const v = String(args[++i] || '').toLowerCase();
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
-      cfg.autoAccelerate.contractAutoInject = v === 'on' || v === 'true';
+      setOverride('autoAccelerate', 'contractAutoInject', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--set-inbox') {
       const dir = String(args[++i] || '').trim();
       if (!dir) throw new Error('收件箱路径不能为空');
-      cfg.imageGuard.inboxRelativeDir = dir;
+      setOverride('imageGuard', 'inboxRelativeDir', dir);
       dirty = true;
     } else if (a === '--set-image-threshold') {
-      cfg.imageGuard.blockMainSessionReadAboveTokens = parseTokensArg(args[++i], { allowZero: true });
+      setOverride('imageGuard', 'blockMainSessionReadAboveTokens', parseTokensArg(args[++i], { allowZero: true }));
       dirty = true;
     } else if (a === '--set-budget') {
       const mode = String(args[++i] || '').trim().toLowerCase();
       if (!['saver', 'balanced', 'quality'].includes(mode)) {
         throw new Error(`未知预算倾向 ${mode}，可选 saver | balanced | quality`);
       }
-      cfg.advisor = cfg.advisor || {};
-      cfg.advisor.budgetMode = mode;
+      setOverride('advisor', 'budgetMode', mode);
       dirty = true;
     } else if (a === '--set-channel') {
       const raw = String(args[++i] || '').trim();
@@ -798,6 +753,8 @@ async function runCli(args) {
       }
       cfg.advisor = cfg.advisor || {};
       cfg.advisor.channels = { ...(cfg.advisor.channels || {}), [host]: mode };
+      overrides.advisor = overrides.advisor && typeof overrides.advisor === 'object' ? overrides.advisor : {};
+      overrides.advisor.channels = { ...(overrides.advisor.channels || {}), [host]: mode };
       dirty = true;
     } else if (a === '--upsert-relay' || a === '--upsert-relay-file') {
       const src = args[++i];
@@ -834,30 +791,29 @@ async function runCli(args) {
         multipliers,
         aliases,
       };
-      cfg.advisor = cfg.advisor || {};
-      const list = Array.isArray(cfg.advisor.relays) ? [...cfg.advisor.relays] : [];
+      const list = Array.isArray(cfg.advisor?.relays) ? [...cfg.advisor.relays] : [];
       const idx = list.findIndex((r) => String(r?.id || '').toLowerCase() === id.toLowerCase());
       if (idx >= 0) list[idx] = cleanRelay;
       else list.push(cleanRelay);
-      cfg.advisor.relays = list;
+      setOverride('advisor', 'relays', list);
       dirty = true;
     } else if (a === '--remove-relay') {
       const id = String(args[++i] || '').trim().toLowerCase();
       if (!id) throw new Error('--remove-relay 需要提供中转站 id');
-      cfg.advisor = cfg.advisor || {};
-      cfg.advisor.relays = (Array.isArray(cfg.advisor.relays) ? cfg.advisor.relays : []).filter(
+      const nextList = (Array.isArray(cfg.advisor?.relays) ? cfg.advisor.relays : []).filter(
         (r) => String(r?.id || '').toLowerCase() !== id,
       );
+      setOverride('advisor', 'relays', nextList);
       dirty = true;
     } else if (a === '--toggle-relay') {
       const id = String(args[++i] || '').trim().toLowerCase();
       const v = String(args[++i] || '').trim().toLowerCase();
       if (!id || !['on', 'off', 'true', 'false'].includes(v)) throw new Error('用法: --toggle-relay <id> on|off');
-      cfg.advisor = cfg.advisor || {};
-      const list = Array.isArray(cfg.advisor.relays) ? cfg.advisor.relays : [];
+      const list = Array.isArray(cfg.advisor?.relays) ? structuredClone(cfg.advisor.relays) : [];
       const target = list.find((r) => String(r?.id || '').toLowerCase() === id);
       if (!target) throw new Error(`未找到中转站: ${id}`);
       target.enabled = v === 'on' || v === 'true';
+      setOverride('advisor', 'relays', list);
       dirty = true;
     } else if (a === '--list-relays') {
       action = 'list-relays';
@@ -875,7 +831,22 @@ async function runCli(args) {
   }
 
   if (dirty) {
-    writeJsonAtomic(CONFIG_PATH, cfg);
+    overrides.schemaVersion = overrides.schemaVersion || 1;
+    writeJsonAtomic(CONFIG_PATH, overrides);
+  }
+
+  if (action === 'help') {
+    process.stdout.write(
+      [
+        '用法: node scripts/context-guard.mjs [选项]',
+        '  --status | --doctor ["<dir>"] | --list-relays | --init-inbox "<dir>"',
+        '  --set-preset A|B|C | --set-custom <softK> <hardK>',
+        '  --set-budget saver|balanced|quality | --set-channel <host>=<subscription|payg|disabled>',
+        '  --upsert-relay-file "<json>" | --upsert-relay \'<json>\' | --toggle-relay <id> on|off | --remove-relay <id>',
+        '  --toggle-context|image|cleanup|handoff|accelerate|codegraph-auto|ponytail-auto|contract-guard|lane-guard|shell-guard|contract-inject on|off',
+      ].join('\n') + '\n',
+    );
+    return;
   }
 
   if (action === 'list-relays') {

@@ -14,15 +14,14 @@ import {
   normalizePosix,
   readJsonSafe,
   rememberActiveProject,
+  resolveProjectStudioDir,
   writeJsonAtomic,
 } from './contract.mjs';
+import { loadGuardConfig } from './runtime-config.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-import {loadGuardConfig} from './runtime-config.mjs';
-import {resolveProjectStudioDir} from './contract.mjs';
-const CONFIG_PATH = path.join(PLUGIN_ROOT, 'context-guard.config.json');
 
 const STRAY_ROOT_FILES = new Set(['handoff.md', 'pitfalls.md']);
 

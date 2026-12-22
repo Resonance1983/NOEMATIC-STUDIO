@@ -10,7 +10,6 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 import {loadGuardConfig,globalPath} from './runtime-config.mjs';
-const CONFIG_PATH = path.join(PLUGIN_ROOT, 'context-guard.config.json');
 const DATA_DIR = path.resolve(
   process.env.AGY_STUDIO_DATA ||
     process.env.PLUGIN_DATA ||

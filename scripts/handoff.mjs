@@ -9,25 +9,15 @@ import { runStatus as inspectGlobalSyncStatus } from './sync-agents.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-import {loadGuardConfig,globalPath,defaultPitfalls} from './runtime-config.mjs';
+import {loadGuardConfig,globalPath} from './runtime-config.mjs';
 import {buildPreferencesDigest} from './preferences.mjs';
 import {getAdvisorCacheStatus} from './model-advisor.mjs';
-const CONFIG_PATH = path.join(PLUGIN_ROOT, 'context-guard.config.json');
 
 export const STUDIO_REL_DIR = '.agents/noematic-studio';
 export const DEFAULT_HANDOFF_REL = '.agents/noematic-studio/handoff.md';
 export const DEFAULT_HISTORY_REL = '.agents/noematic-studio/history';
 export const DEFAULT_IMAGES_REL = '.agents/noematic-studio/images';
 const MAX_HISTORY_KEEP = 10;
-
-function readJsonSafe(filePath, fallback = null) {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return fallback;
-  }
-}
 
 export function loadHandoffSettings(projectRoot) {
   const raw=loadGuardConfig();
