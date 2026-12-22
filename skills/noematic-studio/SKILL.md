@@ -27,7 +27,7 @@ description: 面向 Google Antigravity 的轻量多智能体工程协作流：�
 
 ## 3. 独立只读验收与错题沉淀
 - 按 [审核与错题本](references/review.md) 由独立只读 `noematic-studio-auditor`（或外置只读 `cli-brain audit`）按源码与测试证据验收，**严禁作者自审**。
-- **Manager 侧返工收敛**：默认最多返工 2 轮、无 P1 及以上阻塞即放行；超 2 轮仍有 P1 停止汇报；剩余 P2 记入 `handoff.md` 滞后处理。
+- **对抗性审查返工收敛（仅 Manager 侧执行，严禁透传给子代理/Auditor 放宽标准）**：遵循项目契约 `manager.adversarialReview`（默认最多返工 **2 轮**、以**无 P1 及以上阻塞**为放行标准）；因 P1 返工时可顺手一并修复本轮 P2，但绝不单独为 P2 开启额外返工；超过 2 轮返工后仍有 P1 立即**停止并汇报给用户**；已达无 P1 放行或收口时仍遗留 **P2**，则**刷新并记入项目 `handoff.md` 封存滞后处理（记录在案）**。
 - 复审中发现的项目级根因坑经确认沉淀至项目 `PITFALLS.md`。
 
 ## 4. 个人偏好轻询问沉淀

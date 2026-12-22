@@ -10,6 +10,7 @@ import {installLocal} from '../scripts/install-local.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ensurePitfalls} from '../scripts/runtime-config.mjs';
+import {DEFAULT_CONTRACT,loadProjectContract,validateContractObject} from '../scripts/contract.mjs';
 const REPO_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 test('isolated L1 sync migrates markers and preserves preferences',t=>{
  const homeDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-sync-'));t.after(()=>fs.rmSync(homeDir,{recursive:true,force:true}));
@@ -121,9 +122,41 @@ test('P1/P2 audit regressions: workflow dir, legacy contract init, marked pitfal
  const advStatus=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','model-advisor.mjs'),'status'],{env,encoding:'utf8'}));
  assert.equal(advStatus.quotas.stale,true);
  // P2-3: install-local case-insensitive overlap check on Windows
- if(process.platform==='win32'){
+  if(process.platform==='win32'){
   const srcDir=path.join(root,'CaseSrc');fs.mkdirSync(srcDir);fs.writeFileSync(path.join(srcDir,'plugin.json'),'{}');
   assert.throws(()=>installLocal({source:srcDir,target:path.join(root,'casesrc'),dryRun:true}),/重叠/);
+ }
+});
+test('manager.adversarialReview contract defaults, validation, SessionStart surfacing, and subagent non-leakage',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-adv-review-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const homeDir=path.join(root,'home'),globalDir=path.join(homeDir,'global'),proj=path.join(root,'proj');
+ fs.mkdirSync(path.join(proj,'.agents','noematic-studio'),{recursive:true});
+ const env={...process.env,NOEMATIC_HOME_DIR:homeDir,NOEMATIC_GLOBAL_DIR:globalDir};
+ assert.deepEqual(DEFAULT_CONTRACT.manager.adversarialReview,{
+  maxReworkRounds:2,
+  passCriteria:'no_p1_blockers',
+  onExceedMaxReworkRounds:'stop_and_report_user',
+  p2Policy:'record_in_handoff_and_defer',
+ });
+ const bad=validateContractObject({manager:{adversarialReview:{maxReworkRounds:-1,passCriteria:'invalid',onExceedMaxReworkRounds:'keep_going',p2Policy:'drop'}}});
+ assert.equal(bad.valid,false);assert.equal(bad.errors.length,4);
+ fs.writeFileSync(path.join(proj,'.agents','noematic-studio','contract.json'),JSON.stringify({
+  schemaVersion:1,
+  project:'AdvDemo',
+  roles:{executor:{mode:'subagent',hostModel:'inherit'},auditor:{mode:'subagent',hostModel:'inherit'}},
+ }));
+ const loaded=loadProjectContract(proj);
+ assert.equal(loaded.manager.adversarialReview.maxReworkRounds,2);
+ const ss=JSON.stringify(JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','handoff.mjs'),'--hook','session-start'],{env,input:JSON.stringify({cwd:proj,lastUserInput:'hi'}),encoding:'utf8'})));
+ assert.match(ss,/Manager对抗审查\(返工上限=2轮,标准=no_p1_blockers,超限=stop_and_report_user,P2=record_in_handoff_and_defer\)/);
+ for(const typeName of ['noematic-studio-executor','noematic-studio-auditor']){
+  const hookOut=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','auto-accelerate.mjs'),'--hook','pre-tool-use'],{
+   env,
+   input:JSON.stringify({cwd:proj,toolCall:{name:'invoke_subagent',args:{TypeName:typeName,Role:'Worker',Prompt:'Check files in '+proj}}}),
+   encoding:'utf8',
+  }));
+  const injected=String(hookOut?.overwrite?.Prompt||'');
+  assert.doesNotMatch(injected,/adversarialReview|maxReworkRounds|p2Policy|对抗审查|返工上限/);
  }
 });
 
