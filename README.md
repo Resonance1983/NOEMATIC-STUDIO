@@ -58,8 +58,11 @@ node scripts/install-local.mjs --force
 # 查看权威评分与本机额度缓存状态（只读零阻塞）
 node scripts/model-advisor.mjs status
 
-# 生成 4 角色工程分工建议表（支持 light | standard | heavy，加 --refresh 强制重测）
+# 生成 4 角色工程分工建议表（支持 --task light|standard|heavy、--budget saver|balanced|quality、--refresh）
 node scripts/model-advisor.mjs recommend --task standard --project "<项目目录>"
+
+# 按量计费 / 混合渠道与预算偏好配置（仅写本机 ~/.agents/global/guard-config.json）
+node scripts/context-guard.mjs --set-channel antigravity=payg --set-channel claude=disabled --set-budget saver
 
 # 管理本机个人偏好记录本（~/.agents/global/PREFERENCES.md）
 node scripts/preferences.mjs list

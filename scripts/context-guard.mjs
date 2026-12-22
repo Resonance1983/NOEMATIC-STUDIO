@@ -645,6 +645,7 @@ function printStatus(cfg) {
     },
     contractGuard: cfg.contractGuard,
     shellGuard: cfg.shellGuard,
+    advisor: cfg.advisor,
   };
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
 }
@@ -770,6 +771,33 @@ async function runCli(args) {
     } else if (a === '--set-image-threshold') {
       cfg.imageGuard.blockMainSessionReadAboveTokens = parseTokensArg(args[++i], { allowZero: true });
       dirty = true;
+    } else if (a === '--set-budget') {
+      const mode = String(args[++i] || '').trim().toLowerCase();
+      if (!['saver', 'balanced', 'quality'].includes(mode)) {
+        throw new Error(`未知预算倾向 ${mode}，可选 saver | balanced | quality`);
+      }
+      cfg.advisor = cfg.advisor || {};
+      cfg.advisor.budgetMode = mode;
+      dirty = true;
+    } else if (a === '--set-channel') {
+      const raw = String(args[++i] || '').trim();
+      let host = '';
+      let mode = '';
+      if (raw.includes('=')) {
+        [host, mode] = raw.split('=').map((s) => s.trim().toLowerCase());
+      } else {
+        host = raw.toLowerCase();
+        mode = String(args[++i] || '').trim().toLowerCase();
+      }
+      if (!host || !/^[a-z0-9_-]+$/.test(host)) {
+        throw new Error(`无效渠道名称: ${host || '(空)'}`);
+      }
+      if (!['subscription', 'payg', 'disabled'].includes(mode)) {
+        throw new Error(`未知渠道计费模式 ${mode}，可选 subscription | payg | disabled`);
+      }
+      cfg.advisor = cfg.advisor || {};
+      cfg.advisor.channels = { ...(cfg.advisor.channels || {}), [host]: mode };
+      dirty = true;
     } else if (a === '--toggle-auto-inbox') {
       throw new Error('收件箱改为显式创建，请使用 --init-inbox "<workspace>" 或 /noematic-studio-init');
     } else if (a === '--init-inbox') {
@@ -801,6 +829,7 @@ async function runCli(args) {
           contractAutoInject: cfg.autoAccelerate.contractAutoInject,
           contractGuard: cfg.contractGuard,
           shellGuard: cfg.shellGuard,
+          advisor: cfg.advisor,
         },
         L3_projectArtifacts: {
           contractExists: contractStatus.exists,

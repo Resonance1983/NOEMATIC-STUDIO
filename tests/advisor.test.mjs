@@ -4,8 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {loadAuthorityMatrix} from '../scripts/authority.mjs';
-import {recommendPlan,getAdvisorCacheStatus} from '../scripts/model-advisor.mjs';
+import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown} from '../scripts/model-advisor.mjs';
 import {readCodexLocalQuota,readAntigravityLocalQuotas} from '../scripts/quotas.mjs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+const REPO_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const temp=t=>{const d=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-test-'));t.after(()=>fs.rmSync(d,{recursive:true,force:true}));return d;};
 test('authority refresh and offline cache',async t=>{
  const globalDir=temp(t),nowMs=Date.parse('2027-01-01');
@@ -51,5 +54,49 @@ test('legacy contract preserves locked executor and blocks identical auditor',as
  assert.equal(plan.recommendations.executor.locked,true);
  assert.equal(plan.recommendations.auditor,null);
  assert.ok(plan.warnings.some(w=>w.includes('冲突')));
+});
+test('PAYG channels skip subscription probe, filter disabled hosts, and honor budgetMode',async t=>{
+ const globalDir=temp(t),nowMs=Date.parse('2026-12-22');let probeCalls=0;
+ const probeQuotasImpl=()=>{probeCalls++;return {hosts:{},available:false,warnings:['codex 配额未探测','claude 配额未探测']};};
+ // All PAYG + disabled: subscription probe should not even run, and disabled hosts excluded
+ const paygPlan=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'saver',
+  channels:{antigravity:'payg',codex:'payg',claude:'disabled',deepseek:'payg'},
+  probeQuotasImpl,
+ });
+ assert.equal(probeCalls,0);
+ assert.equal(paygPlan.quotaMeta.skipped,true);
+ assert.equal(paygPlan.warnings.some(w=>w.includes('配额未探测')),false);
+ for(const rec of Object.values(paygPlan.recommendations)){
+  assert.notEqual(rec.host,'claude');
+  assert.match(rec.quotaLabel,/^按量计费/);
+ }
+ // In saver mode on light/standard task, executor should prefer balanced/economy over expensive flagship
+ assert.notEqual(paygPlan.recommendations.executor.costTier,'flagship');
+ const md=formatPlanMarkdown(paygPlan);
+ assert.match(md,/计费\/额度状态/);
+ assert.match(md,/按量计费 · /);
+ // In quality mode on standard task, flagship wins
+ const qualityPlan=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'quality',
+  channels:{antigravity:'payg',codex:'payg',claude:'disabled',deepseek:'payg'},
+  probeQuotasImpl,
+ });
+ assert.equal(qualityPlan.recommendations.executor.costTier,'flagship');
+ // Mixed subscription + PAYG suppresses warnings for PAYG/disabled hosts while keeping subscription host probe
+ const mixedPlan=await recommendPlan({
+  globalDir,nowMs,task:'standard',forceRefreshQuotas:true,
+  channels:{antigravity:'payg',codex:'subscription',claude:'disabled',deepseek:'payg'},
+  probeQuotasImpl:()=>{probeCalls++;return {hosts:{codex:{left5h:80,leftWeek:90}},available:true,warnings:['antigravity 配额未探测','claude 配额未探测']};},
+ });
+ assert.equal(probeCalls,1);
+ assert.equal(mixedPlan.warnings.length,0);
+ // context-guard CLI persists --set-budget and --set-channel into isolated guard-config.json
+ const env={...process.env,NOEMATIC_GLOBAL_DIR:globalDir};
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--set-budget','saver','--set-channel','antigravity=payg','--set-channel','claude','disabled'],{env,encoding:'utf8'});
+ const saved=JSON.parse(fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8'));
+ assert.equal(saved.advisor.budgetMode,'saver');
+ assert.equal(saved.advisor.channels.antigravity,'payg');
+ assert.equal(saved.advisor.channels.claude,'disabled');
 });
 

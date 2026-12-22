@@ -20,8 +20,10 @@ description: 配置和开关 Noematic Studio 的守卫策略、上下文水位�
    - 交接包与自动提效：`--toggle-handoff on|off`、`--toggle-accelerate on|off`、`--toggle-codegraph-auto on|off`、`--toggle-ponytail-auto on|off`、`--set-ponytail-mode compact|full`
    - 契约与 Shell 守卫：`--toggle-contract-guard on|off`、`--toggle-lane-guard on|off`、`--toggle-shell-guard on|off`
 
-3. **手动刷新顾问缓存**：
-   - `node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --refresh`（强制刷新权威与额度，或单独 `--refresh-quotas` / `--refresh-authority`）
+3. **模型顾问计费模式、预算倾向与缓存刷新**：
+   - 分渠道设置计费模式：`node "<plugin_root>/scripts/context-guard.mjs" --set-channel <antigravity|codex|claude|deepseek>=<subscription|payg|disabled>`（`subscription` 走 5h/周额度探测，`payg` 走按量计费单价参考，跳过订阅探针，`disabled` 从推荐池过滤）
+   - 设置预算倾向：`node "<plugin_root>/scripts/context-guard.mjs" --set-budget <saver|balanced|quality>`（`saver` 省钱优先、轻/中任务抑制旗舰，`balanced` 均衡默认，`quality` 效果优先）
+   - 手动刷新顾问缓存：`node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --refresh`（可加 `--budget saver|balanced|quality` 临时覆盖，或单独 `--refresh-quotas` / `--refresh-authority`）
 
 4. **跨 Agent 同步（Claude Code / Codex / Gemini CLI）**：
    - 预览：`node "<plugin_root>/scripts/sync-agents.mjs" dry-run`

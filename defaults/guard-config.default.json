@@ -6,7 +6,14 @@
     "lowQuotaWarnPercent": 20,
     "networkTimeoutMs": 5000,
     "quotaTimeoutMs": 4000,
-    "authorityFeedUrl": ""
+    "authorityFeedUrl": "",
+    "budgetMode": "balanced",
+    "channels": {
+      "antigravity": "subscription",
+      "codex": "subscription",
+      "claude": "subscription",
+      "deepseek": "payg"
+    }
   },
   "preferences": {
     "enabled": true,
