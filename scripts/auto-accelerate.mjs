@@ -11,27 +11,23 @@ const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 import {loadGuardConfig,globalPath} from './runtime-config.mjs';
 const DATA_DIR = path.resolve(
-  process.env.AGY_STUDIO_DATA ||
+  process.env.NOEMATIC_STUDIO_DATA ||
     process.env.PLUGIN_DATA ||
     globalPath(),
 );
 const PONYTAIL_CACHE_PATH = path.join(DATA_DIR, 'ponytail.json');
 
-const PONYTAIL_MARKER = '[AGY-Studio Ponytail]';
+const PONYTAIL_MARKER = '[Noematic Studio Ponytail]';
 const INJECT_PONYTAIL_TAG = '[INJECT-PONYTAIL]';
 const NO_PONYTAIL_TAG = '[NO-PONYTAIL]';
-const CODEGRAPH_MARKER = '[AGY-Studio CodeGraph]';
-const CONTRACT_MARKER = '[AGY-Studio Contract]';
+const CODEGRAPH_MARKER = '[Noematic Studio CodeGraph]';
+const CONTRACT_MARKER = '[Noematic Studio Contract]';
 
 const ROLE_BY_TYPENAME = {
-  'noematic-studio-executor':'executor',
-  'noematic-studio-auditor':'auditor',
-  'noematic-studio-architect':'architect',
-  'noematic-studio-tester':'tester',
-  'agy-studio-executor': 'executor',
-  'agy-studio-auditor': 'auditor',
-  'agy-studio-architect': 'architect',
-  'agy-studio-tester': 'tester',
+  'noematic-studio-executor': 'executor',
+  'noematic-studio-auditor': 'auditor',
+  'noematic-studio-architect': 'architect',
+  'noematic-studio-tester': 'tester',
 };
 
 const NON_ENGINEERING_SUBAGENTS = new Set(['research', 'browser', 'image-generator']);
@@ -46,9 +42,6 @@ const DEFAULT_AUTO_ACCELERATE = {
     'noematic-studio-executor',
     'noematic-studio-architect',
     'noematic-studio-tester',
-    'agy-studio-executor',
-    'agy-studio-architect',
-    'agy-studio-tester',
   ],
   codegraphHintAutoInject: true,
   contractAutoInject: true,
@@ -206,7 +199,7 @@ function prepareSubagent(args, payload, cfg) {
 
   const hostPreaudit = /\[HOST-PREAUDIT-ONLY\]/i.test(prompt);
 
-  // Catch impossible routing: agy-studio-auditor has commandExecutionPolicy: 'off', so it CANNOT run external_cli or mcp_cli shell commands!
+  // Catch impossible routing: noematic-studio-auditor has commandExecutionPolicy: 'off', so it CANNOT run external_cli or mcp_cli shell commands!
   const auditorSpec = primaryContract?.roles?.auditor;
   if (
     cfg.contractAutoInject !== false &&

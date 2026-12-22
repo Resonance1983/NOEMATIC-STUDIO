@@ -8,28 +8,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const STUDIO_DIR_REL = '.agents/noematic-studio';
-export const LEGACY_STUDIO_DIR_REL = '.agents/agy-studio';
 export const CONTRACT_REL_PATH = `${STUDIO_DIR_REL}/contract.json`;
-export const LEGACY_CONTRACT_REL_PATH = `${LEGACY_STUDIO_DIR_REL}/contract.json`;
 export const GLOBAL_AGENTS_DIR = process.env.NOEMATIC_GLOBAL_DIR || (fs.existsSync(path.join(__dirname,'guard-policy.json')) ? __dirname : path.join(process.env.NOEMATIC_HOME_DIR || homedir(), '.agents', 'global'));
 export const GLOBAL_POLICY_PATH = path.join(GLOBAL_AGENTS_DIR, 'guard-policy.json');
 
 export function resolveProjectStudioDir(projectRoot) {
   const absRoot = path.resolve(projectRoot);
-  const primary = path.join(absRoot, STUDIO_DIR_REL);
-  const legacy = path.join(absRoot, LEGACY_STUDIO_DIR_REL);
-  if (fs.existsSync(primary)) return { dir: primary, rel: STUDIO_DIR_REL, legacy: false };
-  if (fs.existsSync(legacy)) return { dir: legacy, rel: LEGACY_STUDIO_DIR_REL, legacy: true };
-  return { dir: primary, rel: STUDIO_DIR_REL, legacy: false };
+  return { dir: path.join(absRoot, STUDIO_DIR_REL), rel: STUDIO_DIR_REL };
 }
 
 export function resolveContractPath(projectRoot) {
-  const absRoot = path.resolve(projectRoot);
-  const primary = path.join(absRoot, CONTRACT_REL_PATH);
-  const legacy = path.join(absRoot, LEGACY_CONTRACT_REL_PATH);
-  if (fs.existsSync(primary)) return primary;
-  if (fs.existsSync(legacy)) return legacy;
-  return primary;
+  return path.join(path.resolve(projectRoot), CONTRACT_REL_PATH);
 }
 
 export const DEFAULT_CONTRACT = {
@@ -309,7 +298,7 @@ export function discoverContracts({ payload = {}, extraPaths = [], text = '' } =
   }
   if (payload?.artifactDirectoryPath) {
     const activeState = readJsonSafe(
-      path.join(payload.artifactDirectoryPath, 'scratch', '.agy_studio_active_project.json'),
+      path.join(payload.artifactDirectoryPath, 'scratch', '.noematic_studio_active_project.json'),
       null,
     );
     if (activeState?.projectRoot) candidates.push(activeState.projectRoot);
@@ -330,7 +319,7 @@ export function discoverContracts({ payload = {}, extraPaths = [], text = '' } =
 export function rememberActiveProject(artifactDirectoryPath, projectRoot) {
   if (!artifactDirectoryPath || !projectRoot) return;
   try {
-    const statePath = path.join(artifactDirectoryPath, 'scratch', '.agy_studio_active_project.json');
+    const statePath = path.join(artifactDirectoryPath, 'scratch', '.noematic_studio_active_project.json');
     writeJsonAtomic(statePath, {
       projectRoot: path.resolve(projectRoot),
       updatedAt: new Date().toISOString(),
@@ -557,7 +546,7 @@ function runCli(args) {
     process.stdout.write(
       [
         '用法: node scripts/contract.mjs <init|show|validate> "<项目目录>"',
-        '  init     在 <项目目录>/.agents/noematic-studio/contract.json 初始化默认契约（兼容已有 .agents/agy-studio/，不覆盖已有文件）',
+        '  init     在 <项目目录>/.agents/noematic-studio/contract.json 初始化默认契约（不覆盖已有文件）',
         '  show     显示已解析的项目契约',
         '  validate 校验项目契约格式',
       ].join('\n') + '\n',

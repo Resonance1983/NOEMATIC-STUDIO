@@ -28,7 +28,7 @@ node "<插件路径>/scripts/upstreams.mjs" graph explore "<项目或核心源�
 
 ## Ponytail
 
-- **原生 Subagent 自动注入**：插件启用 `noematic-studio-auto-accelerate` Hook（监听 `PreToolUse(invoke_subagent)`）时，派发 `noematic-studio-executor` / `noematic-studio-architect` / `noematic-studio-tester`（兼容 `agy-studio-*`）会自动从本地缓存追加 Ponytail 最小改动铁律（`compact` 模式约 ~180 Token，`full` 模式注入完整上游原文，自动跳过只读 `noematic-studio-auditor` 及非编码角色）；支持 `[INJECT-PONYTAIL]` / `[NO-PONYTAIL]` 控制标记，可在 `/noematic-studio-guard` 开关或切换 `compact`/`full` 档位。
+- **原生 Subagent 自动注入**：插件启用 `noematic-studio-auto-accelerate` Hook（监听 `PreToolUse(invoke_subagent)`）时，派发 `noematic-studio-executor` / `noematic-studio-architect` / `noematic-studio-tester` 会自动从本地缓存追加 Ponytail 最小改动铁律（`compact` 模式约 ~180 Token，`full` 模式注入完整上游原文，自动跳过只读 `noematic-studio-auditor` 及非编码角色）；支持 `[INJECT-PONYTAIL]` / `[NO-PONYTAIL]` 控制标记，可在 `/noematic-studio-guard` 开关或切换 `compact`/`full` 档位。
 - **外部 CLI / Swarm 兜底**：走外部 CLI 或 Swarm（不经 `invoke_subagent`）时，运行 `node "<插件路径>/scripts/upstreams.mjs" ponytail-digest` 获取同一份精简约束嵌入简报。读到的规则受用户目标、已批准方案和本项目的正确性约束。缺少可用版本时自动回退到内置精简铁律。
 
 ## 外部 CLI 调用实践（跨模型协作 — 统一经由 `cli-brain`）
@@ -45,7 +45,7 @@ cli-brain exec  --project "<项目目录>" --prompt-file "<任务.md>" [--sandbo
 1. **模型探针与契约校验**：`cli-brain probe --json` 检查进程状态与 `OK_PROBE` 回执。传入 `--project` 时，包装器校验契约及请求的 CLI/模型。实际路由由 CLI 或提供方元数据核实。当前文本探针将 `actualModel` 置为 `null`，将 `routingStatus` 标为 `unverified`。
 2. **OS 文件句柄直喂防死锁**：全程用 Node `fs.openSync` 挂载 `stdin` 传 UTF-8 大文本（Windows `codex.cmd` 自动解包直跑 `node.exe .../codex.js`，并自动探测 WindowsApps 完整 `codex.exe`），完全绕开 Windows PowerShell 5.1 管道死锁与乱码。
 3. **审查与探活强制无工具直出**：`claude` 的 `audit`/`probe` 自动注入 `--tools "" --output-format text`，避免无头模式交互权限卡死与无界翻盘超时。
-4. **回执与超时保护**：包装器记录启动的 CLI、`requestedModel`、路由验证状态、退出码及耗时。项目已初始化时，回执写入 `.agents/noematic-studio/last-cli-brain.json`（兼容既有 `.agents/agy-studio/`）。Codex 由 `--sandbox` 应用其自身权限模式；Claude 审计与探活通过 `--tools ""` 禁用内置工具。外部 CLI 的目录权限由宿主或系统管理。
+4. **回执与超时保护**：包装器记录启动的 CLI、`requestedModel`、路由验证状态、退出码及耗时。项目已初始化时，回执写入 `.agents/noematic-studio/last-cli-brain.json`。Codex 由 `--sandbox` 应用其自身权限模式；Claude 审计与探活通过 `--tools ""` 禁用内置工具。外部 CLI 的目录权限由宿主或系统管理。
 
 ## agy-fast
 

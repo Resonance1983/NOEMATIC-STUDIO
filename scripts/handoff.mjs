@@ -19,16 +19,15 @@ export const DEFAULT_HISTORY_REL = '.agents/noematic-studio/history';
 export const DEFAULT_IMAGES_REL = '.agents/noematic-studio/images';
 const MAX_HISTORY_KEEP = 10;
 
-export function loadHandoffSettings(projectRoot) {
-  const raw=loadGuardConfig();
-  const scoped=p=>projectRoot?p.replace(/^\.agents\/(?:agy|noematic)-studio(?=\/)/,resolveProjectStudioDir(projectRoot).rel):p;
+export function loadHandoffSettings() {
+  const raw = loadGuardConfig();
   const h = raw.handoff || {};
   const ig = raw.imageGuard || {};
   return {
     enabled: h.enabled !== false,
-    relativePath: scoped(h.relativePath || DEFAULT_HANDOFF_REL),
-    historyRelativeDir: scoped(h.historyRelativeDir || DEFAULT_HISTORY_REL),
-    imagesRelativeDir: scoped(ig.inboxRelativeDir || DEFAULT_IMAGES_REL),
+    relativePath: h.relativePath || DEFAULT_HANDOFF_REL,
+    historyRelativeDir: h.historyRelativeDir || DEFAULT_HISTORY_REL,
+    imagesRelativeDir: ig.inboxRelativeDir || DEFAULT_IMAGES_REL,
     autoIgnoreInGitExclude: h.autoIgnoreInGitExclude !== false,
     sniffOnSessionStart: h.sniffOnSessionStart !== false,
     suggestOnHardOrInlineImage: h.suggestOnHardOrInlineImage !== false,
@@ -101,7 +100,7 @@ export function ensureGitExcludeEntries(projectRoot, entries) {
     }
     if (toAdd.length === 0) return true;
     const prefix = current.length > 0 && !current.endsWith('\n') ? '\n' : '';
-    const header = existing.has('# AGY-Studio local runtime files') ? '' : '# AGY-Studio local runtime files\n';
+    const header = existing.has('# Noematic Studio local runtime files') ? '' : '# Noematic Studio local runtime files\n';
     fs.appendFileSync(excludeFile, `${prefix}${header}${toAdd.join('\n')}\n`, 'utf8');
     return true;
   } catch {

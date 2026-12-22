@@ -8,7 +8,7 @@ description: 面向 Google Antigravity 的轻量多智能体工程协作流：�
 当前对话担任 **Manager**。以用户目标、项目实况和可核实证据为准，动态组织最小有效团队。默认插件路径：`<plugin_root>`（通常为 `~/.gemini/config/plugins/noematic-studio`）。
 
 ## 1. 只读调研与智能分工规划（Pre-Planning）
-1. **核对项目实况**：检查工作区、Git 状态、既有项目契约（自动兼容 `.agents/noematic-studio/` 与 `.agents/agy-studio/`）、错题本与本地加速依赖（`upstreams.mjs prepare --check-only`、`upstreams.mjs graph probe`）。损坏的现有契约应先报告，不可静默忽略。
+1. **核对项目实况**：检查工作区、Git 状态、既有项目契约（`.agents/noematic-studio/contract.json`）、错题本与本地加速依赖（`upstreams.mjs prepare --check-only`、`upstreams.mjs graph probe`）。损坏的现有契约应先报告，不可静默忽略。
 2. **自动生成角色与模型推荐（TTL + 事件触发）**：
    每次进入预规划、开启新工程阶段或显式评估分工时，运行一次轻量顾问脚本：
    ```text

@@ -145,7 +145,7 @@ export function inspectCommand(command, { host = 'antigravity', payload = {}, se
     return {
       decision: 'deny',
       reason:
-        '[AGY-Studio Shell 守卫] 已拦截通过管道向 claude/codex 传入 stdin（Windows PowerShell 5.1 传大文本极易缓冲区死锁或乱码）。请改用统一包装器：cli-brain audit --project "<项目目录>" --input "<文件>" 或 cli-brain exec --project "<项目目录>" --prompt-file "<文件>"。',
+        '[Noematic Studio Shell 守卫] 已拦截通过管道向 claude/codex 传入 stdin（Windows PowerShell 5.1 传大文本极易缓冲区死锁或乱码）。请改用统一包装器：cli-brain audit --project "<项目目录>" --input "<文件>" 或 cli-brain exec --project "<项目目录>" --prompt-file "<文件>"。',
     };
   }
 
@@ -161,14 +161,14 @@ export function inspectCommand(command, { host = 'antigravity', payload = {}, se
         return {
           decision: 'deny',
           reason:
-            '[AGY-Studio Shell 守卫] 已拦截无头模式 `claude -p --permission-mode plan`（该组合会卡死等待交互权限）。纯只读审计必须改用：cli-brain audit --project "<项目目录>" --input "<文件>"（内部强制 --tools ""）。',
+            '[Noematic Studio Shell 守卫] 已拦截无头模式 `claude -p --permission-mode plan`（该组合会卡死等待交互权限）。纯只读审计必须改用：cli-brain audit --project "<项目目录>" --input "<文件>"（内部强制 --tools ""）。',
         };
       }
       if (!/(?:^|\s)--tools(?:\s|=)/i.test(seg) && /(?:审计|审核|只读|audit|review)/i.test(cmd)) {
         return {
           decision: 'deny',
           reason:
-            '[AGY-Studio Shell 守卫] 检测到无头只读审计调用 `claude -p` 但未显式禁用工具（易触发交互权限挂死）。请改用：cli-brain audit --project "<项目目录>" --input "<文件>"（或显式添加 --tools ""）。',
+            '[Noematic Studio Shell 守卫] 检测到无头只读审计调用 `claude -p` 但未显式禁用工具（易触发交互权限挂死）。请改用：cli-brain audit --project "<项目目录>" --input "<文件>"（或显式添加 --tools ""）。',
         };
       }
     }
@@ -192,7 +192,7 @@ export function inspectCommand(command, { host = 'antigravity', payload = {}, se
     if (globalPolicy.requireAskOnGitPush) {
       return {
         decision: 'force_ask',
-        reason: '[AGY-Studio Git 守卫] 检测到远程推送 `git push`，请确认是否已获得用户明确授权。',
+        reason: '[Noematic Studio Git 守卫] 检测到远程推送 `git push`，请确认是否已获得用户明确授权。',
       };
     }
   }
@@ -213,7 +213,7 @@ export function inspectCommand(command, { host = 'antigravity', payload = {}, se
     }
     return {
       decision: 'force_ask',
-      reason: '[AGY-Studio Git 守卫] 检测到破坏性 Git 操作（可能永久丢失未提交改动或分支历史），请用户确认授权。',
+      reason: '[Noematic Studio Git 守卫] 检测到破坏性 Git 操作（可能永久丢失未提交改动或分支历史），请用户确认授权。',
     };
   }
 

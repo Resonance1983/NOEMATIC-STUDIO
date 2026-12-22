@@ -39,11 +39,11 @@ next_action: "<下一会话恢复后的第一动作（一句说清）>"
 - `<决策 2>`
 
 ## 5. 关键产物与索引指针（按需读取，不抄全文）
-- 项目机器契约：`<项目目录>/.agents/noematic-studio/contract.json`（兼容既有 `.agents/agy-studio/contract.json`；锁定模型、三档红线与禁写目录）
+- 项目机器契约：`<项目目录>/.agents/noematic-studio/contract.json`（锁定模型、三档红线与禁写目录）
 - 预规划文档：`<绝对路径>`
 - 视觉原型 / 规格：`<绝对路径>`
 - CodeGraph 索引：`<项目目录>/.codegraph`（状态：已同步 / 待同步）
-- 项目错题本：`<项目目录>/.agents/noematic-studio/PITFALLS.md`（兼容既有 `.agents/agy-studio/PITFALLS.md`）
+- 项目错题本：`<项目目录>/.agents/noematic-studio/PITFALLS.md`
 
 ## 6. 未清零遗留与本机环境坑速查
 - **滞后处理的 P2 审查项（记录在案、暂不处理）**：`<对抗性审查中记录的 P2 问题/阻塞，注明来源阶段、位置与滞后原因>`

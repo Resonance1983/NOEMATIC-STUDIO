@@ -169,7 +169,7 @@ function handlePreToolUse(payload) {
         if (isSameOrInside(tp, entry.root)) {
           emitJson({
             decision: 'deny',
-            reason: `[AGY-Studio 写保护红线] 已拦截对只读禁止目录的写入：${tp}（命中 ${entry.source} 的 forbiddenWriteRoots: ${entry.root}）。请核对目标路径是否在正确工作仓内。`,
+            reason: `[Noematic Studio 写保护红线] 已拦截对只读禁止目录的写入：${tp}（命中 ${entry.source} 的 forbiddenWriteRoots: ${entry.root}）。请核对目标路径是否在正确工作仓内。`,
           });
           return;
         }
@@ -177,7 +177,7 @@ function handlePreToolUse(payload) {
     }
   }
 
-  // 2. Stray root artifact hygiene (only blocks writing legacy root files in repos using .agents/agy-studio)
+  // 2. Stray root artifact hygiene (only blocks writing root handoff/pitfalls files in repos using .agents/noematic-studio)
   if (
     settings.rootArtifactHygieneEnabled &&
     (toolName === 'edit_file' || toolName === 'write_file' || toolName === 'mcp_agy-fast_fast_apply_edits' || isLazyApplyEdits(toolName, args))
@@ -189,15 +189,7 @@ function handlePreToolUse(payload) {
       if (STRAY_ROOT_FILES.has(baseLower) && fs.existsSync(parentStudio)) {
         emitJson({
           decision: 'deny',
-          reason: `[AGY-Studio 目录规范] 禁止在项目根目录散落 ${path.basename(tp)}，请统一写入 ${path.join(parentStudio, path.basename(tp))}。`,
-        });
-        return;
-      }
-      const normTp = normalizePosix(tp);
-      if (/(?:^|\/)\.agy-images(?:\/|$)/i.test(normTp)) {
-        emitJson({
-          decision: 'deny',
-          reason: `[AGY-Studio 目录规范] 禁止使用旧目录 .agy-images/，请统一收拢至 .agents/noematic-studio/images/。`,
+          reason: `[Noematic Studio 目录规范] 禁止在项目根目录散落 ${path.basename(tp)}，请统一写入 ${path.join(parentStudio, path.basename(tp))}。`,
         });
         return;
       }
@@ -211,7 +203,7 @@ function handlePreToolUse(payload) {
   }
 
   const statePath = artifactDir
-    ? path.join(artifactDir, 'scratch', '.agy_studio_lane_state.json')
+    ? path.join(artifactDir, 'scratch', '.noematic_studio_lane_state.json')
     : null;
   const convId = payload?.conversationId || 'default';
   const userStep = getLatestUserStepIndex(payload?.transcriptPath || payload?.transcript_path);
@@ -233,7 +225,7 @@ function handlePreToolUse(payload) {
       const decision = ['deny', 'ask', 'force_ask', 'allow'].includes(rawDecision) ? rawDecision : 'deny';
       emitJson({
         decision,
-        reason: `[AGY-Studio 黄道红线拦截] 主会话 Manager 不得在绿道直接修改受保护文件：${rel}（命中项目契约 protectedPaths: "${hitPattern}"）。${formatExecutorHint(contract)}`,
+        reason: `[Noematic Studio 黄道红线拦截] 主会话 Manager 不得在绿道直接修改受保护文件：${rel}（命中项目契约 protectedPaths: "${hitPattern}"）。${formatExecutorHint(contract)}`,
       });
       return;
     }
@@ -262,7 +254,7 @@ function handlePreToolUse(payload) {
       const decision = ['deny', 'ask', 'force_ask', 'allow'].includes(rawDecision) ? rawDecision : 'deny';
       emitJson({
         decision,
-        reason: `[AGY-Studio 绿道文件数超限拦截] 本轮主会话拟修改 ${merged.size} 个源码文件（已超项目契约绿道上限 greenMaxFiles=${maxFiles}：${[...merged].slice(0, 6).join(', ')}）。${formatExecutorHint(contract)}`,
+        reason: `[Noematic Studio 绿道文件数超限拦截] 本轮主会话拟修改 ${merged.size} 个源码文件（已超项目契约绿道上限 greenMaxFiles=${maxFiles}：${[...merged].slice(0, 6).join(', ')}）。${formatExecutorHint(contract)}`,
       });
       return;
     }

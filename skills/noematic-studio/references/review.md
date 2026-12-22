@@ -30,7 +30,7 @@ Manager 从原审批记录取出获批阶段的验收项，按[验收清单样�
 
 验收项状态为 `pass`、`fail` 或 `pending`。发现包含 `severity`（`blocker`、`major`、`warning`）、`summary`、`evidence`、`action`。获批清单中的强制项漏报或未通过、有证据的 blocker 或 major 均判 `FAIL`。可在预规划批准百分制评分维度和门槛，将门槛填为清单中的 `minimumScore`，由 Auditor 在审计报告中填 `score` 并附评分依据。缺分或低于获批门槛时判 `FAIL`。仅有非阻断问题时为 `PASS WITH WARNINGS`。输出的 `warningChecks` 列出未通过或漏报的非强制项，`warningFindings` 列出告警摘要。
 
-**对抗性审查返工收敛规则（仅 Manager 侧记录与执行，严禁写入或透传给 Executor/Auditor 放宽审查标准）**：以项目契约 `manager.adversarialReview` 为准（默认 `maxReworkRounds: 2`、`passCriteria: "no_p1_blockers"`、`onExceedMaxReworkRounds: "stop_and_report_user"`、`p2Policy: "record_in_handoff_and_defer"`）。对抗性审查返工**最多两轮**，以**无 P1 及以上（P0/P1）阻塞**为放行标准；因 P1 阻塞触发返工时，可由原 Executor 顺手一并修复该轮发现的 P2 项后再独立送审，但绝不单独为 P2 开启额外返工轮次。若两轮返工后仍存在 P1 及以上阻塞，Manager 立即**停止推进并汇报给用户**（列出历次修复依赖的共同假设、阻塞证据与可选方案，交由用户裁决）；若已达成无 P1 放行或最终收口时仍遗留 **P2 项**，则**不再返工、先封存暂不处理**，但必须**刷新并计入项目 `handoff.md`（默认 `.agents/noematic-studio/handoff.md`，兼容 `.agents/agy-studio/handoff.md`）的滞后处理清单中记录在案**。依赖阶段在验收通过后启动，最终交付由用户验收。旧报告可单独运行 `verdict "<审计.json>"` 计算历史裁决，当前工程使用带获批清单的调用方式。
+**对抗性审查返工收敛规则（仅 Manager 侧记录与执行，严禁写入或透传给 Executor/Auditor 放宽审查标准）**：以项目契约 `manager.adversarialReview` 为准（默认 `maxReworkRounds: 2`、`passCriteria: "no_p1_blockers"`、`onExceedMaxReworkRounds: "stop_and_report_user"`、`p2Policy: "record_in_handoff_and_defer"`）。对抗性审查返工**最多两轮**，以**无 P1 及以上（P0/P1）阻塞**为放行标准；因 P1 阻塞触发返工时，可由原 Executor 顺手一并修复该轮发现的 P2 项后再独立送审，但绝不单独为 P2 开启额外返工轮次。若两轮返工后仍存在 P1 及以上阻塞，Manager 立即**停止推进并汇报给用户**（列出历次修复依赖的共同假设、阻塞证据与可选方案，交由用户裁决）；若已达成无 P1 放行或最终收口时仍遗留 **P2 项**，则**不再返工、先封存暂不处理**，但必须**刷新并计入项目 `.agents/noematic-studio/handoff.md` 的滞后处理清单中记录在案**。依赖阶段在验收通过后启动，最终交付由用户验收。旧报告可单独运行 `verdict "<审计.json>"` 计算历史裁决，当前工程使用带获批清单的调用方式。
 
 - **外部 / MCP CLI 独立审计（`cli-brain audit` / `mcp_cli`）**：若项目 `contract.json` 将 `roles.auditor` 锁定为 `external_cli`（如 `claude` / `codex`）或 `mcp_cli`（如独立 MCP 工具或本地 CLI 命令），由于内置 `noematic-studio-auditor` 子代理禁用 Shell（`commandExecutionPolicy: 'off'`），请勿将上述 CLI 审计派给它（`auto-accelerate` Hook 会自动拦截，仅注明 `[HOST-PREAUDIT-ONLY]` 时放行初审）；应由 Manager 整理好差异、受审源码与验收清单后，按契约调用 `cli-brain audit --project "<项目目录>" --input "<审计包文件>"`（并核验 `last-cli-brain.json` 回执）或直接调用契约指定的只读 MCP 工具 / `roles.auditor.command` 获取独立裁决。
 
@@ -38,7 +38,7 @@ Manager 从原审批记录取出获批阶段的验收项，按[验收清单样�
 
 复审或施工中踩到可重现、可复用的根因时，按影响范围分层沉淀：
 
-- **L3 项目业务/架构错题（默认 `.agents/noematic-studio/PITFALLS.md`，兼容 `.agents/agy-studio/PITFALLS.md`，入 Git）**：启动时读取相关条目；有新根因时用稳定的 `domain/topic` 键写回（同键原位更新；合并淘汰旧键用 `retireKeys`）。执行 `node "<插件路径>/scripts/workflow.mjs" pitfall "<项目根目录>" "<记录.json>"`。
+- **L3 项目业务/架构错题（`.agents/noematic-studio/PITFALLS.md`，入 Git）**：启动时读取相关条目；有新根因时用稳定的 `domain/topic` 键写回（同键原位更新；合并淘汰旧键用 `retireKeys`）。执行 `node "<插件路径>/scripts/workflow.mjs" pitfall "<项目根目录>" "<记录.json>"`。
 - **L1 通用 OS / Shell / CLI / 跨 Agent 避坑铁律（`~/.agents/global/GLOBAL_PITFALLS.md`）**：若踩到的是跨项目通用的环境/工具硬伤（例如 PowerShell 编码死锁、CLI 挂死参数），**主动询问用户**是否沉淀为全局铁律；获批后运行 `node "<插件路径>/scripts/sync-agents.mjs" add-pitfall "<精炼铁律>"`，自动同步至 Antigravity、Claude Code 与 Codex。
 
 ```json

@@ -11,7 +11,7 @@ import { codegraphDirectory, hasCodegraphIndex } from './codegraph-index.mjs';
 
 const exec = promisify(execFile);
 const config = JSON.parse(await readFile(new URL('../upstreams.json', import.meta.url), 'utf8'));
-const data = resolve(process.env.AGY_STUDIO_DATA || process.env.PLUGIN_DATA ||
+const data = resolve(process.env.NOEMATIC_STUDIO_DATA || process.env.PLUGIN_DATA ||
   process.env.NOEMATIC_GLOBAL_DIR || join(process.env.NOEMATIC_HOME_DIR || homedir(), '.agents', 'global'));
 const refreshMs = config.refreshHours * 60 * 60 * 1000;
 const versionPattern = /^\d+\.\d+\.\d+$/;
@@ -45,7 +45,7 @@ async function saveJson(path, value) {
 
 async function fetchPublic(url, format) {
   const response = await fetch(url, {
-    headers: { 'User-Agent': 'AGY-Studio', Accept: format === 'text' ? 'text/plain' : 'application/json' },
+    headers: { 'User-Agent': 'Noematic-Studio', Accept: format === 'text' ? 'text/plain' : 'application/json' },
     redirect: 'error',
     signal: AbortSignal.timeout(10000)
   });
@@ -558,6 +558,6 @@ async function main() {
 }
 
 await main().catch((error) => {
-  console.error(`AGY-Studio: ${error.message}`);
+  console.error(`Noematic-Studio: ${error.message}`);
   process.exitCode = 1;
 });

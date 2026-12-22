@@ -42,9 +42,9 @@ test('malformed cache falls back to seed and quota failure is nonblocking',async
  assert.equal(plan.authorityMeta.source,'seed');assert.ok(plan.recommendations.executor.id);
  assert.equal(plan.quotaMeta.available,false);
 });
-test('legacy contract preserves locked executor and blocks identical auditor',async t=>{
+test('contract preserves locked executor and blocks identical auditor',async t=>{
  const globalDir=temp(t),projectRoot=temp(t);
- const studio=path.join(projectRoot,'.agents','agy-studio');fs.mkdirSync(studio,{recursive:true});
+ const studio=path.join(projectRoot,'.agents','noematic-studio');fs.mkdirSync(studio,{recursive:true});
  const lock={mode:'external_cli',cli:'codex',model:'gpt-6.2-sol'};
  fs.writeFileSync(path.join(studio,'contract.json'),JSON.stringify({schemaVersion:1,project:'fixture',roles:{executor:lock,auditor:lock}}));
  const plan=await recommendPlan({globalDir,projectRoot,nowMs:Date.parse('2026-12-22'),probeQuotasImpl:()=>({hosts:{},available:false})});

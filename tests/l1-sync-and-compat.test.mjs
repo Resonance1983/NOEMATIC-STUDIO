@@ -13,26 +13,26 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {ensurePitfalls} from '../scripts/runtime-config.mjs';
 import {DEFAULT_CONTRACT,loadProjectContract,validateContractObject} from '../scripts/contract.mjs';
 const REPO_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-test('isolated L1 sync migrates markers and preserves preferences',t=>{
+test('isolated L1 sync updates managed markers and preserves preferences',t=>{
  const homeDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-sync-'));t.after(()=>fs.rmSync(homeDir,{recursive:true,force:true}));
  const globalDir=path.join(homeDir,'global');
  const dir=path.join(homeDir,'.codex');fs.mkdirSync(dir);
- const file=path.join(dir,'AGENTS.md');fs.writeFileSync(file,'before\n<!-- AGY-GLOBAL-PITFALLS:START -->\nexpired\n<!-- AGY-GLOBAL-PITFALLS:END -->\nafter\n');
+ const file=path.join(dir,'AGENTS.md');fs.writeFileSync(file,'before\n<!-- NOEMATIC-GLOBAL-PITFALLS:START -->\nexpired\n<!-- NOEMATIC-GLOBAL-PITFALLS:END -->\nafter\n');
  const opts={homeDir,globalDir,platform:'linux'};
  runSync({...opts,dryRun:true});assert.equal(fs.existsSync(globalDir),false);
  const pref=ensurePreferencesFile(opts);const category=parsePreferences(fs.readFileSync(pref,'utf8')).categories[0].name;
  addPreference({...opts,category,text:'fixture preference'});
  runSync(opts);const content=fs.readFileSync(file,'utf8');
- assert.match(content,/before/);assert.match(content,/after/);assert.match(content,/fixture preference/);assert.doesNotMatch(content,/expired|AGY-GLOBAL-PITFALLS/);
+ assert.match(content,/before/);assert.match(content,/after/);assert.match(content,/fixture preference/);assert.doesNotMatch(content,/expired/);
  assert.equal(runStatus(opts).preferencesCount,1);
 });
-test('legacy and new studio layouts',t=>{
+test('studio layout initializes under .agents/noematic-studio',t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-layout-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- const legacy=path.join(root,'legacy'),fresh=path.join(root,'fresh');
- fs.mkdirSync(path.join(legacy,'.agents','agy-studio'),{recursive:true});fs.mkdirSync(fresh);
- const a=ensureStudioLayout(legacy),b=ensureStudioLayout(fresh);
- assert.match(a.handoffPath,/agy-studio/);assert.match(b.handoffPath,/noematic-studio/);
- assert.equal(inspectHandoff(legacy).handoffPath,a.handoffPath);
+ const fresh=path.join(root,'fresh');
+ fs.mkdirSync(fresh);
+ const b=ensureStudioLayout(fresh);
+ assert.match(b.handoffPath,/noematic-studio/);
+ assert.equal(inspectHandoff(fresh).handoffPath,b.handoffPath);
 });
 test('installer dry run, secret rejection and backup',t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-install-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
@@ -66,36 +66,31 @@ test('SessionStart digest is main-only and contract guard is casual-chat friendl
  const run=(script,payload)=>JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts',script+'.mjs'),'--hook',script==='handoff'?'session-start':'pre-tool-use'],{env,input:JSON.stringify(payload),encoding:'utf8'}));
  assert.match(JSON.stringify(run('handoff',{cwd:homeDir,lastUserInput:'hello'})),/hook fixture/);
  assert.deepEqual(run('handoff',{cwd:homeDir}),{});
- const casual=run('contract-guard',{cwd:homeDir,toolCall:{name:'write_file',args:{Path:path.join(homeDir,'.agy-images','x.png')}}});
+ const casual=run('contract-guard',{cwd:homeDir,toolCall:{name:'write_file',args:{Path:path.join(homeDir,'notes.txt')}}});
  assert.equal(casual.decision,'allow');
  execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--toggle-shell-guard','off'],{env});
  assert.equal(JSON.parse(fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8')).shellGuard.enabled,false);
 });
-test('P1/P2 audit regressions: workflow dir, legacy contract init, marked pitfalls, SessionStart controls, win32 case overlap, pref change flag',t=>{
+test('P1/P2 audit regressions: workflow dir, idempotent contract init, marked pitfalls, SessionStart controls, win32 case overlap, pref change flag',t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-audit-reg-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const homeDir=path.join(root,'home'),globalDir=path.join(homeDir,'global');
  const env={...process.env,NOEMATIC_HOME_DIR:homeDir,NOEMATIC_GLOBAL_DIR:globalDir};
- // P1-1: workflow pitfall writes to .agents/noematic-studio on fresh project and .agents/agy-studio on legacy project
- const freshProj=path.join(root,'fresh'),legacyProj=path.join(root,'legacy');
+ // P1-1: workflow pitfall writes to .agents/noematic-studio
+ const freshProj=path.join(root,'fresh');
  fs.mkdirSync(freshProj,{recursive:true});
- fs.mkdirSync(path.join(legacyProj,'.agents','agy-studio'),{recursive:true});
  const recFile=path.join(root,'pit.json');
  fs.writeFileSync(recFile,JSON.stringify({key:'core/test',rootCause:'r',prevention:'p',evidence:'e'}));
  execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','workflow.mjs'),'pitfall',freshProj,recFile],{env});
- execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','workflow.mjs'),'pitfall',legacyProj,recFile],{env});
  assert.equal(fs.existsSync(path.join(freshProj,'.agents','noematic-studio','PITFALLS.md')),true);
- assert.equal(fs.existsSync(path.join(freshProj,'.agents','agy-studio','PITFALLS.md')),false);
- assert.equal(fs.existsSync(path.join(legacyProj,'.agents','agy-studio','PITFALLS.md')),true);
- // P1-2: contract init must NOT shadow legacy .agents/agy-studio/contract.json & validate reports real path
- const legacyContractPath=path.join(legacyProj,'.agents','agy-studio','contract.json');
- fs.writeFileSync(legacyContractPath,JSON.stringify({schemaVersion:1,project:'Demo6',boundaries:{forbiddenWriteRoots:['locked']}}));
- const initOut=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','contract.mjs'),'init',legacyProj],{env,encoding:'utf8'}));
+ // P1-2: contract init is idempotent and does not overwrite existing contract.json
+ const contractPath=path.join(freshProj,'.agents','noematic-studio','contract.json');
+ fs.writeFileSync(contractPath,JSON.stringify({schemaVersion:1,project:'Demo6',boundaries:{forbiddenWriteRoots:['locked']}}));
+ const initOut=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','contract.mjs'),'init',freshProj],{env,encoding:'utf8'}));
  assert.equal(initOut.existed,true);
- assert.equal(path.resolve(initOut.contractPath),path.resolve(legacyContractPath));
- assert.equal(fs.existsSync(path.join(legacyProj,'.agents','noematic-studio','contract.json')),false);
- const valOut=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','contract.mjs'),'validate',legacyProj],{env,encoding:'utf8'}));
+ assert.equal(path.resolve(initOut.contractPath),path.resolve(contractPath));
+ const valOut=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','contract.mjs'),'validate',freshProj],{env,encoding:'utf8'}));
  assert.equal(valOut.valid,true);
- assert.equal(path.resolve(valOut.contractPath),path.resolve(legacyContractPath));
+ assert.equal(path.resolve(valOut.contractPath),path.resolve(contractPath));
  // P1-3: ensurePitfalls wraps markers so add-pitfall succeeds and sync does not duplicate
  const pitFile=ensurePitfalls({globalDir,platform:'linux'});
  execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','sync-agents.mjs'),'add-pitfall','custom pitfall line'],{env});

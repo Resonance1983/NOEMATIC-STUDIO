@@ -21,7 +21,7 @@
 - 识别现有工具、配置、工作区状态和相关历史。沿用项目的管理方式，保护历史和未提交改动。没有版本管理时，按工程规模、复杂度、协作和可追溯性评估。适用时优先推荐本地 Git，也可建议其他方式或保留无版本管理并说明风险。
 - 将推荐理由、替代方式和对并行协作的影响纳入预规划。初始化仓库、分支、工作树、提交和配置变更按用户批准的范围执行。
 - 使用 Git 时，在重大改动前保留可恢复的基线，按约定在重要阶段建立有意义的本地提交。描述实际改动，避免把密钥、凭证和敏感文件带入提交。根据任务独立性使用分支或工作树，明确文件所有权。Manager 负责集成和冲突处理，并在集成后复核受影响的验收证据。
-- **插件产物目录约束**：Noematic Studio 写入目标项目的自有产物统一收拢于 `.agents/noematic-studio/`（向下完全兼容既有项目的 `.agents/agy-studio/`；`PITFALLS.md` 入 Git；`handoff.md`、`history/`、`images/` 以及根目录 `.codegraph/` 统一由脚本写入 `.git/info/exclude`，保持 `git status` 零污染）；过程性预规划文档优先写入会话 Artifact，长期文档收拢至 `docs/`，避免项目根目录繁杂。
+- **插件产物目录约束**：Noematic Studio 写入目标项目的自有产物统一收拢于 `.agents/noematic-studio/`（`PITFALLS.md` 入 Git；`handoff.md`、`history/`、`images/` 以及根目录 `.codegraph/` 统一由脚本写入 `.git/info/exclude`，保持 `git status` 零污染）；过程性预规划文档优先写入会话 Artifact，长期文档收拢至 `docs/`，避免项目根目录繁杂。
 - 远程推送、破坏性历史操作、生产部署、不可逆数据库迁移和重要数据删除须有明确授权。
 
 ## 团队
@@ -41,7 +41,7 @@
 - 按角色或实际任务组列人数、职责、负责范围、拟用模型或宿主档位、选择理由。同一角色有不同模型时分行。明确继承哪一会话的模型。宿主需要的 Swarm 支持角色也列进去。
 - 以会话可见的选择器、已暴露的查询工具和真实派发参数为依据。宿主只允许继承或按档位选择时，在表里写清实际粒度。未确认的具体模型标为待确定。用户可选择批准继承或指定宿主支持的模型。若需从 UI 更换 Manager 的模型，切换后核对再派发。
 - 当前会话提供 `ask_question` 时，优先让用户点选批准当前确认表、修改选择或暂缓。需要单独选择时，可就协作方式、模型档位和版本操作范围给出选项。保留确认表和用户实际选择，再判断获准范围。工具不可用时接受明确的文字批准。
-- 先记录用户对当前方案的明确批准，再创建 Worker 或派发施工。批准须覆盖表中的团队、模型、协作方式及获准的项目操作。**批准生效时，立即将锁定的角色模型（含外部 CLI）、三档通道阈值与受保护路径（`greenMaxFiles` / `protectedPaths`）、只读禁写目录（`forbiddenWriteRoots`）以及 Git 策略写入项目 `contract.json`（默认 `.agents/noematic-studio/contract.json`，兼容已有 `.agents/agy-studio/contract.json`）**（新项目也可先用 `/noematic-studio-init` 或 `node "<插件路径>/scripts/init-project.mjs" "<项目目录>"` 初始化脚手架，更新契约后执行 `node "<插件路径>/scripts/contract.mjs" validate "<项目目录>"` 校验；无契约时才显式调用 `contract.mjs init`），后续由 `noematic-studio-contract-guard` 与 `noematic-studio-auto-accelerate` Hook 机械守卫执行，跨 `/compact` 与新会话持续生效。用户可随时修改方案；团队、模型或硬边界变化时同步更新 `contract.json` 并再次确认。
+- 先记录用户对当前方案的明确批准，再创建 Worker 或派发施工。批准须覆盖表中的团队、模型、协作方式及获准的项目操作。**批准生效时，立即将锁定的角色模型（含外部 CLI）、三档通道阈值与受保护路径（`greenMaxFiles` / `protectedPaths`）、只读禁写目录（`forbiddenWriteRoots`）以及 Git 策略写入项目 `.agents/noematic-studio/contract.json`**（新项目也可先用 `/noematic-studio-init` 或 `node "<插件路径>/scripts/init-project.mjs" "<项目目录>"` 初始化脚手架，更新契约后执行 `node "<插件路径>/scripts/contract.mjs" validate "<项目目录>"` 校验；无契约时才显式调用 `contract.mjs init`），后续由 `noematic-studio-contract-guard` 与 `noematic-studio-auto-accelerate` Hook 机械守卫执行，跨 `/compact` 与新会话持续生效。用户可随时修改方案；团队、模型或硬边界变化时同步更新 `contract.json` 并再次确认。
 
 ## Antigravity 原生派发
 

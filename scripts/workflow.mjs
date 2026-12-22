@@ -90,7 +90,7 @@ function verdict(report, stage) {
   };
 }
 
-const entryPattern = /^<!-- agy-studio:pitfall ([a-z0-9][a-z0-9./-]{0,79}) -->\r?\n[\s\S]*?^<!-- \/agy-studio:pitfall -->\r?\n?/gm;
+const entryPattern = /^<!-- noematic-studio:pitfall ([a-z0-9][a-z0-9./-]{0,79}) -->\r?\n[\s\S]*?^<!-- \/noematic-studio:pitfall -->\r?\n?/gm;
 
 async function recordPitfall(project, record) {
   if (!record || typeof record.key !== 'string' || !pitfallKey.test(record.key) ||
@@ -135,9 +135,9 @@ async function recordPitfall(project, record) {
       if (error.code !== 'ENOENT') throw error;
     }
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const item = [`<!-- agy-studio:pitfall ${record.key} -->`, `## ${record.key}`,
+    const item = [`<!-- noematic-studio:pitfall ${record.key} -->`, `## ${record.key}`,
       `- 根因：${oneLine(record.rootCause)}`, `- 预防：${oneLine(record.prevention)}`,
-      `- 证据：${oneLine(record.evidence)}`, '<!-- /agy-studio:pitfall -->', ''].join(eol);
+      `- 证据：${oneLine(record.evidence)}`, '<!-- /noematic-studio:pitfall -->', ''].join(eol);
     let replaced = false;
     const retired = new Set();
     let marker = '\u0000';
@@ -184,6 +184,6 @@ async function main() {
 }
 
 await main().catch((error) => {
-  console.error(`AGY-Studio: ${error.message}`);
+  console.error(`Noematic-Studio: ${error.message}`);
   process.exitCode = 1;
 });

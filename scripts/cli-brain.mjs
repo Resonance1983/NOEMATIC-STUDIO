@@ -451,7 +451,7 @@ function printHelp() {
       '安全不变量:',
       '  1. 全程通过 OS 文件句柄喂入 UTF-8 stdin，绝不经过 PowerShell 管道（0 缓冲区死锁 / 0 乱码）。',
       '  2. claude audit/probe 强制注入 --tools "" --output-format text（绝不用会卡死的 --permission-mode plan）。',
-      '  3. 传入 --project 时自动读取 .agents/noematic-studio/contract.json（兼容 .agents/agy-studio/）并锁定模型与 CLI，防止静默降级。',
+      '  3. 传入 --project 时自动读取 .agents/noematic-studio/contract.json 并锁定模型与 CLI，防止静默降级。',
     ].join('\n') + '\n',
   );
 }

@@ -21,13 +21,13 @@ const DEFAULT_GLOBAL_POLICY = {
 
 function ensureManagedBlock(existingContent, blockContent) {
   const type=blockContent.includes('NOEMATIC-GLOBAL-PREFERENCES:START')?'PREFERENCES':'PITFALLS';
-  const pattern=new RegExp('<!-- (?:NOEMATIC|AGY)-GLOBAL-'+type+':START -->[\\s\\S]*?<!-- (?:NOEMATIC|AGY)-GLOBAL-'+type+':END -->','g');
+  const pattern=new RegExp('<!-- NOEMATIC-GLOBAL-'+type+':START -->[\\s\\S]*?<!-- NOEMATIC-GLOBAL-'+type+':END -->','g');
   let seen=false;
   const next=existingContent.replace(pattern,()=>{if(seen)return '';seen=true;return blockContent.trim();});
   return seen?next:next+(next?(next.endsWith('\n')?'\n':'\n\n'):'')+blockContent.trim()+'\n';
 }
 function extractManagedBlock(raw) {
-  const m = raw.match(/<!-- (?:NOEMATIC|AGY)-GLOBAL-PITFALLS:START -->([\s\S]*?)<!-- (?:NOEMATIC|AGY)-GLOBAL-PITFALLS:END -->/);
+  const m = raw.match(/<!-- NOEMATIC-GLOBAL-PITFALLS:START -->([\s\S]*?)<!-- NOEMATIC-GLOBAL-PITFALLS:END -->/);
   return m ? m[1] : null;
 }
 function buildPitfallsBlock(file,platform,refreshDefaults=false){
@@ -198,7 +198,7 @@ function syncClaudeSettingsHook(dryRun, {globalDir:GLOBAL_AGENTS_DIR,homeDir}) {
   const changed = prevStr !== nextStr;
   if (changed && !dryRun) {
     if (fs.existsSync(settingsPath)) {
-      const backupPath = `${settingsPath}.agy-backup`;
+      const backupPath = `${settingsPath}.noematic-backup`;
       if (!fs.existsSync(backupPath)) {
         fs.copyFileSync(settingsPath, backupPath);
       }

@@ -89,7 +89,7 @@ function isImagePath(filePath) {
 function resolveInboxDir(workspacePath, inboxRelativeDir) {
   if (!workspacePath) return null;
   if (path.isAbsolute(inboxRelativeDir)) return inboxRelativeDir;
-  return path.join(workspacePath, inboxRelativeDir.replace(/^\.agents\/(?:agy|noematic)-studio(?=\/)/,resolveProjectStudioDir(workspacePath).rel));
+  return path.join(workspacePath, inboxRelativeDir);
 }
 
 function normalizeEntry(relPath, isDir) {
@@ -114,10 +114,10 @@ async function ensureWorkspaceInbox(workspacePath, cfg) {
       const entries = [
         !path.isAbsolute(ig.inboxRelativeDir) ? normalizeEntry(path.relative(workspacePath,inboxDir), true) : '',
         cfg.handoff?.autoIgnoreInGitExclude && !path.isAbsolute(cfg.handoff.relativePath)
-          ? normalizeEntry(cfg.handoff.relativePath.replace(/^\.agents\/(?:agy|noematic)-studio(?=\/)/,resolveProjectStudioDir(workspacePath).rel), false)
+          ? normalizeEntry(cfg.handoff.relativePath, false)
           : '',
         cfg.handoff?.autoIgnoreInGitExclude && !path.isAbsolute(cfg.handoff.historyRelativeDir)
-          ? normalizeEntry(cfg.handoff.historyRelativeDir.replace(/^\.agents\/(?:agy|noematic)-studio(?=\/)/,resolveProjectStudioDir(workspacePath).rel), true)
+          ? normalizeEntry(cfg.handoff.historyRelativeDir, true)
           : '',
         resolveProjectStudioDir(workspacePath).rel+'/last-cli-brain.json',
         '.codegraph/',
@@ -305,7 +305,7 @@ function handlePreInvocation(payload, cfg) {
   const suggestHandoff = Boolean(cfg.handoff?.enabled && cfg.handoff?.suggestOnHardOrInlineImage);
 
   const statePath = payload.artifactDirectoryPath
-    ? path.join(payload.artifactDirectoryPath, 'scratch', '.agy_studio_guard_state.json')
+    ? path.join(payload.artifactDirectoryPath, 'scratch', '.noematic_studio_guard_state.json')
     : null;
   const allState = statePath ? readJsonSafe(statePath, {}) || {} : {};
   const convId = payload.conversationId || 'default';

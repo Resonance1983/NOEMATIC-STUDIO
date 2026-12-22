@@ -3,7 +3,7 @@
 > 本文件为纯净静态规则（永不写入个人偏好或机器专属数据）；个人偏好与按操作系统裁剪的避坑条目存放于本机 `~/.agents/global/`，由 `SessionStart` Hook 在主会话运行时按需注入。
 
 ## 1. 项目产物目录规范（零根目录污染）
-1. **插件项目产物统一收拢于 `.agents/noematic-studio/`**（向下完全兼容既有项目的 `.agents/agy-studio/`，不强制迁移）：
+1. **插件项目产物统一收拢于 `.agents/noematic-studio/`**：
    - `contract.json`：项目机器契约（锁定角色模型、通道红线、禁止写目录，入 Git）。
    - `PITFALLS.md`：项目业务错题本（入 Git）。
    - `handoff.md`、`history/`、`images/`、`last-cli-brain.json` 与根 `.codegraph/`：自动写入 `.git/info/exclude`。

@@ -58,10 +58,7 @@
     "ponytailTargetTypes": [
       "noematic-studio-executor",
       "noematic-studio-architect",
-      "noematic-studio-tester",
-      "agy-studio-executor",
-      "agy-studio-architect",
-      "agy-studio-tester"
+      "noematic-studio-tester"
     ],
     "codegraphHintAutoInject": true,
     "contractAutoInject": true
