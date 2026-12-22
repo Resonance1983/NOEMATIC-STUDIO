@@ -1,0 +1,404 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { GLOBAL_AGENTS_DIR, GLOBAL_POLICY_PATH, readJsonSafe, writeJsonAtomic } from './contract.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PLUGIN_ROOT = path.resolve(__dirname, '..');
+
+const START_MARKER = '<!-- AGY-GLOBAL-PITFALLS:START -->';
+const END_MARKER = '<!-- AGY-GLOBAL-PITFALLS:END -->';
+const GLOBAL_PITFALLS_PATH = path.join(GLOBAL_AGENTS_DIR, 'GLOBAL_PITFALLS.md');
+const LOCAL_BIN_DIR = path.join(homedir(), '.local', 'bin');
+
+const DEFAULT_GLOBAL_PITFALLS = `${START_MARKER}
+## 全局环境与 CLI 避坑铁律（跨项目 / 跨 Agent 同源）
+1. **严禁通过 PowerShell 管道向 \`claude\` / \`codex\` 传大文本**：Windows PowerShell 5.1 管道传 UTF-8 大文本会导致死锁或乱码；统一改用 \`cli-brain\` 包装器（OS 文件句柄直喂 stdin），无包装器时用 \`cmd.exe /c "chcp 65001 >nul && ... < file"\`。
+2. **严禁在无头 \`claude -p\` 中使用 \`--permission-mode plan\`**：会无限卡死等待交互权限；纯只读审计/探活必须走 \`cli-brain audit\` / \`cli-brain probe\`（内部强制 \`--tools "" --output-format text\`）。
+3. **外部 LLM CLI 统一经由 \`cli-brain\` 调用并先探活**：首次指定外部模型前用 \`cli-brain probe\` 检查进程与探针回执，再从提供方元数据核实实际路由。无法核实时标记为未核实，随后的 \`cli-brain audit\` / \`cli-brain exec\` 按项目契约校验请求模型。
+4. **审查与定向生成采用无工具直出**：已整理好代码差异与验收清单的审计或规划任务，优先喂入固定上下文并禁用文件检索工具，避免外部 CLI 无界多轮翻盘导致超时。
+5. **Windows PowerShell 5.1 语法**：禁用 \`&&\` / \`||\` 链式符（改用 \`;\` 并检查 \`$LASTEXITCODE\`）；禁止假定 POSIX 参数（\`head -n\`、\`rm -rf\`）。
+6. **高危 Git 操作必须显式授权**：未经用户明确同意，严禁执行 \`git push\`、\`git reset --hard\`、\`git clean -f\`、\`git checkout -- .\` 或强删分支。
+7. **长对话控费与图片零驻留**：上下文超过 ~150k Token 或会话残留内联贴图时及时建议 \`/compact\` 或生成交接包后新开纯文本会话，避免缓存击穿导致费用成倍暴涨。
+${END_MARKER}
+`;
+
+const DEFAULT_GLOBAL_POLICY = {
+  schemaVersion: 1,
+  forbiddenWriteRoots: [],
+  blockDestructiveReset: true,
+  requireAskOnGitPush: true,
+};
+
+function ensureManagedBlock(existingContent, blockContent) {
+  const cleanBlock = blockContent.trim();
+  const re = new RegExp(`${escapeRegex(START_MARKER)}[\\s\\S]*?${escapeRegex(END_MARKER)}`, 'm');
+  if (!existingContent || !existingContent.trim()) {
+    return `${cleanBlock}\n`;
+  }
+  if (re.test(existingContent)) {
+    return existingContent.replace(re, cleanBlock);
+  }
+  const sep = existingContent.endsWith('\n') ? '\n' : '\n\n';
+  return `${existingContent}${sep}${cleanBlock}\n`;
+}
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractManagedBlock(filePath) {
+  if (!fs.existsSync(filePath)) return DEFAULT_GLOBAL_PITFALLS.trim();
+  const raw = fs.readFileSync(filePath, 'utf8');
+  const re = new RegExp(`${escapeRegex(START_MARKER)}[\\s\\S]*?${escapeRegex(END_MARKER)}`, 'm');
+  const m = raw.match(re);
+  if (m) return m[0].trim();
+  return `${START_MARKER}\n${raw.trim()}\n${END_MARKER}`;
+}
+
+function syncMarkdownFile(targetPath, blockContent, dryRun) {
+  const existed = fs.existsSync(targetPath);
+  const prev = existed ? fs.readFileSync(targetPath, 'utf8') : '';
+  const next = ensureManagedBlock(prev, blockContent);
+  const changed = prev !== next;
+  if (changed && !dryRun) {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    const tmp = `${targetPath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, next, 'utf8');
+    fs.renameSync(tmp, targetPath);
+  }
+  return { path: targetPath, existed, changed };
+}
+
+function installGlobalRuntime(dryRun, refreshDefaultPitfalls = false) {
+  const results = [];
+  const scriptsToSync = ['contract.mjs', 'cli-brain.mjs', 'shell-guard.mjs'];
+  if (!dryRun) {
+    fs.mkdirSync(GLOBAL_AGENTS_DIR, { recursive: true });
+  }
+  for (const name of scriptsToSync) {
+    const src = path.join(PLUGIN_ROOT, 'scripts', name);
+    const dst = path.join(GLOBAL_AGENTS_DIR, name);
+    const srcContent = fs.readFileSync(src, 'utf8');
+    const dstContent = fs.existsSync(dst) ? fs.readFileSync(dst, 'utf8') : null;
+    const changed = srcContent !== dstContent;
+    if (changed && !dryRun) {
+      fs.writeFileSync(dst, srcContent, 'utf8');
+    }
+    results.push({ file: dst, changed });
+  }
+
+  // Seed or refresh GLOBAL_PITFALLS.md
+  if (!fs.existsSync(GLOBAL_PITFALLS_PATH) || refreshDefaultPitfalls) {
+    const prev = fs.existsSync(GLOBAL_PITFALLS_PATH) ? fs.readFileSync(GLOBAL_PITFALLS_PATH, 'utf8') : '';
+    const next = refreshDefaultPitfalls ? ensureManagedBlock(prev, DEFAULT_GLOBAL_PITFALLS) : DEFAULT_GLOBAL_PITFALLS;
+    const changed = prev !== next;
+    if (changed && !dryRun) {
+      fs.writeFileSync(GLOBAL_PITFALLS_PATH, next, 'utf8');
+    }
+    results.push({ file: GLOBAL_PITFALLS_PATH, changed, seeded: !prev, refreshed: refreshDefaultPitfalls });
+  } else {
+    results.push({ file: GLOBAL_PITFALLS_PATH, changed: false, seeded: false });
+  }
+
+  // Seed guard-policy.json if missing
+  if (!fs.existsSync(GLOBAL_POLICY_PATH)) {
+    if (!dryRun) {
+      writeJsonAtomic(GLOBAL_POLICY_PATH, DEFAULT_GLOBAL_POLICY);
+    }
+    results.push({ file: GLOBAL_POLICY_PATH, changed: true, seeded: true });
+  } else {
+    results.push({ file: GLOBAL_POLICY_PATH, changed: false, seeded: false });
+  }
+
+  // Install PATH shims into ~/.local/bin (already on PATH alongside claude.exe on Windows/Linux/macOS)
+  const globalCliBrain = path.join(GLOBAL_AGENTS_DIR, 'cli-brain.mjs');
+  const cmdShimPath = path.join(LOCAL_BIN_DIR, 'cli-brain.cmd');
+  const shShimPath = path.join(LOCAL_BIN_DIR, 'cli-brain');
+  const cmdContent = `@echo off\r\nnode "${globalCliBrain}" %*\r\n`;
+  const shContent = `#!/usr/bin/env sh\nexec node "${globalCliBrain.replace(/\\/g, '/')}" "$@"\n`;
+
+  if (!dryRun) {
+    fs.mkdirSync(LOCAL_BIN_DIR, { recursive: true });
+  }
+  for (const [shimPath, content, chmodExec] of [
+    [cmdShimPath, cmdContent, false],
+    [shShimPath, shContent, true],
+  ]) {
+    const prev = fs.existsSync(shimPath) ? fs.readFileSync(shimPath, 'utf8') : null;
+    const changed = prev !== content;
+    if (changed && !dryRun) {
+      fs.writeFileSync(shimPath, content, 'utf8');
+      if (chmodExec && process.platform !== 'win32') {
+        try {
+          fs.chmodSync(shimPath, 0o755);
+        } catch {
+          // ignore
+        }
+      }
+    }
+    results.push({ file: shimPath, changed });
+  }
+
+  return results;
+}
+
+function syncClaudeSettingsHook(dryRun) {
+  const claudeDir = path.join(homedir(), '.claude');
+  const settingsPath = path.join(claudeDir, 'settings.json');
+  if (!fs.existsSync(claudeDir)) {
+    return { path: settingsPath, skipped: true, reason: '~/.claude 不存在' };
+  }
+  let current = {};
+  if (fs.existsSync(settingsPath)) {
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8').replace(/^\uFEFF/, ''));
+    } catch (err) {
+      return { path: settingsPath, skipped: true, error: `~/.claude/settings.json 解析失败，已保留原文件：${err.message}` };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { path: settingsPath, skipped: true, error: '~/.claude/settings.json 根节点不是 JSON 对象，已中止写入' };
+    }
+    if (parsed.hooks !== undefined && (!parsed.hooks || typeof parsed.hooks !== 'object' || Array.isArray(parsed.hooks))) {
+      return { path: settingsPath, skipped: true, error: '~/.claude/settings.json 的 hooks 字段不是对象，已中止写入' };
+    }
+    if (parsed.hooks?.PreToolUse !== undefined && !Array.isArray(parsed.hooks.PreToolUse)) {
+      return { path: settingsPath, skipped: true, error: '~/.claude/settings.json 的 hooks.PreToolUse 不是数组，已中止写入' };
+    }
+    current = parsed;
+  }
+  const next = structuredClone(current);
+  if (!next.hooks || typeof next.hooks !== 'object') next.hooks = {};
+  if (!Array.isArray(next.hooks.PreToolUse)) next.hooks.PreToolUse = [];
+
+  const guardPath = path.join(GLOBAL_AGENTS_DIR, 'shell-guard.mjs').replace(/\\/g, '/');
+  const desiredCommand = `node "${guardPath}" --hook pre-tool-use`;
+
+  let foundGroup = next.hooks.PreToolUse.find(
+    (g) =>
+      g &&
+      g.matcher === 'Bash' &&
+      Array.isArray(g.hooks) &&
+      g.hooks.some((h) => typeof h?.command === 'string' && h.command.includes('shell-guard.mjs')),
+  );
+
+  if (foundGroup) {
+    for (const h of foundGroup.hooks) {
+      if (typeof h?.command === 'string' && h.command.includes('shell-guard.mjs')) {
+        h.type = 'command';
+        h.command = desiredCommand;
+      }
+    }
+  } else {
+    next.hooks.PreToolUse.push({
+      matcher: 'Bash',
+      hooks: [
+        {
+          type: 'command',
+          command: desiredCommand,
+        },
+      ],
+    });
+  }
+
+  const prevStr = JSON.stringify(current, null, 2);
+  const nextStr = JSON.stringify(next, null, 2);
+  const changed = prevStr !== nextStr;
+  if (changed && !dryRun) {
+    if (fs.existsSync(settingsPath)) {
+      const backupPath = `${settingsPath}.agy-backup`;
+      if (!fs.existsSync(backupPath)) {
+        fs.copyFileSync(settingsPath, backupPath);
+      }
+    }
+    writeJsonAtomic(settingsPath, next);
+  }
+  return { path: settingsPath, changed, hookCommand: desiredCommand };
+}
+
+function getTargets(includeGemini = false) {
+  const home = homedir();
+  const targets = [
+    {
+      agent: 'antigravity (agy-studio rules)',
+      dir: path.join(PLUGIN_ROOT, 'rules'),
+      file: path.join(PLUGIN_ROOT, 'rules', 'AGENTS.md'),
+      always: true,
+    },
+    {
+      agent: 'claude-code',
+      dir: path.join(home, '.claude'),
+      file: path.join(home, '.claude', 'CLAUDE.md'),
+      always: false,
+    },
+    {
+      agent: 'codex-cli',
+      dir: path.join(home, '.codex'),
+      file: path.join(home, '.codex', 'AGENTS.md'),
+      always: false,
+    },
+  ];
+  const geminiMd = path.join(home, '.gemini', 'GEMINI.md');
+  if (includeGemini || fs.existsSync(geminiMd)) {
+    targets.push({
+      agent: 'gemini-cli',
+      dir: path.join(home, '.gemini'),
+      file: geminiMd,
+      always: false,
+    });
+  }
+  return targets;
+}
+
+export function runSync({ dryRun = false, includeGemini = false, refreshDefaultPitfalls = false } = {}) {
+  const runtime = installGlobalRuntime(dryRun, refreshDefaultPitfalls);
+  const block = refreshDefaultPitfalls
+    ? DEFAULT_GLOBAL_PITFALLS.trim()
+    : extractManagedBlock(GLOBAL_PITFALLS_PATH);
+
+  const markdownSync = [];
+  for (const t of getTargets(includeGemini)) {
+    if (!t.always && !fs.existsSync(t.dir)) {
+      markdownSync.push({ agent: t.agent, path: t.file, skipped: true, reason: `${t.dir} 不存在` });
+      continue;
+    }
+    markdownSync.push({ agent: t.agent, ...syncMarkdownFile(t.file, block, dryRun) });
+  }
+
+  const claudeHook = syncClaudeSettingsHook(dryRun);
+  return {
+    ok: true,
+    dryRun,
+    globalDir: GLOBAL_AGENTS_DIR,
+    sourcePitfalls: GLOBAL_PITFALLS_PATH,
+    runtime,
+    markdownSync,
+    claudeHook,
+  };
+}
+
+export function runStatus() {
+  const home = homedir();
+  const blockExists = (p) => fs.existsSync(p) && fs.readFileSync(p, 'utf8').includes(START_MARKER);
+  const claudeDirExists = fs.existsSync(path.join(home, '.claude'));
+  const codexDirExists = fs.existsSync(path.join(home, '.codex'));
+  const claudeSettings = readJsonSafe(path.join(home, '.claude', 'settings.json'), null);
+  const claudeHookWired = Boolean(
+    claudeSettings?.hooks?.PreToolUse?.some((g) =>
+      g?.hooks?.some((h) => typeof h?.command === 'string' && h.command.includes('shell-guard.mjs')),
+    ),
+  );
+  const runtimeInSync = ['contract.mjs', 'cli-brain.mjs', 'shell-guard.mjs'].every((name) => {
+    const src = path.join(PLUGIN_ROOT, 'scripts', name);
+    const dst = path.join(GLOBAL_AGENTS_DIR, name);
+    try {
+      return fs.existsSync(dst) && fs.readFileSync(src, 'utf8') === fs.readFileSync(dst, 'utf8');
+    } catch {
+      return false;
+    }
+  });
+  const cliBrainCmdShim = fs.existsSync(path.join(LOCAL_BIN_DIR, 'cli-brain.cmd'));
+  const cliBrainShShim = fs.existsSync(path.join(LOCAL_BIN_DIR, 'cli-brain'));
+  const globalPitfallsExists = fs.existsSync(GLOBAL_PITFALLS_PATH);
+  const syncedRules = {
+    antigravityPlugin: blockExists(path.join(PLUGIN_ROOT, 'rules', 'AGENTS.md')),
+    claudeCode: blockExists(path.join(home, '.claude', 'CLAUDE.md')),
+    codexCli: blockExists(path.join(home, '.codex', 'AGENTS.md')),
+    geminiCli: blockExists(path.join(home, '.gemini', 'GEMINI.md')),
+  };
+
+  const pendingReasons = [];
+  if (!globalPitfallsExists) pendingReasons.push('未初始化 ~/.agents/global/GLOBAL_PITFALLS.md');
+  if (!runtimeInSync) pendingReasons.push('~/.agents/global/ 脚本版本落后于插件');
+  if (process.platform === 'win32' ? !cliBrainCmdShim : !cliBrainShShim) {
+    pendingReasons.push('~/.local/bin/cli-brain 快捷入口缺失');
+  }
+  if (!syncedRules.antigravityPlugin) pendingReasons.push('插件 rules/AGENTS.md 未同步全局铁律块');
+  if (claudeDirExists && (!syncedRules.claudeCode || !claudeHookWired)) {
+    pendingReasons.push('检测到本机 Claude Code 尚未同步全局铁律或 PreToolUse Hook');
+  }
+  if (codexDirExists && !syncedRules.codexCli) {
+    pendingReasons.push('检测到本机 Codex CLI 尚未同步全局铁律');
+  }
+
+  return {
+    globalDir: GLOBAL_AGENTS_DIR,
+    globalPitfallsExists,
+    globalPolicyPath: GLOBAL_POLICY_PATH,
+    runtimeInSync,
+    cliBrainCmdShim,
+    cliBrainShShim,
+    syncedRules,
+    claudePreToolUseHookWired: claudeHookWired,
+    needsSync: pendingReasons.length > 0,
+    pendingReasons,
+  };
+}
+
+function appendGlobalPitfall(text) {
+  const cleanText = String(text || '').replace(/[\r\n]+/g, ' ').trim();
+  if (!cleanText) throw new Error('请提供要沉淀的通用避坑条目文本');
+  if (cleanText.includes(START_MARKER) || cleanText.includes(END_MARKER)) {
+    throw new Error('避坑条目不能包含受管区块起止标记');
+  }
+  if (!fs.existsSync(GLOBAL_PITFALLS_PATH)) {
+    installGlobalRuntime(false);
+  }
+  const raw = fs.readFileSync(GLOBAL_PITFALLS_PATH, 'utf8');
+  const idx = raw.lastIndexOf(END_MARKER);
+  if (idx === -1) throw new Error(`${GLOBAL_PITFALLS_PATH} 缺少结束标记 ${END_MARKER}`);
+  const line = `- ${cleanText}\n`;
+  const updated = `${raw.slice(0, idx).trimEnd()}\n${line}${raw.slice(idx)}`;
+  fs.writeFileSync(GLOBAL_PITFALLS_PATH, updated, 'utf8');
+  return runSync({ dryRun: false });
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const cmd = args[0] || 'status';
+  const includeGemini = args.includes('--include-gemini');
+  const refreshDefaultPitfalls = args.includes('--refresh-defaults');
+  if (cmd === 'sync') {
+    process.stdout.write(
+      `${JSON.stringify(runSync({ dryRun: args.includes('--dry-run'), includeGemini, refreshDefaultPitfalls }), null, 2)}\n`,
+    );
+    return;
+  }
+  if (cmd === 'dry-run') {
+    process.stdout.write(
+      `${JSON.stringify(runSync({ dryRun: true, includeGemini, refreshDefaultPitfalls }), null, 2)}\n`,
+    );
+    return;
+  }
+  if (cmd === 'status') {
+    process.stdout.write(`${JSON.stringify(runStatus(), null, 2)}\n`);
+    return;
+  }
+  if (cmd === 'add-pitfall') {
+    const entry = args.slice(1).filter((a) => !a.startsWith('--')).join(' ');
+    process.stdout.write(`${JSON.stringify(appendGlobalPitfall(entry), null, 2)}\n`);
+    return;
+  }
+  process.stdout.write(
+    [
+      '用法: node scripts/sync-agents.mjs <status|sync|dry-run|add-pitfall "条目">',
+      '  status       检查全局工具、规则同步与 Claude Code Hook 状态',
+      '  sync         将 ~/.agents/global/ 工具与通用铁律同步到 Antigravity / Claude Code / Codex（加 --refresh-defaults 更新默认铁律块）',
+      '  dry-run      仅预览将修改的文件，不落盘',
+      '  add-pitfall  向 GLOBAL_PITFALLS.md 追加一条跨端铁律并立即同步到所有 Agent',
+    ].join('\n') + '\n',
+  );
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+  try {
+    main();
+  } catch (err) {
+    process.stderr.write(`[sync-agents] ${err?.message || String(err)}\n`);
+    process.exit(1);
+  }
+}

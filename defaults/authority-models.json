@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "snapshotVersion": "curated-2026-12",
+  "updatedAt": "2026-12-21T00:00:00.000Z",
+  "sources": {
+    "webdev_arena": { "label": "网页开发与视觉实现", "url": "https://arena.ai/leaderboard/code/webdev" },
+    "swebench": { "label": "真实软件缺陷修复", "url": "https://www.swebench.com/" },
+    "livecode": { "label": "编程解题与代码生成", "url": "https://livecodebench.github.io/" },
+    "aider": { "label": "多语言代码编辑", "url": "https://aider.chat/docs/leaderboards/" },
+    "gpqa": { "label": "高难度科学推理", "url": "https://artificialanalysis.ai/" },
+    "termbench": { "label": "终端操作与代理执行", "url": "https://www.tbench.ai/" },
+    "arena_overall": { "label": "综合对话与人类偏好", "url": "https://arena.ai/leaderboard/chat/text" },
+    "aa_index": { "label": "综合智能与成本效率", "url": "https://artificialanalysis.ai/models/releases" }
+  },
+  "models": [
+    {
+      "id": "gpt-6.3-astra",
+      "host": "codex",
+      "family": "openai",
+      "costTier": "flagship",
+      "costHint": "$0.41–8.06/task",
+      "scores": { "ui": 97, "fix": 93, "code": 95, "edit": 93, "arch": 96, "agent": 96, "chat": 97, "value": 89 }
+    },
+    {
+      "id": "gpt-6.2-sol",
+      "host": "codex",
+      "family": "openai",
+      "costTier": "balanced",
+      "costHint": "$0.22–1.14/task",
+      "scores": { "ui": 87, "fix": 94, "code": 94, "edit": 93, "arch": 88, "agent": 91, "chat": 87, "value": 90 }
+    },
+    {
+      "id": "gemini-4-neon",
+      "host": "antigravity",
+      "family": "google",
+      "costTier": "flagship",
+      "costHint": "$1.02–7.52/task",
+      "scores": { "ui": 90, "fix": 88, "code": 89, "edit": 86, "arch": 95, "agent": 88, "chat": 94, "value": 87 }
+    },
+    {
+      "id": "gemini-4-carbon",
+      "host": "antigravity",
+      "family": "google",
+      "costTier": "flagship",
+      "costHint": "$7.53–8.80/task",
+      "scores": { "ui": 89, "fix": 89, "code": 91, "edit": 88, "arch": 94, "agent": 89, "chat": 96, "value": 81 }
+    },
+    {
+      "id": "gemini-helium",
+      "host": "antigravity",
+      "family": "google",
+      "costTier": "balanced",
+      "costHint": "$0.15–3.80/task",
+      "scores": { "ui": 88, "fix": 85, "code": 87, "edit": 84, "arch": 89, "agent": 86, "chat": 88, "value": 95 }
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "host": "antigravity",
+      "family": "google",
+      "costTier": "economy",
+      "costHint": "$0.41–3.61/task",
+      "scores": { "ui": 81, "fix": 82, "code": 85, "edit": 81, "arch": 87, "agent": 82, "chat": 85, "value": 94 }
+    },
+    {
+      "id": "claude-opus-5-5",
+      "host": "claude",
+      "family": "anthropic",
+      "costTier": "flagship",
+      "costHint": "$1.16–12.22/task",
+      "scores": { "ui": 96, "fix": 96, "code": 92, "edit": 96, "arch": 94, "agent": 95, "chat": 92, "value": 82 }
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "host": "claude",
+      "family": "anthropic",
+      "costTier": "balanced",
+      "costHint": "$1.20–4.80/task",
+      "scores": { "ui": 92, "fix": 91, "code": 90, "edit": 92, "arch": 89, "agent": 92, "chat": 86, "value": 86 }
+    },
+    {
+      "id": "deepseek-v4-pro",
+      "host": "deepseek",
+      "family": "deepseek",
+      "costTier": "economy",
+      "costHint": "低成本高推理",
+      "scores": { "ui": 79, "fix": 84, "code": 91, "edit": 84, "arch": 90, "agent": 81, "chat": 81, "value": 89 }
+    },
+    {
+      "id": "deepseek-flash",
+      "host": "deepseek",
+      "family": "deepseek",
+      "costTier": "economy",
+      "costHint": "$0.14/$0.28 per M",
+      "scores": { "ui": 74, "fix": 81, "code": 89, "edit": 76, "arch": 88, "agent": 77, "chat": 77, "value": 95 }
+    }
+  ]
+}

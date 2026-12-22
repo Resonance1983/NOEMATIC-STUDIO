@@ -1,0 +1,14 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "noematic-studio",
+  "displayName": "Noematic Studio",
+  "version": "1.0.0",
+  "logo": "assets/logo.png",
+  "description": "面向 Google Antigravity 的轻量多智能体工程协作插件：权威模型与额度感知分工规划、跨项目个人偏好记录本、项目机器契约守卫、外部 CLI 调度、独立只读验收与跨会话交接。",
+  "suggestedPrompts": [
+    "/noematic-studio-init 初始化当前项目与本机个人偏好/跨端配置",
+    "/noematic-studio 规划新任务：结合额度与权威模型评分出方案，等我确认后再动工",
+    "/noematic-studio-prefs 查看或整理我的跨项目个人偏好记录本",
+    "/noematic-studio-guard 检查守卫开关、TTL 刷新周期、全链路体检与跨端同步"
+  ]
+}

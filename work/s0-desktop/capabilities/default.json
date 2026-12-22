@@ -1,6 +1,0 @@
-{
-  "identifier": "main",
-  "description": "Technical probe only; no filesystem or shell plugin access",
-  "windows": ["main"],
-  "permissions": ["core:default"]
-}

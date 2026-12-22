@@ -1,6 +1,0 @@
-{
-  "identifier": "main",
-  "description": "Local S2 integration; no filesystem or shell plugin access",
-  "windows": ["main"],
-  "permissions": []
-}

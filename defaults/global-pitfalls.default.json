@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "cli-brain-probe-honest",
+      "platforms": ["common"],
+      "title": "外部 LLM CLI 经由 cli-brain 调用并如实核验",
+      "detail": "调用外部 CLI 前先用 `cli-brain probe` 检查可用性与路由回执；可核实则核实，无法核实时明示，严禁静默降级或捏造模型名。"
+    },
+    {
+      "id": "cli-brain-headless-audit",
+      "platforms": ["common"],
+      "title": "无头固定上下文审查关闭检索工具",
+      "detail": "仅在经 `cli-brain audit` 喂入整理好 Diff 包的单轮无头审查中禁用检索工具，避免外置 CLI 多轮翻盘超时；常规对话审计仍应主动查证源码。"
+    },
+    {
+      "id": "git-destructive-explicit-consent",
+      "platforms": ["common"],
+      "title": "高危 Git 操作必须显式授权",
+      "detail": "未经用户明确同意，严禁执行 `git push`、`git reset --hard`、`git clean -f`、`git checkout -- .` 或强删分支。"
+    },
+    {
+      "id": "win-ps51-no-pipe-cli",
+      "platforms": ["win32"],
+      "title": "Windows PowerShell 5.1 禁管道向外部 CLI 传大文本",
+      "detail": "PowerShell 5.1 管道传 UTF-8 大文本易死锁或乱码；统一经 `cli-brain`（OS 文件句柄直喂 stdin），并避免使用 `&&` / `||` 或假定 POSIX 参数。"
+    }
+  ]
+}

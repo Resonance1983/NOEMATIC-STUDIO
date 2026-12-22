@@ -1,3 +1,0 @@
-PASS local-only declarations and inline JavaScript syntax
-PASS synthetic DOM fixture: initial rendering, dates, token dedup, cost correction, import lifecycle, and simulated gates
-Browser visual and accessibility acceptance still pending.

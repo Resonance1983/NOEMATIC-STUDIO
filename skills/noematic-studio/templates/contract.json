@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "project": "<project-name>",
+  "updatedAt": "<ISO-8601-timestamp>",
+  "lanes": {
+    "enabled": true,
+    "greenMaxFiles": 3,
+    "protectedPaths": [
+      "**/security/**",
+      "**/migrations/**"
+    ],
+    "ignorePaths": [
+      ".agents/**",
+      "docs/**",
+      "*.md"
+    ],
+    "onProtectedPath": "ask",
+    "onExceedGreenMaxFiles": "allow"
+  },
+  "boundaries": {
+    "forbiddenWriteRoots": []
+  },
+  "git": {
+    "allowPush": false,
+    "blockDestructiveReset": true
+  },
+  "manager": {
+    "adversarialReview": {
+      "maxReworkRounds": 2,
+      "passCriteria": "no_p1_blockers",
+      "onExceedMaxReworkRounds": "stop_and_report_user",
+      "p2Policy": "record_in_handoff_and_defer"
+    }
+  },
+  "roles": {
+    "executor": {
+      "mode": "external_cli",
+      "cli": "codex",
+      "model": "<executor-model-id>",
+      "hostModel": "inherit",
+      "sandbox": "workspace-write"
+    },
+    "auditor": {
+      "mode": "external_cli",
+      "cli": "claude",
+      "model": "<auditor-model-id>",
+      "readOnly": true,
+      "hostModel": "inherit"
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "advisor": {
+    "authorityTtlDays": 7,
+    "quotaTtlMinutes": 30,
+    "lowQuotaWarnPercent": 20,
+    "networkTimeoutMs": 5000,
+    "quotaTimeoutMs": 4000,
+    "authorityFeedUrl": ""
+  },
+  "preferences": {
+    "enabled": true,
+    "minCategories": 3,
+    "maxCategories": 5,
+    "maxItemsPerCategory": 5,
+    "injectOnSessionStart": true
+  },
+  "contextBudget": {
+    "enabled": true,
+    "preset": "B",
+    "presets": {
+      "A": { "label": "省钱档", "softWarnTokens": 120000, "hardWarnTokens": 160000 },
+      "B": { "label": "均衡档（默认推荐）", "softWarnTokens": 150000, "hardWarnTokens": 220000 },
+      "C": { "label": "宽松档", "softWarnTokens": 200000, "hardWarnTokens": 280000 }
+    },
+    "custom": { "softWarnTokens": null, "hardWarnTokens": null },
+    "warnOnInlineImage": true
+  },
+  "imageGuard": {
+    "enabled": true,
+    "inboxRelativeDir": ".agents/noematic-studio/images",
+    "autoIgnoreInGitExclude": true,
+    "autoCleanupInbox": true,
+    "blockMainSessionReadAboveTokens": 0
+  },
+  "handoff": {
+    "enabled": true,
+    "relativePath": ".agents/noematic-studio/handoff.md",
+    "historyRelativeDir": ".agents/noematic-studio/history",
+    "autoIgnoreInGitExclude": true,
+    "sniffOnSessionStart": true,
+    "suggestOnHardOrInlineImage": true
+  },
+  "autoAccelerate": {
+    "enabled": true,
+    "codegraphAutoInit": true,
+    "codegraphMinSourceFiles": 5,
+    "ponytailAutoInject": true,
+    "ponytailInjectMode": "compact",
+    "ponytailTargetTypes": [
+      "noematic-studio-executor",
+      "noematic-studio-architect",
+      "noematic-studio-tester",
+      "agy-studio-executor",
+      "agy-studio-architect",
+      "agy-studio-tester"
+    ],
+    "codegraphHintAutoInject": true,
+    "contractAutoInject": true
+  },
+  "contractGuard": {
+    "enabled": true,
+    "laneGuardEnabled": true,
+    "forbiddenRootsEnabled": true,
+    "rootArtifactHygieneEnabled": true
+  },
+  "shellGuard": {
+    "enabled": true,
+    "blockCliStdinPipe": true,
+    "blockClaudePlanHang": true,
+    "guardGitPush": true,
+    "guardDestructiveGit": true
+  }
+}

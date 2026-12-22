@@ -1,9 +1,7 @@
-# NOEMATIC-STUDIO 工程协作规则
+# NOEMATIC-STUDIO 插件开发协作规则
 
-1. 新会话先读取 `HANDOFF.md`，以 `outputs/Studio-Core-Engineering-Spec.md` 和 `outputs/Studio-Core-Engineering-Preplanning-Report.md` 作为架构、产品原则、阶段验收依据。一次只推进已获确认的阶段。
-2. 保持用户授权边界。真实历史读取、外部模型、付费、云存储、原版插件与全局配置修改分别明确授权。无历史正文、秘密、OAuth、会话文件、账号数据及真实标识进入 Git。只允许经过确认的脱敏、合成开发证据。
-3. 前端视觉、UX、供用户审阅的 HTML 以及第三方独立审计必须委托 Gemini Neon High（`gemini-4-neon-high`），各自独立会话，先经 cli-brain 探活核实实际模型并获授权。严禁静默降级。固定上下文、无工具直出，严禁对真实数据进行未经批准的传输。
-4. Windows PowerShell 5.1 禁 `&&` / `||`；禁止用 PowerShell 管道向 `claude` / `codex` 传大文本，使用 `cli-brain` 及操作系统文件句柄。无头 Claude 禁 `--permission-mode plan`，审计和探活采用 `cli-brain audit` / `probe`，关闭工具。
-5. 高危 Git 操作须明确授权，未经用户同意禁止 `git push`、`git reset --hard`、`git clean -f`、`git checkout -- .` 或强删分支。本轮首次提交与推送的授权仅用于初始化本仓库，后续推送另行按用户指令实施。
-6. 优先复用成熟实现，必要重构须说明依据；避免为架构而增加抽象、依赖或 Agent。用合成夹具及明确测试范围，阶段验收须如实记录结果、未验证项、资源、回退和授权。
-7. 长对话及时生成精炼交接包，移除不必要图像驻留；新会话使用交接指针按需读取，不重复贴全文。
+1. **纯净插件源码仓库铁律**：本仓库根目录即标准 Antigravity 插件 `noematic-studio` 本体。严禁将本机个人偏好（`~/.agents/global/PREFERENCES.md`）、缓存（`advisor-cache.json`）、API Key、OAuth 态或个人绝对路径写入仓库文件。
+2. **四条防膨胀底线**：零桌面壳与常驻守护进程、零历史对话爬虫与外挂采集 API、零数据库依赖（仅用人类可读 JSON/Markdown）、额度与在线权威拉新失败时必须无缝降级不阻塞规划。
+3. **兼容与隔离**：保持对既有 `.agents/agy-studio/` 项目目录与 `contract.json` v1 的向后兼容；未获明确授权不得修改本机全局 `~/.gemini/config/plugins/` 或执行 `git push` / 破坏性 Git 操作。
+4. **Windows PowerShell 5.1 规范**：禁用 `&&` / `||`；外部 LLM CLI 统一经 `cli-brain`（OS 文件句柄直喂 stdin），无头审计关闭工具。
+5. **验收纪律**：所有核心脚本须附带 `node --test` 确定性单元测试，阶段交付须经独立只读 Auditor 按源码与实测证据核查后放行。
