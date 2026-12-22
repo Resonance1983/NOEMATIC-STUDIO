@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CONTRACT_REL_PATH,
+  CONTRACT_REL_PATH, resolveProjectStudioDir,
   DEFAULT_CONTRACT,
   inspectProjectContract,
   readJsonSafe,
@@ -20,6 +20,8 @@ import {
 import { runStatus as inspectGlobalSyncStatus } from './sync-agents.mjs';
 import { hasCodegraphIndex } from './codegraph-index.mjs';
 
+import {ensurePreferencesFile} from './preferences.mjs';
+import {ensurePitfalls} from './runtime-config.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
@@ -34,6 +36,7 @@ function printHelp() {
       '  --graph-dir "<子目录>"  指定 CodeGraph 索引目录（相对项目目录或绝对路径，适合大型仓库或 Monorepo 聚焦核心源码子目录）',
       '  --skip-prepare         跳过 upstreams.mjs prepare 上游依赖与缓存检查',
       '  --skip-contract        跳过默认 .agents/agy-studio/contract.json 初始化',
+      '  --no-global           Skip personal L1 bootstrap',
       '  --dry-run              仅只读预览初始化计划与现状，不创建目录或修改文件',
       '  --help, -h             显示帮助',
     ].join('\n') + '\n',
@@ -60,6 +63,7 @@ function parseArgs(argv) {
       opts.skipPrepare = true;
     } else if (a === '--skip-contract') {
       opts.skipContract = true;
+    } else if (a === '--no-global') {opts.noGlobal=true;
     } else if (a === '--dry-run') {
       opts.dryRun = true;
     } else if (a === '--graph-dir') {
@@ -105,13 +109,14 @@ function main() {
   }
 
   const pluginVersion = readJsonSafe(path.join(PLUGIN_ROOT, 'plugin.json'), {})?.version || 'unknown';
-  const settings = loadHandoffSettings();
+  const settings = loadHandoffSettings(projectRoot);
+  if(!opts.dryRun&&!opts.noGlobal){ensurePreferencesFile();ensurePitfalls();}
   const git = inspectGitState(projectRoot);
-  const studioDir = path.join(projectRoot, STUDIO_REL_DIR);
+  const studioDir = resolveProjectStudioDir(projectRoot).dir;
   const handoffPath = resolveScopedPath(projectRoot, settings.relativePath);
   const historyDir = resolveScopedPath(projectRoot, settings.historyRelativeDir);
   const imagesDir = resolveScopedPath(projectRoot, settings.imagesRelativeDir);
-  const contractPath = path.join(projectRoot, CONTRACT_REL_PATH);
+  const contractPath = path.join(studioDir,'contract.json');
   const graphTarget = opts.graphDir ? path.resolve(projectRoot, opts.graphDir) : projectRoot;
   if (opts.graphDir && (!fs.existsSync(graphTarget) || !fs.statSync(graphTarget).isDirectory())) {
     throw new Error(`--graph-dir 指定目录不存在: ${graphTarget}`);
@@ -222,7 +227,7 @@ function main() {
 
   const nextSteps = [];
   if (contractResult.created) {
-    nextSteps.push('已生成默认契约 .agents/agy-studio/contract.json，可按需补充 roles（subagent/external_cli/mcp_cli）、protectedPaths 与 forbiddenWriteRoots。');
+    nextSteps.push('已生成默认契约 '+path.relative(projectRoot,contractPath).replace(/\\/g,'/')+'，可按需补充 roles、protectedPaths 与 forbiddenWriteRoots。');
   } else if (contractResult.existed && contractResult.valid === false) {
     nextSteps.push(`检测到现有 contract.json 存在校验问题，请修复后运行 contract.mjs validate "${projectRoot}"。`);
   }

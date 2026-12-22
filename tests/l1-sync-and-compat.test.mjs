@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {runSync,runStatus} from '../scripts/sync-agents.mjs';
+import {ensureStudioLayout,inspectHandoff} from '../scripts/handoff.mjs';
+import {addPreference,ensurePreferencesFile,parsePreferences} from '../scripts/preferences.mjs';
+import {installLocal} from '../scripts/install-local.mjs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+const REPO_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+test('isolated L1 sync migrates markers and preserves preferences',t=>{
+ const homeDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-sync-'));t.after(()=>fs.rmSync(homeDir,{recursive:true,force:true}));
+ const globalDir=path.join(homeDir,'global');
+ const dir=path.join(homeDir,'.codex');fs.mkdirSync(dir);
+ const file=path.join(dir,'AGENTS.md');fs.writeFileSync(file,'before\n<!-- AGY-GLOBAL-PITFALLS:START -->\nexpired\n<!-- AGY-GLOBAL-PITFALLS:END -->\nafter\n');
+ const opts={homeDir,globalDir,platform:'linux'};
+ runSync({...opts,dryRun:true});assert.equal(fs.existsSync(globalDir),false);
+ const pref=ensurePreferencesFile(opts);const category=parsePreferences(fs.readFileSync(pref,'utf8')).categories[0].name;
+ addPreference({...opts,category,text:'fixture preference'});
+ runSync(opts);const content=fs.readFileSync(file,'utf8');
+ assert.match(content,/before/);assert.match(content,/after/);assert.match(content,/fixture preference/);assert.doesNotMatch(content,/expired|AGY-GLOBAL-PITFALLS/);
+ assert.equal(runStatus(opts).preferencesCount,1);
+});
+test('legacy and new studio layouts',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-layout-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const legacy=path.join(root,'legacy'),fresh=path.join(root,'fresh');
+ fs.mkdirSync(path.join(legacy,'.agents','agy-studio'),{recursive:true});fs.mkdirSync(fresh);
+ const a=ensureStudioLayout(legacy),b=ensureStudioLayout(fresh);
+ assert.match(a.handoffPath,/agy-studio/);assert.match(b.handoffPath,/noematic-studio/);
+ assert.equal(inspectHandoff(legacy).handoffPath,a.handoffPath);
+});
+test('installer dry run, secret rejection and backup',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-install-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const source=path.join(root,'source'),target=path.join(root,'target');
+ fs.mkdirSync(path.join(source,'scripts'),{recursive:true});
+ fs.writeFileSync(path.join(source,'plugin.json'),'{}');
+ fs.writeFileSync(path.join(source,'scripts','safe.mjs'),'export {}');
+ fs.mkdirSync(path.join(source,'.agents'));fs.writeFileSync(path.join(source,'.agents','private'),'secret');
+ assert.equal(installLocal({source,target,dryRun:true}).files.length,2);assert.equal(fs.existsSync(target),false);
+ installLocal({source,target});assert.equal(fs.existsSync(path.join(target,'.agents')),false);
+ const result=installLocal({source,target,force:true});assert.ok(fs.existsSync(result.backup));
+ fs.writeFileSync(path.join(source,'scripts','auth.json'),'{}');
+ assert.throws(()=>installLocal({source,target,dryRun:true}),/Forbidden/);
+});
+test('installed runtime resolves isolated global directory',t=>{
+ const homeDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-guard-'));t.after(()=>fs.rmSync(homeDir,{recursive:true,force:true}));
+ const globalDir=path.join(homeDir,'global');
+ runSync({homeDir,globalDir});
+ const url=new URL('file:///'+path.join(globalDir,'contract.mjs').replaceAll('\\','/'));
+ const env={...process.env};delete env.NOEMATIC_GLOBAL_DIR;delete env.NOEMATIC_HOME_DIR;
+ const actual=execFileSync(process.execPath,['--input-type=module','-e','import {GLOBAL_AGENTS_DIR} from '+JSON.stringify(url.href)+';console.log(GLOBAL_AGENTS_DIR)'],{env,encoding:'utf8'}).trim();
+ assert.equal(actual,globalDir);
+});
+test('SessionStart digest is main-only and contract guard is casual-chat friendly',t=>{
+ const homeDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-hook-'));t.after(()=>fs.rmSync(homeDir,{recursive:true,force:true}));
+ const globalDir=path.join(homeDir,'global');
+ const env={...process.env,NOEMATIC_HOME_DIR:homeDir,NOEMATIC_GLOBAL_DIR:globalDir};
+ const file=ensurePreferencesFile({globalDir});
+ const category=parsePreferences(fs.readFileSync(file,'utf8')).categories[0].name;
+ addPreference({globalDir,category,text:'hook fixture'});
+ const run=(script,payload)=>JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts',script+'.mjs'),'--hook',script==='handoff'?'session-start':'pre-tool-use'],{env,input:JSON.stringify(payload),encoding:'utf8'}));
+ assert.match(JSON.stringify(run('handoff',{cwd:homeDir,lastUserInput:'hello'})),/hook fixture/);
+ assert.deepEqual(run('handoff',{cwd:homeDir}),{});
+ const casual=run('contract-guard',{cwd:homeDir,toolCall:{name:'write_file',args:{Path:path.join(homeDir,'.agy-images','x.png')}}});
+ assert.equal(casual.decision,'allow');
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--toggle-shell-guard','off'],{env});
+ assert.equal(JSON.parse(fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8')).shellGuard.enabled,false);
+});
+

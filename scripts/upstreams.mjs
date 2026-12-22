@@ -12,7 +12,7 @@ import { codegraphDirectory, hasCodegraphIndex } from './codegraph-index.mjs';
 const exec = promisify(execFile);
 const config = JSON.parse(await readFile(new URL('../upstreams.json', import.meta.url), 'utf8'));
 const data = resolve(process.env.AGY_STUDIO_DATA || process.env.PLUGIN_DATA ||
-  join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-studio'));
+  process.env.NOEMATIC_GLOBAL_DIR || join(process.env.NOEMATIC_HOME_DIR || homedir(), '.agents', 'global'));
 const refreshMs = config.refreshHours * 60 * 60 * 1000;
 const versionPattern = /^\d+\.\d+\.\d+$/;
 const commitPattern = /^[a-f0-9]{40}$/;
@@ -219,7 +219,7 @@ async function fastStatus(project, { queryCli = true } = {}) {
     roots.push({ scope: 'workspace', path: join(folder, '.agents') });
     if (!inRepo || samePath(folder, top) || dirname(folder) === folder) break;
   }
-  roots.push({ scope: 'global', path: join(process.env.GEMINI_HOME || join(homedir(), '.gemini'), 'config') });
+  roots.push({ scope: 'global', path: join(process.env.GEMINI_HOME || join(process.env.NOEMATIC_HOME_DIR || homedir(), '.gemini'), 'config') });
   let invalid;
   for (const { scope, path } of roots) {
     const direct = await findFastMcp(join(path, 'mcp_config.json'), plugin);
@@ -237,7 +237,7 @@ async function listNativePlugins(cwd) {
   const win = process.platform === 'win32';
   const program = win ? 'agy.exe' : 'agy';
   const standard = win && process.env.LOCALAPPDATA
-    ? join(process.env.LOCALAPPDATA, 'agy', 'bin', program) : join(homedir(), '.local', 'bin', program);
+    ? join(process.env.NOEMATIC_HOME_DIR ? join(process.env.NOEMATIC_HOME_DIR,'AppData','Local') : process.env.LOCALAPPDATA, 'agy', 'bin', program) : join(process.env.NOEMATIC_HOME_DIR || homedir(), '.local', 'bin', program);
   let status = 'not-found';
   for (const command of (existsSync(standard) ? [program, standard] : [program])) {
     try {

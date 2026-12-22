@@ -17,7 +17,9 @@ import { hasCodegraphIndex } from './codegraph-index.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
-const CONFIG_PATH = path.join(PLUGIN_ROOT, 'context-guard.config.json');
+import {loadGuardConfig,globalPath} from './runtime-config.mjs';
+import {resolveProjectStudioDir} from './contract.mjs';
+const CONFIG_PATH=path.join(globalPath(),'guard-config.json');
 const HOOKS_PATH = path.join(PLUGIN_ROOT, 'hooks.json');
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
 const BASELINE_TOKENS = 45000;
@@ -101,49 +103,7 @@ function writeJsonAtomic(filePath, data) {
   }
 }
 
-function loadConfig() {
-  const raw = readJsonSafe(CONFIG_PATH, null);
-  if (!raw || typeof raw !== 'object') return structuredClone(DEFAULT_CONFIG);
-  return {
-    schemaVersion: raw.schemaVersion ?? DEFAULT_CONFIG.schemaVersion,
-    contextBudget: {
-      ...DEFAULT_CONFIG.contextBudget,
-      ...(raw.contextBudget || {}),
-      presets: {
-        A: { ...DEFAULT_CONFIG.contextBudget.presets.A, ...(raw.contextBudget?.presets?.A || {}) },
-        B: { ...DEFAULT_CONFIG.contextBudget.presets.B, ...(raw.contextBudget?.presets?.B || {}) },
-        C: { ...DEFAULT_CONFIG.contextBudget.presets.C, ...(raw.contextBudget?.presets?.C || {}) },
-      },
-      custom: {
-        ...DEFAULT_CONFIG.contextBudget.custom,
-        ...(raw.contextBudget?.custom || {}),
-      },
-    },
-    imageGuard: {
-      ...DEFAULT_CONFIG.imageGuard,
-      ...(raw.imageGuard || {}),
-    },
-    handoff: {
-      ...DEFAULT_CONFIG.handoff,
-      ...(raw.handoff || {}),
-    },
-    autoAccelerate: {
-      ...DEFAULT_CONFIG.autoAccelerate,
-      ...(raw.autoAccelerate || {}),
-      ponytailTargetTypes: Array.isArray(raw.autoAccelerate?.ponytailTargetTypes)
-        ? raw.autoAccelerate.ponytailTargetTypes
-        : DEFAULT_CONFIG.autoAccelerate.ponytailTargetTypes,
-    },
-    contractGuard: {
-      ...DEFAULT_CONFIG.contractGuard,
-      ...(raw.contractGuard || {}),
-    },
-    shellGuard: {
-      ...DEFAULT_CONFIG.shellGuard,
-      ...(raw.shellGuard || {}),
-    },
-  };
-}
+function loadConfig() {return loadGuardConfig();}
 
 function resolveThresholds(cfg) {
   const cb = cfg.contextBudget;
@@ -176,30 +136,6 @@ function resolveThresholds(cfg) {
   };
 }
 
-function syncHooksEnabled(cfg) {
-  const hooks = readJsonSafe(HOOKS_PATH, null);
-  if (!hooks || typeof hooks !== 'object') return;
-  if (hooks['agy-studio-context-budget']) {
-    hooks['agy-studio-context-budget'].enabled = Boolean(cfg.contextBudget.enabled || cfg.imageGuard.enabled);
-  }
-  if (hooks['agy-studio-image-guard']) {
-    hooks['agy-studio-image-guard'].enabled = Boolean(cfg.imageGuard.enabled);
-  }
-  if (hooks['agy-studio-handoff']) {
-    hooks['agy-studio-handoff'].enabled = Boolean(cfg.handoff.enabled);
-  }
-  if (hooks['agy-studio-auto-accelerate']) {
-    hooks['agy-studio-auto-accelerate'].enabled = Boolean(cfg.autoAccelerate.enabled);
-  }
-  if (hooks['agy-studio-contract-guard']) {
-    hooks['agy-studio-contract-guard'].enabled = Boolean(cfg.contractGuard.enabled);
-  }
-  if (hooks['agy-studio-shell-guard']) {
-    hooks['agy-studio-shell-guard'].enabled = Boolean(cfg.shellGuard.enabled);
-  }
-  writeJsonAtomic(HOOKS_PATH, hooks);
-}
-
 function isImagePath(filePath) {
   if (!filePath || typeof filePath !== 'string') return false;
   return IMAGE_EXTS.has(path.extname(filePath).toLowerCase());
@@ -208,7 +144,7 @@ function isImagePath(filePath) {
 function resolveInboxDir(workspacePath, inboxRelativeDir) {
   if (!workspacePath) return null;
   if (path.isAbsolute(inboxRelativeDir)) return inboxRelativeDir;
-  return path.join(workspacePath, inboxRelativeDir);
+  return path.join(workspacePath, inboxRelativeDir.replace(/^\.agents\/(?:agy|noematic)-studio(?=\/)/,resolveProjectStudioDir(workspacePath).rel));
 }
 
 function normalizeEntry(relPath, isDir) {
@@ -231,14 +167,14 @@ async function ensureWorkspaceInbox(workspacePath, cfg) {
     if (ig.autoIgnoreInGitExclude) {
       const { ensureGitExcludeEntries } = await import('./handoff.mjs');
       const entries = [
-        !path.isAbsolute(ig.inboxRelativeDir) ? normalizeEntry(ig.inboxRelativeDir, true) : '',
+        !path.isAbsolute(ig.inboxRelativeDir) ? normalizeEntry(path.relative(workspacePath,inboxDir), true) : '',
         cfg.handoff?.autoIgnoreInGitExclude && !path.isAbsolute(cfg.handoff.relativePath)
-          ? normalizeEntry(cfg.handoff.relativePath, false)
+          ? normalizeEntry(cfg.handoff.relativePath.replace(/^\.agents\/(?:agy|noematic)-studio(?=\/)/,resolveProjectStudioDir(workspacePath).rel), false)
           : '',
         cfg.handoff?.autoIgnoreInGitExclude && !path.isAbsolute(cfg.handoff.historyRelativeDir)
-          ? normalizeEntry(cfg.handoff.historyRelativeDir, true)
+          ? normalizeEntry(cfg.handoff.historyRelativeDir.replace(/^\.agents\/(?:agy|noematic)-studio(?=\/)/,resolveProjectStudioDir(workspacePath).rel), true)
           : '',
-        '.agents/agy-studio/last-cli-brain.json',
+        resolveProjectStudioDir(workspacePath).rel+'/last-cli-brain.json',
         '.codegraph/',
       ].filter(Boolean);
       ensureGitExcludeEntries(workspacePath, entries);
@@ -472,7 +408,7 @@ function handlePreInvocation(payload, cfg) {
         ? '（已开启读后自动清理，子代理读取完成后会自动删除原图）'
         : '';
       userMarkdownNotices.push(
-        `> **🖼️ AGY-Studio 图片零驻留提醒**：检测到本轮在聊天框直接粘贴了图片。下次可将截图放入项目收件箱 \`${cfg.imageGuard.inboxRelativeDir}/\` 交 \`research\` 子代理读取${cleanupTip}；未初始化时可先运行 \`/agy-studio-init\`。本轮结束后可执行 \`/compact\`${handoffHint}。`,
+        `> **🖼️ AGY-Studio 图片收件箱提醒**：检测到本轮在聊天框直接粘贴了图片。下次可将截图放入项目收件箱 \`${cfg.imageGuard.inboxRelativeDir}/\` 交 \`research\` 子代理读取${cleanupTip}；未初始化时可先运行 \`/agy-studio-init\`。本轮结束后可执行 \`/compact\`${handoffHint}。`,
       );
     }
   }
@@ -874,7 +810,7 @@ async function runCli(args) {
           forbiddenWriteRoots: contract?.boundaries?.forbiddenWriteRoots || [],
           handoffExists: handoff.exists,
           handoffDrifted: handoff.drifted,
-          pitfallsExists: fs.existsSync(path.join(absProject, '.agents', 'agy-studio', 'PITFALLS.md')),
+          pitfallsExists: fs.existsSync(path.join(resolveProjectStudioDir(absProject).dir,'PITFALLS.md')),
           codegraphExists: hasCodegraphIndex(absProject),
         },
       };
@@ -885,7 +821,7 @@ async function runCli(args) {
 
   if (dirty) {
     writeJsonAtomic(CONFIG_PATH, cfg);
-    syncHooksEnabled(cfg);
+
   }
   printStatus(cfg);
 }

@@ -3,18 +3,21 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isMainSessionForInjection, loadProjectContract } from './contract.mjs';
+import { isMainSessionForInjection, loadProjectContract, resolveProjectStudioDir } from './contract.mjs';
 import { runStatus as inspectGlobalSyncStatus } from './sync-agents.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
+import {loadGuardConfig,globalPath,defaultPitfalls} from './runtime-config.mjs';
+import {buildPreferencesDigest} from './preferences.mjs';
+import {getAdvisorCacheStatus} from './model-advisor.mjs';
 const CONFIG_PATH = path.join(PLUGIN_ROOT, 'context-guard.config.json');
 
-export const STUDIO_REL_DIR = '.agents/agy-studio';
-export const DEFAULT_HANDOFF_REL = '.agents/agy-studio/handoff.md';
-export const DEFAULT_HISTORY_REL = '.agents/agy-studio/history';
-export const DEFAULT_IMAGES_REL = '.agents/agy-studio/images';
+export const STUDIO_REL_DIR = '.agents/noematic-studio';
+export const DEFAULT_HANDOFF_REL = '.agents/noematic-studio/handoff.md';
+export const DEFAULT_HISTORY_REL = '.agents/noematic-studio/history';
+export const DEFAULT_IMAGES_REL = '.agents/noematic-studio/images';
 const MAX_HISTORY_KEEP = 10;
 
 function readJsonSafe(filePath, fallback = null) {
@@ -26,15 +29,16 @@ function readJsonSafe(filePath, fallback = null) {
   }
 }
 
-export function loadHandoffSettings() {
-  const raw = readJsonSafe(CONFIG_PATH, {}) || {};
+export function loadHandoffSettings(projectRoot) {
+  const raw=loadGuardConfig();
+  const scoped=p=>projectRoot?p.replace(/^\.agents\/(?:agy|noematic)-studio(?=\/)/,resolveProjectStudioDir(projectRoot).rel):p;
   const h = raw.handoff || {};
   const ig = raw.imageGuard || {};
   return {
     enabled: h.enabled !== false,
-    relativePath: h.relativePath || DEFAULT_HANDOFF_REL,
-    historyRelativeDir: h.historyRelativeDir || DEFAULT_HISTORY_REL,
-    imagesRelativeDir: ig.inboxRelativeDir || DEFAULT_IMAGES_REL,
+    relativePath: scoped(h.relativePath || DEFAULT_HANDOFF_REL),
+    historyRelativeDir: scoped(h.historyRelativeDir || DEFAULT_HISTORY_REL),
+    imagesRelativeDir: scoped(ig.inboxRelativeDir || DEFAULT_IMAGES_REL),
     autoIgnoreInGitExclude: h.autoIgnoreInGitExclude !== false,
     sniffOnSessionStart: h.sniffOnSessionStart !== false,
     suggestOnHardOrInlineImage: h.suggestOnHardOrInlineImage !== false,
@@ -115,10 +119,10 @@ export function ensureGitExcludeEntries(projectRoot, entries) {
   }
 }
 
-export function ensureStudioLayout(projectRoot, settings = loadHandoffSettings()) {
+export function ensureStudioLayout(projectRoot, settings = loadHandoffSettings(projectRoot)) {
   const root = path.resolve(projectRoot);
   if (!fs.existsSync(root)) throw new Error(`项目目录不存在: ${root}`);
-  const studioDir = path.join(root, STUDIO_REL_DIR);
+  const studioDir = resolveProjectStudioDir(root).dir;
   const handoffPath = path.isAbsolute(settings.relativePath)
     ? settings.relativePath
     : path.join(root, settings.relativePath);
@@ -139,7 +143,7 @@ export function ensureStudioLayout(projectRoot, settings = loadHandoffSettings()
       normalizeGitEntry(settings.imagesRelativeDir, true),
       normalizeGitEntry(settings.relativePath, false),
       normalizeGitEntry(settings.historyRelativeDir, true),
-      '.agents/agy-studio/last-cli-brain.json',
+      resolveProjectStudioDir(root).rel+'/last-cli-brain.json',
       '.codegraph/',
     ].filter(Boolean);
     ensureGitExcludeEntries(root, entries);
@@ -192,7 +196,7 @@ export function inspectGitState(projectRoot) {
   };
 }
 
-export function inspectHandoff(projectRoot, settings = loadHandoffSettings(), { light = false } = {}) {
+export function inspectHandoff(projectRoot, settings = loadHandoffSettings(projectRoot), { light = false } = {}) {
   const root = path.resolve(projectRoot);
   const handoffPath = path.isAbsolute(settings.relativePath)
     ? settings.relativePath
@@ -237,7 +241,7 @@ function formatTimestamp(d = new Date()) {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${ms}`;
 }
 
-export function writeHandoffSnapshot(projectRoot, content, settings = loadHandoffSettings()) {
+export function writeHandoffSnapshot(projectRoot, content, settings = loadHandoffSettings(projectRoot)) {
   const layout = ensureStudioLayout(projectRoot, settings);
   let backupPath = null;
   if (fs.existsSync(layout.handoffPath)) {
@@ -326,7 +330,7 @@ function handleSessionStartHook() {
   const userMarkdownNotices = [];
   for (const root of rootsMap.values()) {
     try {
-      const info = inspectHandoff(root, settings, { light: true });
+      const info = inspectHandoff(root, loadHandoffSettings(root), { light: true });
       if (info.exists) {
         const m = info.meta || {};
         const title = sanitizeInline(m.project || path.basename(info.root), 80);
@@ -343,7 +347,7 @@ function handleSessionStartHook() {
         );
       }
 
-      // L3 contract sniff (auto-surface locked models/lanes or suggest init when .agents/agy-studio exists)
+      // L3 contract sniff (auto-surface locked models/lanes or suggest init when .agents/noematic-studio exists)
       const contract = loadProjectContract(root);
       if (contract) {
         const roleSummary = Object.entries(contract.roles || {})
@@ -369,7 +373,7 @@ function handleSessionStartHook() {
           `[AGY-Studio L3 项目契约生效] ${sanitizeInline(contract.project, 80)}（${contract.contractPath}）：${greenLabel}、受保护路径 ${protectedCnt} 条、禁写目录 ${forbidden} 个、允许 push=${Boolean(contract.git?.allowPush)}${roleSummary ? `、锁定角色(${roleSummary})` : ''}${reviewSummary}。`,
         );
       } else {
-        const studioDir = path.join(path.resolve(root), STUDIO_REL_DIR);
+        const studioDir = resolveProjectStudioDir(root).dir;
         if (fs.existsSync(studioDir)) {
           const imagesDirName = path.basename(settings.imagesRelativeDir || DEFAULT_IMAGES_REL).toLowerCase();
           const hasProjectArtifact = fs
@@ -377,7 +381,7 @@ function handleSessionStartHook() {
             .some((name) => name.toLowerCase() !== imagesDirName);
           if (hasProjectArtifact) {
             userMarkdownNotices.push(
-              `> **ℹ️ AGY-Studio L3 契约提示**：检测到 \`${sanitizeInline(path.basename(path.resolve(root)), 80)}\` 已接入 \`.agents/agy-studio/\`，但尚无 \`contract.json\`。开展工程改造前，可运行 \`/agy-studio-init\` 初始化项目机器契约（锁定角色模型、绿/黄道红线与禁写目录）。`,
+              `> **ℹ️ AGY-Studio L3 契约提示**：检测到 \`${sanitizeInline(path.basename(path.resolve(root)), 80)}\` 已接入 \`.agents/noematic-studio/\`，但尚无 \`contract.json\`。开展工程改造前，可运行 \`/agy-studio-init\` 初始化项目机器契约（锁定角色模型、绿/黄道红线与禁写目录）。`,
             );
           }
         }
@@ -402,6 +406,14 @@ function handleSessionStartHook() {
     // fail-open
   }
 
+  try {
+    const digest=buildPreferencesDigest();
+    if(digest)modelNotices.push('PREFERENCES.md\n'+digest);
+    const status=getAdvisorCacheStatus(loadGuardConfig().advisor);
+    modelNotices.push('Advisor TTL: '+(status.authority.stale?'authority stale':'authority fresh')+'; '+(status.quotas.stale?'quotas stale':'quotas fresh'));
+    const pitfalls=path.join(globalPath(),'GLOBAL_PITFALLS.md');
+    if(fs.existsSync(pitfalls))modelNotices.push(pitfalls+'\n'+defaultPitfalls());
+  }catch{}
   const injectSteps = [];
   if (userMarkdownNotices.length > 0) {
     injectSteps.push({
@@ -434,7 +446,7 @@ function runCli(args) {
     return;
   }
   const [cmd, projectRoot, ...rest] = args;
-  const settings = loadHandoffSettings();
+  const settings = loadHandoffSettings(projectRoot);
   if (cmd === 'init') {
     if (!projectRoot) throw new Error('用法: node scripts/handoff.mjs init "<项目目录>"');
     const layout = ensureStudioLayout(projectRoot, settings);

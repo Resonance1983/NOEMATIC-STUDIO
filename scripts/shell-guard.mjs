@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverContracts, loadGlobalPolicy, readJsonSafe } from './contract.mjs';
+import { discoverContracts, loadGlobalPolicy, readJsonSafe, GLOBAL_AGENTS_DIR } from './contract.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,13 +11,8 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..');
 const CONFIG_PATH = path.join(PLUGIN_ROOT, 'context-guard.config.json');
 
 function loadShellGuardSettings() {
-  let raw = null;
-  if (fs.existsSync(CONFIG_PATH)) {
-    raw = readJsonSafe(CONFIG_PATH, null);
-  } else {
-    raw = readJsonSafe(path.join(homedir(), '.gemini', 'config', 'plugins', 'agy-studio', 'context-guard.config.json'), null);
-  }
-  const sg = raw?.shellGuard || {};
+  const globalDir=GLOBAL_AGENTS_DIR;
+  const sg={...readJsonSafe(path.join(PLUGIN_ROOT,'defaults','guard-config.default.json'),{})?.shellGuard,...readJsonSafe(CONFIG_PATH,{})?.shellGuard,...readJsonSafe(path.join(globalDir,'guard-config.json'),{})?.shellGuard};
   return {
     enabled: sg.enabled !== false,
     blockCliStdinPipe: sg.blockCliStdinPipe !== false,

@@ -9,11 +9,12 @@ import { hasCodegraphIndex } from './codegraph-index.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
+import {loadGuardConfig,globalPath} from './runtime-config.mjs';
 const CONFIG_PATH = path.join(PLUGIN_ROOT, 'context-guard.config.json');
 const DATA_DIR = path.resolve(
   process.env.AGY_STUDIO_DATA ||
     process.env.PLUGIN_DATA ||
-    path.join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-studio'),
+    globalPath(),
 );
 const PONYTAIL_CACHE_PATH = path.join(DATA_DIR, 'ponytail.json');
 
@@ -24,6 +25,10 @@ const CODEGRAPH_MARKER = '[AGY-Studio CodeGraph]';
 const CONTRACT_MARKER = '[AGY-Studio Contract]';
 
 const ROLE_BY_TYPENAME = {
+  'noematic-studio-executor':'executor',
+  'noematic-studio-auditor':'auditor',
+  'noematic-studio-architect':'architect',
+  'noematic-studio-tester':'tester',
   'agy-studio-executor': 'executor',
   'agy-studio-auditor': 'auditor',
   'agy-studio-architect': 'architect',
@@ -57,7 +62,7 @@ function readJsonSafe(filePath, fallback = null) {
 }
 
 export function loadAutoAccelerateConfig() {
-  const raw = readJsonSafe(CONFIG_PATH, {}) || {};
+  const raw = loadGuardConfig();
   const aa = raw.autoAccelerate || {};
   return {
     ...DEFAULT_AUTO_ACCELERATE,
@@ -203,7 +208,7 @@ function prepareSubagent(args, payload, cfg) {
   const auditorSpec = primaryContract?.roles?.auditor;
   if (
     cfg.contractAutoInject !== false &&
-    normType === 'agy-studio-auditor' &&
+    ROLE_BY_TYPENAME[normType] === 'auditor' &&
     (auditorSpec?.mode === 'external_cli' || auditorSpec?.mode === 'mcp_cli') &&
     !hostPreaudit
   ) {

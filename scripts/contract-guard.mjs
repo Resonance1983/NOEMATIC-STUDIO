@@ -20,12 +20,14 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
+import {loadGuardConfig} from './runtime-config.mjs';
+import {resolveProjectStudioDir} from './contract.mjs';
 const CONFIG_PATH = path.join(PLUGIN_ROOT, 'context-guard.config.json');
 
 const STRAY_ROOT_FILES = new Set(['handoff.md', 'pitfalls.md']);
 
 function loadGuardSettings() {
-  const raw = readJsonSafe(CONFIG_PATH, {}) || {};
+  const raw = loadGuardConfig();
   const cg = raw.contractGuard || {};
   return {
     enabled: cg.enabled !== false,
@@ -140,6 +142,7 @@ function handlePreToolUse(payload) {
 
   const contracts = discoverContracts({ payload, extraPaths: nonArtifactTargets });
   const globalPolicy = loadGlobalPolicy();
+  if(!contracts.length&&!globalPolicy.forbiddenWriteRoots.length){emitJson({decision:'allow'});return;}
 
   // Remember active contract project when target falls inside one
   for (const tp of nonArtifactTargets) {
@@ -183,7 +186,7 @@ function handlePreToolUse(payload) {
     for (const tp of nonArtifactTargets) {
       const parent = path.dirname(tp);
       const baseLower = path.basename(tp).toLowerCase();
-      const parentStudio = path.join(parent, '.agents', 'agy-studio');
+      const parentStudio = resolveProjectStudioDir(parent).dir;
       if (STRAY_ROOT_FILES.has(baseLower) && fs.existsSync(parentStudio)) {
         emitJson({
           decision: 'deny',
@@ -195,7 +198,7 @@ function handlePreToolUse(payload) {
       if (/(?:^|\/)\.agy-images(?:\/|$)/i.test(normTp)) {
         emitJson({
           decision: 'deny',
-          reason: `[AGY-Studio 目录规范] 禁止使用旧目录 .agy-images/，请统一收拢至 .agents/agy-studio/images/。`,
+          reason: `[AGY-Studio 目录规范] 禁止使用旧目录 .agy-images/，请统一收拢至 .agents/noematic-studio/images/。`,
         });
         return;
       }

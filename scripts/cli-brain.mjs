@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadProjectContract, writeJsonAtomic } from './contract.mjs';
+import { loadProjectContract, writeJsonAtomic, resolveProjectStudioDir } from './contract.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -120,8 +120,8 @@ function resolveExecutable(name) {
       if (appxCodex) return { command: appxCodex, prefixArgs: [], resolvedFrom: appxCodex };
     }
     const npmLocations = [
-      path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'npm'),
-      path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'nodejs'),
+      path.join(process.env.APPDATA || path.join((process.env.NOEMATIC_HOME_DIR||os.homedir()), 'AppData', 'Roaming'), 'npm'),
+      path.join((process.env.NOEMATIC_HOME_DIR||os.homedir()), 'AppData', 'Local', 'Programs', 'nodejs'),
     ];
     const cmd = find(locations, ['.cmd', '.bat']) || find(npmLocations, ['.cmd']);
     if (cmd) {
@@ -296,7 +296,7 @@ function buildInvocation(opts, contract) {
 function writeReceipt(projectRoot, receipt) {
   if (!projectRoot) return;
   try {
-    const dir = path.join(path.resolve(projectRoot), '.agents', 'agy-studio');
+    const dir = resolveProjectStudioDir(projectRoot).dir;
     if (!fs.existsSync(dir)) return;
     writeJsonAtomic(path.join(dir, 'last-cli-brain.json'), receipt);
   } catch {

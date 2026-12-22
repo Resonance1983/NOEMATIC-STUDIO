@@ -11,7 +11,7 @@ export const STUDIO_DIR_REL = '.agents/noematic-studio';
 export const LEGACY_STUDIO_DIR_REL = '.agents/agy-studio';
 export const CONTRACT_REL_PATH = `${STUDIO_DIR_REL}/contract.json`;
 export const LEGACY_CONTRACT_REL_PATH = `${LEGACY_STUDIO_DIR_REL}/contract.json`;
-export const GLOBAL_AGENTS_DIR = path.join(homedir(), '.agents', 'global');
+export const GLOBAL_AGENTS_DIR = process.env.NOEMATIC_GLOBAL_DIR || (fs.existsSync(path.join(__dirname,'guard-policy.json')) ? __dirname : path.join(process.env.NOEMATIC_HOME_DIR || homedir(), '.agents', 'global'));
 export const GLOBAL_POLICY_PATH = path.join(GLOBAL_AGENTS_DIR, 'guard-policy.json');
 
 export function resolveProjectStudioDir(projectRoot) {

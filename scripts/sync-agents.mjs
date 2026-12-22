@@ -1,31 +1,17 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GLOBAL_AGENTS_DIR, GLOBAL_POLICY_PATH, readJsonSafe, writeJsonAtomic } from './contract.mjs';
+import { readJsonSafe, writeJsonAtomic } from './contract.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
-const START_MARKER = '<!-- AGY-GLOBAL-PITFALLS:START -->';
-const END_MARKER = '<!-- AGY-GLOBAL-PITFALLS:END -->';
-const GLOBAL_PITFALLS_PATH = path.join(GLOBAL_AGENTS_DIR, 'GLOBAL_PITFALLS.md');
-const LOCAL_BIN_DIR = path.join(homedir(), '.local', 'bin');
-
-const DEFAULT_GLOBAL_PITFALLS = `${START_MARKER}
-## 全局环境与 CLI 避坑铁律（跨项目 / 跨 Agent 同源）
-1. **严禁通过 PowerShell 管道向 \`claude\` / \`codex\` 传大文本**：Windows PowerShell 5.1 管道传 UTF-8 大文本会导致死锁或乱码；统一改用 \`cli-brain\` 包装器（OS 文件句柄直喂 stdin），无包装器时用 \`cmd.exe /c "chcp 65001 >nul && ... < file"\`。
-2. **严禁在无头 \`claude -p\` 中使用 \`--permission-mode plan\`**：会无限卡死等待交互权限；纯只读审计/探活必须走 \`cli-brain audit\` / \`cli-brain probe\`（内部强制 \`--tools "" --output-format text\`）。
-3. **外部 LLM CLI 统一经由 \`cli-brain\` 调用并先探活**：首次指定外部模型前用 \`cli-brain probe\` 检查进程与探针回执，再从提供方元数据核实实际路由。无法核实时标记为未核实，随后的 \`cli-brain audit\` / \`cli-brain exec\` 按项目契约校验请求模型。
-4. **审查与定向生成采用无工具直出**：已整理好代码差异与验收清单的审计或规划任务，优先喂入固定上下文并禁用文件检索工具，避免外部 CLI 无界多轮翻盘导致超时。
-5. **Windows PowerShell 5.1 语法**：禁用 \`&&\` / \`||\` 链式符（改用 \`;\` 并检查 \`$LASTEXITCODE\`）；禁止假定 POSIX 参数（\`head -n\`、\`rm -rf\`）。
-6. **高危 Git 操作必须显式授权**：未经用户明确同意，严禁执行 \`git push\`、\`git reset --hard\`、\`git clean -f\`、\`git checkout -- .\` 或强删分支。
-7. **长对话控费与图片零驻留**：上下文超过 ~150k Token 或会话残留内联贴图时及时建议 \`/compact\` 或生成交接包后新开纯文本会话，避免缓存击穿导致费用成倍暴涨。
-${END_MARKER}
-`;
-
+import {home,globalPath,defaultPitfalls} from './runtime-config.mjs';
+import {ensurePreferencesFile,buildPreferencesDigest,parsePreferences} from './preferences.mjs';
+const START_MARKER = '<!-- NOEMATIC-GLOBAL-PITFALLS:START -->';
+const END_MARKER = '<!-- NOEMATIC-GLOBAL-PITFALLS:END -->';
 const DEFAULT_GLOBAL_POLICY = {
   schemaVersion: 1,
   forbiddenWriteRoots: [],
@@ -34,31 +20,19 @@ const DEFAULT_GLOBAL_POLICY = {
 };
 
 function ensureManagedBlock(existingContent, blockContent) {
-  const cleanBlock = blockContent.trim();
-  const re = new RegExp(`${escapeRegex(START_MARKER)}[\\s\\S]*?${escapeRegex(END_MARKER)}`, 'm');
-  if (!existingContent || !existingContent.trim()) {
-    return `${cleanBlock}\n`;
-  }
-  if (re.test(existingContent)) {
-    return existingContent.replace(re, cleanBlock);
-  }
-  const sep = existingContent.endsWith('\n') ? '\n' : '\n\n';
-  return `${existingContent}${sep}${cleanBlock}\n`;
+  const type=blockContent.includes('NOEMATIC-GLOBAL-PREFERENCES:START')?'PREFERENCES':'PITFALLS';
+  const pattern=new RegExp('<!-- (?:NOEMATIC|AGY)-GLOBAL-'+type+':START -->[\\s\\S]*?<!-- (?:NOEMATIC|AGY)-GLOBAL-'+type+':END -->','g');
+  let seen=false;
+  const next=existingContent.replace(pattern,()=>{if(seen)return '';seen=true;return blockContent.trim();});
+  return seen?next:next+(next?(next.endsWith('\n')?'\n':'\n\n'):'')+blockContent.trim()+'\n';
 }
-
-function escapeRegex(str) {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function buildPitfallsBlock(file,platform){
+  const defaults=defaultPitfalls(platform);
+  const raw=fs.existsSync(file)?fs.readFileSync(file,'utf8'):'';
+  const allDefaults=defaultPitfalls('win32')+defaultPitfalls('linux');
+  const custom=raw.split(/\r?\n/).filter(line=>line.startsWith('- ')&&!allDefaults.includes(line)&&!/费用成倍暴涨|图片零驻留/.test(line));
+  return START_MARKER+'\n'+defaults+(custom.length?custom.join('\n')+'\n':'')+END_MARKER+'\n';
 }
-
-function extractManagedBlock(filePath) {
-  if (!fs.existsSync(filePath)) return DEFAULT_GLOBAL_PITFALLS.trim();
-  const raw = fs.readFileSync(filePath, 'utf8');
-  const re = new RegExp(`${escapeRegex(START_MARKER)}[\\s\\S]*?${escapeRegex(END_MARKER)}`, 'm');
-  const m = raw.match(re);
-  if (m) return m[0].trim();
-  return `${START_MARKER}\n${raw.trim()}\n${END_MARKER}`;
-}
-
 function syncMarkdownFile(targetPath, blockContent, dryRun) {
   const existed = fs.existsSync(targetPath);
   const prev = existed ? fs.readFileSync(targetPath, 'utf8') : '';
@@ -73,7 +47,9 @@ function syncMarkdownFile(targetPath, blockContent, dryRun) {
   return { path: targetPath, existed, changed };
 }
 
-function installGlobalRuntime(dryRun, refreshDefaultPitfalls = false) {
+function installGlobalRuntime(dryRun, refreshDefaultPitfalls, {globalDir,homeDir,platform}) {
+  const GLOBAL_AGENTS_DIR=globalDir, GLOBAL_POLICY_PATH=path.join(globalDir,'guard-policy.json'), GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md'), LOCAL_BIN_DIR=path.join(homeDir,'.local','bin');
+  const DEFAULT_GLOBAL_PITFALLS=buildPitfallsBlock(GLOBAL_PITFALLS_PATH,platform);
   const results = [];
   const scriptsToSync = ['contract.mjs', 'cli-brain.mjs', 'shell-guard.mjs'];
   if (!dryRun) {
@@ -92,16 +68,14 @@ function installGlobalRuntime(dryRun, refreshDefaultPitfalls = false) {
   }
 
   // Seed or refresh GLOBAL_PITFALLS.md
-  if (!fs.existsSync(GLOBAL_PITFALLS_PATH) || refreshDefaultPitfalls) {
+  {
     const prev = fs.existsSync(GLOBAL_PITFALLS_PATH) ? fs.readFileSync(GLOBAL_PITFALLS_PATH, 'utf8') : '';
-    const next = refreshDefaultPitfalls ? ensureManagedBlock(prev, DEFAULT_GLOBAL_PITFALLS) : DEFAULT_GLOBAL_PITFALLS;
+    const next = ensureManagedBlock(prev, DEFAULT_GLOBAL_PITFALLS);
     const changed = prev !== next;
     if (changed && !dryRun) {
       fs.writeFileSync(GLOBAL_PITFALLS_PATH, next, 'utf8');
     }
     results.push({ file: GLOBAL_PITFALLS_PATH, changed, seeded: !prev, refreshed: refreshDefaultPitfalls });
-  } else {
-    results.push({ file: GLOBAL_PITFALLS_PATH, changed: false, seeded: false });
   }
 
   // Seed guard-policy.json if missing
@@ -132,7 +106,7 @@ function installGlobalRuntime(dryRun, refreshDefaultPitfalls = false) {
     const changed = prev !== content;
     if (changed && !dryRun) {
       fs.writeFileSync(shimPath, content, 'utf8');
-      if (chmodExec && process.platform !== 'win32') {
+      if (chmodExec && platform !== 'win32') {
         try {
           fs.chmodSync(shimPath, 0o755);
         } catch {
@@ -146,8 +120,8 @@ function installGlobalRuntime(dryRun, refreshDefaultPitfalls = false) {
   return results;
 }
 
-function syncClaudeSettingsHook(dryRun) {
-  const claudeDir = path.join(homedir(), '.claude');
+function syncClaudeSettingsHook(dryRun, {globalDir:GLOBAL_AGENTS_DIR,homeDir}) {
+  const claudeDir = path.join(homeDir, '.claude');
   const settingsPath = path.join(claudeDir, 'settings.json');
   if (!fs.existsSync(claudeDir)) {
     return { path: settingsPath, skipped: true, reason: '~/.claude 不存在' };
@@ -220,15 +194,8 @@ function syncClaudeSettingsHook(dryRun) {
   return { path: settingsPath, changed, hookCommand: desiredCommand };
 }
 
-function getTargets(includeGemini = false) {
-  const home = homedir();
+function getTargets(includeGemini = false, home) {
   const targets = [
-    {
-      agent: 'antigravity (agy-studio rules)',
-      dir: path.join(PLUGIN_ROOT, 'rules'),
-      file: path.join(PLUGIN_ROOT, 'rules', 'AGENTS.md'),
-      always: true,
-    },
     {
       agent: 'claude-code',
       dir: path.join(home, '.claude'),
@@ -254,22 +221,27 @@ function getTargets(includeGemini = false) {
   return targets;
 }
 
-export function runSync({ dryRun = false, includeGemini = false, refreshDefaultPitfalls = false } = {}) {
-  const runtime = installGlobalRuntime(dryRun, refreshDefaultPitfalls);
-  const block = refreshDefaultPitfalls
-    ? DEFAULT_GLOBAL_PITFALLS.trim()
-    : extractManagedBlock(GLOBAL_PITFALLS_PATH);
+export function runSync({dryRun=false,includeGemini=false,refreshDefaultPitfalls=false,homeDir=home(),globalDir=globalPath(homeDir),platform=process.platform}={}) {
+  const GLOBAL_AGENTS_DIR=globalDir, GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md');
+  const options={globalDir,homeDir,platform};
+  if(!dryRun)ensurePreferencesFile(options);
+  const DEFAULT_GLOBAL_PITFALLS=buildPitfallsBlock(GLOBAL_PITFALLS_PATH,platform);
+  const digest=buildPreferencesDigest(options);
+  const preferenceBlock='<!-- NOEMATIC-GLOBAL-PREFERENCES:START -->\n'+digest+'\n<!-- NOEMATIC-GLOBAL-PREFERENCES:END -->';
+  const runtime = installGlobalRuntime(dryRun, refreshDefaultPitfalls,options);
+  const block = DEFAULT_GLOBAL_PITFALLS;
 
   const markdownSync = [];
-  for (const t of getTargets(includeGemini)) {
-    if (!t.always && !fs.existsSync(t.dir)) {
+  for (const t of getTargets(includeGemini,homeDir)) {
+    if (!t.always && !fs.existsSync(t.dir) && !(includeGemini && t.agent === 'gemini-cli')) {
       markdownSync.push({ agent: t.agent, path: t.file, skipped: true, reason: `${t.dir} 不存在` });
       continue;
     }
     markdownSync.push({ agent: t.agent, ...syncMarkdownFile(t.file, block, dryRun) });
+    if(digest||fs.existsSync(t.file)&&fs.readFileSync(t.file,'utf8').includes('NOEMATIC-GLOBAL-PREFERENCES:START'))syncMarkdownFile(t.file,preferenceBlock,dryRun);
   }
 
-  const claudeHook = syncClaudeSettingsHook(dryRun);
+  const claudeHook = syncClaudeSettingsHook(dryRun,options);
   return {
     ok: true,
     dryRun,
@@ -281,14 +253,16 @@ export function runSync({ dryRun = false, includeGemini = false, refreshDefaultP
   };
 }
 
-export function runStatus() {
-  const home = homedir();
+export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform=process.platform}={}) {
+  const homePath=homeDir,GLOBAL_AGENTS_DIR=globalDir,GLOBAL_POLICY_PATH=path.join(globalDir,'guard-policy.json'),GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md'),LOCAL_BIN_DIR=path.join(homeDir,'.local','bin');
+  const pref=path.join(globalDir,'PREFERENCES.md'),preferencesExists=fs.existsSync(pref);
+  const preferencesCount=preferencesExists?parsePreferences(fs.readFileSync(pref,'utf8')).categories.reduce((n,c)=>n+c.items.length,0):0;
   const blockExists = (p) => fs.existsSync(p) && fs.readFileSync(p, 'utf8').includes(START_MARKER);
-  const claudeDirExists = fs.existsSync(path.join(home, '.claude'));
-  const codexDirExists = fs.existsSync(path.join(home, '.codex'));
-  const claudeSettings = readJsonSafe(path.join(home, '.claude', 'settings.json'), null);
+  const claudeDirExists = fs.existsSync(path.join(homePath, '.claude'));
+  const codexDirExists = fs.existsSync(path.join(homePath, '.codex'));
+  const claudeSettings = readJsonSafe(path.join(homePath, '.claude', 'settings.json'), null);
   const claudeHookWired = Boolean(
-    claudeSettings?.hooks?.PreToolUse?.some((g) =>
+    Array.isArray(claudeSettings?.hooks?.PreToolUse) && claudeSettings.hooks.PreToolUse.some((g) =>
       g?.hooks?.some((h) => typeof h?.command === 'string' && h.command.includes('shell-guard.mjs')),
     ),
   );
@@ -305,19 +279,19 @@ export function runStatus() {
   const cliBrainShShim = fs.existsSync(path.join(LOCAL_BIN_DIR, 'cli-brain'));
   const globalPitfallsExists = fs.existsSync(GLOBAL_PITFALLS_PATH);
   const syncedRules = {
-    antigravityPlugin: blockExists(path.join(PLUGIN_ROOT, 'rules', 'AGENTS.md')),
-    claudeCode: blockExists(path.join(home, '.claude', 'CLAUDE.md')),
-    codexCli: blockExists(path.join(home, '.codex', 'AGENTS.md')),
-    geminiCli: blockExists(path.join(home, '.gemini', 'GEMINI.md')),
+    antigravityPlugin: fs.existsSync(path.join(PLUGIN_ROOT,'plugin.json')),
+    claudeCode: blockExists(path.join(homePath, '.claude', 'CLAUDE.md')),
+    codexCli: blockExists(path.join(homePath, '.codex', 'AGENTS.md')),
+    geminiCli: blockExists(path.join(homePath, '.gemini', 'GEMINI.md')),
   };
 
   const pendingReasons = [];
+  if (!preferencesExists) pendingReasons.push('PREFERENCES.md missing');
   if (!globalPitfallsExists) pendingReasons.push('未初始化 ~/.agents/global/GLOBAL_PITFALLS.md');
   if (!runtimeInSync) pendingReasons.push('~/.agents/global/ 脚本版本落后于插件');
-  if (process.platform === 'win32' ? !cliBrainCmdShim : !cliBrainShShim) {
+  if (platform === 'win32' ? !cliBrainCmdShim : !cliBrainShShim) {
     pendingReasons.push('~/.local/bin/cli-brain 快捷入口缺失');
   }
-  if (!syncedRules.antigravityPlugin) pendingReasons.push('插件 rules/AGENTS.md 未同步全局铁律块');
   if (claudeDirExists && (!syncedRules.claudeCode || !claudeHookWired)) {
     pendingReasons.push('检测到本机 Claude Code 尚未同步全局铁律或 PreToolUse Hook');
   }
@@ -327,7 +301,7 @@ export function runStatus() {
 
   return {
     globalDir: GLOBAL_AGENTS_DIR,
-    globalPitfallsExists,
+    globalPitfallsExists,preferencesExists,preferencesCount,advisorCacheExists:fs.existsSync(path.join(globalDir,'advisor-cache.json')),
     globalPolicyPath: GLOBAL_POLICY_PATH,
     runtimeInSync,
     cliBrainCmdShim,
@@ -340,13 +314,14 @@ export function runStatus() {
 }
 
 function appendGlobalPitfall(text) {
+  const GLOBAL_PITFALLS_PATH=path.join(globalPath(),'GLOBAL_PITFALLS.md');
   const cleanText = String(text || '').replace(/[\r\n]+/g, ' ').trim();
   if (!cleanText) throw new Error('请提供要沉淀的通用避坑条目文本');
   if (cleanText.includes(START_MARKER) || cleanText.includes(END_MARKER)) {
     throw new Error('避坑条目不能包含受管区块起止标记');
   }
   if (!fs.existsSync(GLOBAL_PITFALLS_PATH)) {
-    installGlobalRuntime(false);
+    runSync();
   }
   const raw = fs.readFileSync(GLOBAL_PITFALLS_PATH, 'utf8');
   const idx = raw.lastIndexOf(END_MARKER);
