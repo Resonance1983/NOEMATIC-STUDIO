@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {execFileSync} from 'node:child_process';
 import {home,direct} from './runtime-config.mjs';
 const now=()=>new Date().toISOString();
 
@@ -91,75 +90,10 @@ export function readCodexLocalQuota({homeDir=home(),sessionsDir=path.join(homeDi
   return null;
 }
 
-// Read Antigravity quota pools via the user's installed read-only context-viewer status script.
-export function readAntigravityLocalQuotas({
-  homeDir=home(),statusScript=path.join(homeDir,'.gemini','config','plugins','context-viewer','skills','context-viewer','scripts','status.mjs'),
-  nodeBin=process.execPath,timeoutMs=4000
-}={}) {
-  if(!statusScript||!fs.existsSync(statusScript)) return null;
-  let raw;
-  try {
-    raw=execFileSync(nodeBin,[statusScript,'--json'],{
-      encoding:'utf8',windowsHide:true,timeout:timeoutMs,stdio:['ignore','pipe','ignore']
-    });
-  } catch {return null;}
-  let parsed;
-  try {parsed=JSON.parse(raw);} catch {return null;}
-  const list=Array.isArray(parsed?.quotas)?parsed.quotas:[];
-  if(!list.length) return null;
-
-  const geminiPools=list.filter(q=>typeof q?.label==='string'&&/gemini|orchestrator/i.test(q.label));
-  const claudePools=list.filter(q=>typeof q?.label==='string'&&/claude/i.test(q.label));
-  const results=[];
-  const at=now();
-
-  if(geminiPools.length) {
-    const with5h=geminiPools.find(q=>Number.isFinite(q.fiveHourPercent))
-      ??geminiPools.find(q=>Number.isFinite(q.basePercent))
-      ??geminiPools.find(q=>Number.isFinite(q.remainingPercent));
-    const withWeek=geminiPools.find(q=>Number.isFinite(q.weeklyPercent));
-    const left5h=clampPct(with5h?.fiveHourPercent??with5h?.basePercent??with5h?.remainingPercent);
-    const leftWeek=clampPct(withWeek?.weeklyPercent);
-    const resetText=typeof with5h?.resetText==='string'?with5h.resetText:typeof withWeek?.resetText==='string'?withWeek.resetText:null;
-    results.push({
-      host:'antigravity',
-
-      label:'Gemini 配额池',
-      left5h,
-      reset5h:resetText,
-      leftWeek,
-      resetWeek:leftWeek!==null?'周额度窗口':null,
-
-      fetchedAt:at
-    });
-  }
-
-  if(claudePools.length) {
-    const c=claudePools[0];
-    const left5h=clampPct(c.fiveHourPercent??c.remainingPercent);
-    const leftWeek=clampPct(c.weeklyPercent);
-    const resetText=typeof c.resetText==='string'?c.resetText:null;
-    results.push({
-      host:'claude',
-
-      label:'Claude 配额池',
-      left5h,
-      reset5h:left5h!==null?'5h 窗口':null,
-      leftWeek,
-      resetWeek:resetText,
-
-      fetchedAt:at
-    });
-  }
-
-  return results.length?{antigravity:results.find(x=>x.host==='antigravity')||null,claude:results.find(x=>x.host==='claude')||null}:null;
-}
-
 export function probeLocalQuotas(options={}) {
-  let codex=null, pools=null;
+  let codex=null;
   try {codex=readCodexLocalQuota(options);} catch {}
-  try {pools=readAntigravityLocalQuotas(options);} catch {}
-  const hosts={codex,antigravity:pools?.antigravity||null,claude:pools?.claude||null};
+  const hosts={codex,antigravity:null,claude:null};
   return {fetchedAt:now(),hosts,available:Object.values(hosts).some(Boolean),warnings:Object.keys(hosts).filter(h=>!hosts[h]).map(h=>h+' 配额未探测')};
 }
 if(direct(import.meta.url))console.log(JSON.stringify(probeLocalQuotas(),null,2));

@@ -186,11 +186,8 @@ node ~/.gemini/config/plugins/noematic-studio/scripts/sync-agents.mjs sync
 
 - [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)（MIT）：可选的本地代码图谱索引与检索；
 - [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)（MIT）：按需缓存的最小完整改动提效规范参考；
-- [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)（MIT）：可选的高速批量搜索/编辑配合插件；
-- [Dong-Kevin/agy-context-viewer](https://github.com/Dong-Kevin/agy-context-viewer)：可选本机联动，仅当用户自行安装了该插件时只读探测 Antigravity 配额池（未安装时自动静默降级）。
+- [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)（MIT）：可选的高速批量搜索/编辑配合插件。
 
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源。
-
-> 历史归档：早期独立桌面端原型（`v4.13`）已完整封存于 Git 标签 `archive/desktop-v4.13` 与分支 `archive/desktop-v4`。

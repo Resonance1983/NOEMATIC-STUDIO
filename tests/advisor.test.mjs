@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {loadAuthorityMatrix} from '../scripts/authority.mjs';
 import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown,normalizeModelId} from '../scripts/model-advisor.mjs';
-import {readCodexLocalQuota,readAntigravityLocalQuotas} from '../scripts/quotas.mjs';
+import {readCodexLocalQuota} from '../scripts/quotas.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 const REPO_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -34,8 +34,6 @@ test('quota probes extract numeric fields only',t=>{
  const dir=temp(t);
  fs.writeFileSync(path.join(dir,'a.jsonl'),JSON.stringify({payload:{rate_limits:{primary:{used_percent:25,resets_at:1800000000},secondary:{used_percent:20},plan_type:'plus'},text:'private'}}));
  const q=readCodexLocalQuota({sessionsDir:dir});assert.equal(q.left5h,75);assert.equal(q.leftWeek,80);assert.equal(q.host,'codex');assert.ok(!JSON.stringify(q).includes('private'));
- const script=path.join(dir,'status.mjs');fs.writeFileSync(script,'console.log(JSON.stringify({quotas:[{label:"Gemini",fiveHourPercent:70},{label:"Claude",weeklyPercent:50}]}))');
- const pools=readAntigravityLocalQuotas({statusScript:script});assert.equal(pools.antigravity.left5h,70);assert.equal(pools.claude.leftWeek,50);
 });
 test('malformed cache falls back to seed and quota failure is nonblocking',async t=>{
  const globalDir=temp(t),nowMs=Date.parse('2026-12-22');
