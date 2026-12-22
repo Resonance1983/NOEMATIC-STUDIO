@@ -178,4 +178,19 @@ node ~/.gemini/config/plugins/noematic-studio/scripts/sync-agents.mjs sync
 **Q：我想开发/二次修改这个插件怎么跑测试？**
 在源码仓库根目录运行 `node --test tests/*.test.mjs` 即可完成全部确定性单元测试（无需联网、不碰真实配置目录）。
 
+---
+
+## 致谢与可选生态联动
+
+本插件本体零第三方 npm 依赖，**未内嵌任何外部插件源码**；部分可选能力在用户环境存在对应工具时通过松耦合外部调用联动：
+
+- [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)（MIT）：可选的本地代码图谱索引与检索；
+- [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)（MIT）：按需缓存的最小完整改动提效规范参考；
+- [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)（MIT）：可选的高速批量搜索/编辑配合插件；
+- [Dong-Kevin/agy-context-viewer](https://github.com/Dong-Kevin/agy-context-viewer)：可选本机联动，仅当用户自行安装了该插件时只读探测 Antigravity 配额池（未安装时自动静默降级）。
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
+
 > 历史归档：早期独立桌面端原型（`v4.13`）已完整封存于 Git 标签 `archive/desktop-v4.13` 与分支 `archive/desktop-v4`。

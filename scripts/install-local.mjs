@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {root,home,direct,arg} from './runtime-config.mjs';
-const allowed=['plugin.json','hooks.json','mcp_config.json','upstreams.json','README.md','assets','defaults','presets','rules','agents','skills','scripts','docs'];
+const allowed=['plugin.json','hooks.json','mcp_config.json','upstreams.json','README.md','LICENSE','assets','defaults','presets','rules','agents','skills','scripts','docs'];
 const exclude=/^(?:\.git|\.agents|tests|work|\.cache|s2-local-.*|studio-.*|v48-.*)$|\.bak/i;
 const forbidden=/^(?:\.env(?:\..*)?|PREFERENCES\.md|GLOBAL_PITFALLS\.md|advisor-cache\.json|guard-config\.json|guard-policy\.json|auth\.json|credentials.*|oauth.*|.*\.(?:pem|key|p12))$/i;
 function sleepSync(ms){try{Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);}catch{const end=Date.now()+ms;while(Date.now()<end){}}}
