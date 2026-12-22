@@ -1,9 +1,23 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {root,home,direct,arg} from './runtime-config.mjs';
 const allowed=['plugin.json','hooks.json','mcp_config.json','upstreams.json','README.md','assets','defaults','presets','rules','agents','skills','scripts','docs'];
 const exclude=/^(?:\.git|\.agents|tests|work|\.cache|s2-local-.*|studio-.*|v48-.*)$|\.bak/i;
 const forbidden=/^(?:\.env(?:\..*)?|PREFERENCES\.md|GLOBAL_PITFALLS\.md|advisor-cache\.json|guard-config\.json|guard-policy\.json|auth\.json|credentials.*|oauth.*|.*\.(?:pem|key|p12))$/i;
+function sleepSync(ms){try{Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);}catch{const end=Date.now()+ms;while(Date.now()<end){}}}
+function moveDirSafe(src,dest){
+  fs.mkdirSync(path.dirname(dest),{recursive:true});
+  for(let i=0;i<5;i++){
+    try{fs.renameSync(src,dest);return;}
+    catch(e){
+      if(e.code==='EXDEV'){fs.cpSync(src,dest,{recursive:true});return;}
+      if((e.code==='EPERM'||e.code==='EBUSY'||e.code==='EACCES')&&i<4){sleepSync(150*(i+1));continue;}
+      if(e.code==='EPERM'||e.code==='EBUSY'){fs.cpSync(src,dest,{recursive:true});return;}
+      throw e;
+    }
+  }
+}
 export function installLocal({target=path.join(home(),'.gemini','config','plugins','noematic-studio'),dryRun=false,force=false,noBackup=false,source=root}={}){
   target=path.resolve(target);source=path.resolve(source);
   const cmp=p=>process.platform==='win32'?p.toLowerCase():p;
@@ -26,15 +40,16 @@ export function installLocal({target=path.join(home(),'.gemini','config','plugin
   if(exists&&!force&&!dryRun)throw new Error('Target exists; use --force');
   const backup=exists&&!noBackup?target+'.bak-'+new Date().toISOString().replace(/[:.]/g,'-'):null;
   if(dryRun)return {target,backup,files,dryRun};
-  const stage=target+'.stage-'+crypto.randomUUID();
+  const stage=path.join(os.tmpdir(),'noematic-studio-stage-'+crypto.randomUUID());
   try{
     for(const rel of files){const dest=path.join(stage,rel);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(source,rel),dest);}
     if(exists){
-      const old=backup||target+'.old-'+crypto.randomUUID();
-      fs.renameSync(target,old);
-      try{fs.renameSync(stage,target);}catch(e){fs.renameSync(old,target);throw e;}
+      const old=backup||path.join(os.tmpdir(),'noematic-studio-old-'+crypto.randomUUID());
+      moveDirSafe(target,old);
+      if(fs.existsSync(target))fs.rmSync(target,{recursive:true,force:true});
+      try{moveDirSafe(stage,target);}catch(e){if(!fs.existsSync(target))moveDirSafe(old,target);throw e;}
       if(!backup)fs.rmSync(old,{recursive:true,force:true});
-    }else fs.renameSync(stage,target);
+    }else moveDirSafe(stage,target);
   }finally{fs.rmSync(stage,{recursive:true,force:true});}
   return {target,backup,files,dryRun};
 }
