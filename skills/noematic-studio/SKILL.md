@@ -16,7 +16,7 @@ description: 面向 Google Antigravity 的轻量多智能体工程协作流：�
    ```
    （需前端视觉角色加 `--frontend`，需独立测试角色加 `--tester`，需临时切换预算倾向加 `--budget <saver|balanced|quality>`，需强制跳过缓存重测加 `--refresh`。）
    - **权威模型评分**：默认每 **7 天**按需刷新一次，断网或无外部源时无缝沿用内置基线与缓存；
-   - **订阅制 & 按量计费制混合支持**：在 `~/.agents/global/guard-config.json` 中可按渠道区分 `subscription`（30 分钟 TTL 探测 5h/周余量，不碰对话原文）、`payg`（按量计费，跳过订阅探针并展示参考单价）与 `disabled`（未开通直接过滤），并支持 `budgetMode`（`saver` / `balanced` / `quality`）调节性价比权重；探测不可用时优雅降级，绝不阻塞规划；
+   - **订阅制、按量计费与多中转站统一支持**：在 `~/.agents/global/guard-config.json` 中可按渠道区分 `subscription`（30 分钟 TTL 探测 5h/周余量，不碰对话原文）、`payg`（按量计费展示参考单价）与 `disabled`（未开通过滤），并支持配置 1 个或多个中转站（`advisor.relays`，自动按倍率比价择优、官方低余量自动切中转站、输出中转站别名 ID）与 `budgetMode`（`saver` / `balanced` / `quality`）；若用户在契约或对话中直接指定展示名（如 `Gemini Carbon (High)`），顾问会自动规范映射至对应权威模型与配额池，绝不阻塞规划；
    - **独立审计硬规则**：自动回避让 Auditor 使用与 Executor 相同的模型，优先跨模型家族独立审查。
 3. **提交 L1/L2 预规划与开工确认表**：按 [规划与派发](references/planning.md) 列出目标、阶段切分、并行边界、验收标准、风险，以及由 `model-advisor` 生成的角色分工建议表（用户可任意改选模型）。**在用户明确批准前严格停在只读调研阶段**；获批后将锁定的角色、红线与 Git 策略写入项目 `contract.json` 并执行 `contract.mjs validate`。
 

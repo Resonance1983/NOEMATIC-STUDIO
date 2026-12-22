@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {loadAuthorityMatrix} from '../scripts/authority.mjs';
-import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown} from '../scripts/model-advisor.mjs';
+import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown,normalizeModelId} from '../scripts/model-advisor.mjs';
 import {readCodexLocalQuota,readAntigravityLocalQuotas} from '../scripts/quotas.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -98,5 +98,68 @@ test('PAYG channels skip subscription probe, filter disabled hosts, and honor bu
  assert.equal(saved.advisor.budgetMode,'saver');
  assert.equal(saved.advisor.channels.antigravity,'payg');
  assert.equal(saved.advisor.channels.claude,'disabled');
+});
+test('display-name alias mapping, multi-relay comparison, low-quota failover, and secret stripping',async t=>{
+ const globalDir=temp(t),projectRoot=temp(t),nowMs=Date.parse('2026-12-22');
+ const models=[
+  {id:'gemini-4-carbon',host:'antigravity',family:'google',costTier:'flagship',scores:{code:91}},
+  {id:'claude-sonnet-5-5',host:'claude',family:'anthropic',costTier:'balanced',scores:{code:90}},
+  {id:'gpt-6.2-sol',host:'codex',family:'openai',costTier:'balanced',scores:{code:94}},
+ ];
+ assert.equal(normalizeModelId('Gemini Carbon (High)',models),'gemini-4-carbon');
+ assert.equal(normalizeModelId('Claude Sonnet 5.5',models),'claude-sonnet-5-5');
+ assert.equal(normalizeModelId('GPT-6.2 Sol (High)',models),'gpt-6.2-sol');
+ assert.equal(normalizeModelId('corp/claude-sonnet-5.5',models,[{aliases:{'claude-sonnet-5-5':'corp/claude-sonnet-5.5'}}]),'claude-sonnet-5-5');
+
+ // Contract locks Antigravity display name "Gemini Carbon (High)" -> maps to gemini-4-carbon quota pool & blocks same-model auditor
+ fs.mkdirSync(path.join(projectRoot,'.agents','noematic-studio'),{recursive:true});
+ fs.writeFileSync(path.join(projectRoot,'.agents','noematic-studio','contract.json'),JSON.stringify({
+  schemaVersion:1,project:'Demo6Like',
+  roles:{executor:{mode:'subagent',model:'Gemini Carbon (High)'},auditor:{mode:'subagent',model:'gemini-4-carbon'}},
+ }));
+ const mappedPlan=await recommendPlan({
+  globalDir,projectRoot,nowMs,forceRefreshQuotas:true,
+  probeQuotasImpl:()=>({hosts:{antigravity:{left5h:98.7,leftWeek:58.4}},available:true,warnings:[]}),
+ });
+ assert.equal(mappedPlan.recommendations.executor.id,'Gemini Carbon (High)');
+ assert.equal(mappedPlan.recommendations.executor.canonicalId,'gemini-4-carbon');
+ assert.equal(mappedPlan.recommendations.executor.quotaLabel,'98.7/58.4%');
+ assert.equal(mappedPlan.recommendations.auditor,null);
+ assert.ok(mappedPlan.warnings.some(w=>w.includes('冲突')));
+
+ // Multi-relay: Relay B (0.4x) beats Relay A (1.4x) for the same model and surfaces alias ID
+ const multiRelayPlan=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'saver',
+  channels:{antigravity:'disabled',codex:'disabled',claude:'disabled',deepseek:'disabled'},
+  relays:[
+   {id:'corp-a',name:'公司网关A',enabled:true,allowModels:['claude-sonnet-5-5','gpt-6.2-sol'],multipliers:{default:1.4},aliases:{'claude-sonnet-5-5':'corpA/sonnet-5.5'}},
+   {id:'cheap-b',name:'特惠中转B',enabled:true,allowModels:['claude-sonnet-5-5','gpt-6.2-sol'],multipliers:{'claude-sonnet-5-5':0.4,'gpt-6.2-sol':0.5},aliases:{'gpt-6.2-sol':'b/gpt-6.2-sol'}},
+  ],
+  probeQuotasImpl:()=>{throw Error('should not probe when all official channels disabled');},
+ });
+ assert.equal(multiRelayPlan.recommendations.executor.relayId,'cheap-b');
+ assert.equal(multiRelayPlan.recommendations.executor.displayId,'b/gpt-6.2-sol');
+ assert.match(formatPlanMarkdown(multiRelayPlan),/中转:特惠中转B/);
+ assert.match(formatPlanMarkdown(multiRelayPlan),/b\/gpt-6\.2-sol/);
+
+ // Low official subscription quota (<10%) fails over cleanly to relay route
+ const failoverPlan=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'balanced',forceRefreshQuotas:true,
+  channels:{antigravity:'disabled',codex:'subscription',claude:'disabled',deepseek:'disabled'},
+  relays:[{id:'backup-gw',name:'备用中转',enabled:true,allowModels:['gpt-6.2-sol','gpt-6.3-astra'],multipliers:{default:1.0}}],
+  probeQuotasImpl:()=>({hosts:{codex:{left5h:4,leftWeek:10}},available:true,warnings:[]}),
+ });
+ assert.equal(failoverPlan.recommendations.executor.relayId,'backup-gw');
+
+ // CLI --upsert-relay persists clean config and strips any accidental secrets/URLs
+ const env={...process.env,NOEMATIC_GLOBAL_DIR:globalDir};
+ const relayJson=JSON.stringify({id:'corp-gw',name:'公司网关',allowModels:['claude-sonnet-5-5'],multipliers:{claude:0.5},aliases:{'claude-sonnet-5-5':'corp/sonnet'},apiKey:'sk-secret-must-strip',baseUrl:'https://internal.corp/v1'});
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--upsert-relay',relayJson],{env,encoding:'utf8'});
+ const guardRaw=fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8');
+ assert.doesNotMatch(guardRaw,/sk-secret-must-strip|internal\.corp/);
+ const savedRelays=JSON.parse(guardRaw).advisor.relays;
+ assert.equal(savedRelays.length,1);
+ assert.equal(savedRelays[0].id,'corp-gw');
+ assert.equal(savedRelays[0].multipliers.claude,0.5);
 });
 

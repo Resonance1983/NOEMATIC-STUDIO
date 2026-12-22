@@ -13,7 +13,8 @@
       "codex": "subscription",
       "claude": "subscription",
       "deepseek": "payg"
-    }
+    },
+    "relays": []
   },
   "preferences": {
     "enabled": true,

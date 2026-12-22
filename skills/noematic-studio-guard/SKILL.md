@@ -20,9 +20,12 @@ description: 配置和开关 Noematic Studio 的守卫策略、上下文水位�
    - 交接包与自动提效：`--toggle-handoff on|off`、`--toggle-accelerate on|off`、`--toggle-codegraph-auto on|off`、`--toggle-ponytail-auto on|off`、`--set-ponytail-mode compact|full`
    - 契约与 Shell 守卫：`--toggle-contract-guard on|off`、`--toggle-lane-guard on|off`、`--toggle-shell-guard on|off`
 
-3. **模型顾问计费模式、预算倾向与缓存刷新**：
-   - 分渠道设置计费模式：`node "<plugin_root>/scripts/context-guard.mjs" --set-channel <antigravity|codex|claude|deepseek>=<subscription|payg|disabled>`（`subscription` 走 5h/周额度探测，`payg` 走按量计费单价参考，跳过订阅探针，`disabled` 从推荐池过滤）
-   - 设置预算倾向：`node "<plugin_root>/scripts/context-guard.mjs" --set-budget <saver|balanced|quality>`（`saver` 省钱优先、轻/中任务抑制旗舰，`balanced` 均衡默认，`quality` 效果优先）
+3. **模型顾问计费模式、多中转站、预算倾向与缓存刷新**：
+   - 分渠道设置计费模式：`node "<plugin_root>/scripts/context-guard.mjs" --set-channel <antigravity|codex|claude|deepseek>=<subscription|payg|disabled>`
+   - 设置预算倾向：`node "<plugin_root>/scripts/context-guard.mjs" --set-budget <saver|balanced|quality>`
+   - **配置 1 个或多个中转站（公司网关 / 第三方 API 中转）**：当用户直接发来中转站价目表或模型列表时，由 Agent 提取非敏感结构 `{ id, name, allowModels?, multipliers?, aliases? }`（**严禁写入任何 API Key、Token 或内网 URL**；不给价目表时默认全模型 `1.0×` 保底），调用：
+     - 新增/更新：`node "<plugin_root>/scripts/context-guard.mjs" --upsert-relay '<json>'`（大 JSON 可用 `--upsert-relay-file "<tmp.json>"`）
+     - 查看/开关/删除：`--list-relays`、`--toggle-relay <id> on|off`、`--remove-relay <id>`
    - 手动刷新顾问缓存：`node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --refresh`（可加 `--budget saver|balanced|quality` 临时覆盖，或单独 `--refresh-quotas` / `--refresh-authority`）
 
 4. **跨 Agent 同步（Claude Code / Codex / Gemini CLI）**：

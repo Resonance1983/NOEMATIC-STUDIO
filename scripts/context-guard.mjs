@@ -798,6 +798,69 @@ async function runCli(args) {
       cfg.advisor = cfg.advisor || {};
       cfg.advisor.channels = { ...(cfg.advisor.channels || {}), [host]: mode };
       dirty = true;
+    } else if (a === '--upsert-relay' || a === '--upsert-relay-file') {
+      const src = args[++i];
+      if (!src) throw new Error(`${a} 需要传入中转站 JSON 或文件路径`);
+      const parsed = a === '--upsert-relay-file'
+        ? JSON.parse(fs.readFileSync(path.resolve(src), 'utf8').replace(/^\uFEFF/, ''))
+        : JSON.parse(src);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('中转站配置必须是 JSON 对象');
+      }
+      const id = String(parsed.id || parsed.name || '').trim();
+      if (!id) throw new Error('中转站必须提供 id 或 name');
+      const multipliers = {};
+      if (parsed.multipliers && typeof parsed.multipliers === 'object' && !Array.isArray(parsed.multipliers)) {
+        for (const [k, v] of Object.entries(parsed.multipliers)) {
+          const n = Number(v);
+          if (k && Number.isFinite(n) && n > 0) multipliers[String(k).trim().toLowerCase()] = Math.round(Math.max(0.05, Math.min(10, n)) * 1000) / 1000;
+        }
+      }
+      const aliases = {};
+      if (parsed.aliases && typeof parsed.aliases === 'object' && !Array.isArray(parsed.aliases)) {
+        for (const [k, v] of Object.entries(parsed.aliases)) {
+          const kk = String(k || '').trim();
+          const vv = String(v || '').trim();
+          if (kk && vv) aliases[kk] = vv;
+        }
+      }
+      // Security: intentionally strip any apiKey/token/baseUrl/url fields; never persist secrets in guard-config.json
+      const cleanRelay = {
+        id,
+        name: String(parsed.name || id).trim(),
+        enabled: parsed.enabled !== false,
+        allowModels: Array.isArray(parsed.allowModels) ? parsed.allowModels.map((x) => String(x || '').trim()).filter(Boolean) : [],
+        multipliers,
+        aliases,
+      };
+      cfg.advisor = cfg.advisor || {};
+      const list = Array.isArray(cfg.advisor.relays) ? [...cfg.advisor.relays] : [];
+      const idx = list.findIndex((r) => String(r?.id || '').toLowerCase() === id.toLowerCase());
+      if (idx >= 0) list[idx] = cleanRelay;
+      else list.push(cleanRelay);
+      cfg.advisor.relays = list;
+      dirty = true;
+    } else if (a === '--remove-relay') {
+      const id = String(args[++i] || '').trim().toLowerCase();
+      if (!id) throw new Error('--remove-relay 需要提供中转站 id');
+      cfg.advisor = cfg.advisor || {};
+      cfg.advisor.relays = (Array.isArray(cfg.advisor.relays) ? cfg.advisor.relays : []).filter(
+        (r) => String(r?.id || '').toLowerCase() !== id,
+      );
+      dirty = true;
+    } else if (a === '--toggle-relay') {
+      const id = String(args[++i] || '').trim().toLowerCase();
+      const v = String(args[++i] || '').trim().toLowerCase();
+      if (!id || !['on', 'off', 'true', 'false'].includes(v)) throw new Error('用法: --toggle-relay <id> on|off');
+      cfg.advisor = cfg.advisor || {};
+      const list = Array.isArray(cfg.advisor.relays) ? cfg.advisor.relays : [];
+      const target = list.find((r) => String(r?.id || '').toLowerCase() === id);
+      if (!target) throw new Error(`未找到中转站: ${id}`);
+      target.enabled = v === 'on' || v === 'true';
+      dirty = true;
+    } else if (a === '--list-relays') {
+      process.stdout.write(`${JSON.stringify(cfg.advisor?.relays || [], null, 2)}\n`);
+      return;
     } else if (a === '--toggle-auto-inbox') {
       throw new Error('收件箱改为显式创建，请使用 --init-inbox "<workspace>" 或 /noematic-studio-init');
     } else if (a === '--init-inbox') {
