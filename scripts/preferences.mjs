@@ -1,6 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {root,globalPath,atomicText,direct,arg} from './runtime-config.mjs';
+import {root,globalPath,loadGuardConfig,atomicText,direct,arg} from './runtime-config.mjs';
+const prefLimits=(options={})=>{
+  const p=loadGuardConfig(options.globalDir?{globalDir:options.globalDir}:{}).preferences||{};
+  return {
+    minCategories:Number.isInteger(p.minCategories)&&p.minCategories>=1?p.minCategories:3,
+    maxCategories:Number.isInteger(p.maxCategories)&&p.maxCategories>=1?p.maxCategories:5,
+    maxItemsPerCategory:Number.isInteger(p.maxItemsPerCategory)&&p.maxItemsPerCategory>=1?p.maxItemsPerCategory:5,
+  };
+};
 export function getPreferencesPath({filePath,globalDir=globalPath()}={}) {return filePath||path.join(globalDir,'PREFERENCES.md');}
 export function ensurePreferencesFile(options={}) {
   const file=getPreferencesPath(options);
@@ -32,25 +40,27 @@ export function validatePreferences({categories},{minCategories=3,maxCategories=
 const normalize=s=>String(s??'').trim().toLowerCase();
 function mutate(options,mode) {
   const {category,index,text}=options;
+  const limits=prefLimits(options);
   if(mode!=='remove'&&(!normalize(text)||/[\r\n]/.test(text)))return {ok:false,code:'INVALID_TEXT'};
   if(!normalize(category)||/[\r\n]/.test(category))return {ok:false,code:'INVALID_CATEGORY'};
   const filePath=ensurePreferencesFile(options);
   const parsed=parsePreferences(fs.readFileSync(filePath,'utf8'));
   let c=parsed.categories.find(x=>normalize(x.name)===normalize(category));
   if(mode==='add'&&!c){
-    if(parsed.categories.length>=5)return {ok:false,code:'MAX_CATEGORIES_REACHED',maxCategories:5,categories:parsed.categories.map(x=>x.name)};
+    if(parsed.categories.length>=limits.maxCategories)return {ok:false,code:'MAX_CATEGORIES_REACHED',maxCategories:limits.maxCategories,categories:parsed.categories.map(x=>x.name)};
     c={name:category.trim(),items:[]};parsed.categories.push(c);
   }
   if(!c)return {ok:false,code:'CATEGORY_NOT_FOUND'};
   const i=Number(index)-1;
   if(mode!=='add'&&(!Number.isInteger(i)||i<0||i>=c.items.length))return {ok:false,code:'INVALID_INDEX'};
   if(mode!=='remove'&&parsed.categories.some(other=>other.items.some((x,j)=>normalize(x)===normalize(text)&&(other!==c||mode==='add'||j!==i))))return {ok:false,code:'DUPLICATE'};
-  if(mode==='add'&&c.items.length>=5)return {ok:false,code:'CATEGORY_FULL',category:c.name,maxItems:5,existingItems:c.items};
+  if(mode==='add'&&c.items.length>=limits.maxItemsPerCategory)return {ok:false,code:'CATEGORY_FULL',category:c.name,maxItems:limits.maxItemsPerCategory,existingItems:c.items};
   if(mode==='add')c.items.push(text.trim());
   else if(mode==='replace')c.items[i]=text.trim();
   else c.items.splice(i,1);
-  const validation=validatePreferences(parsed);
-  if(!validation.valid)return {ok:false,code:'INVALID_SCHEMA',errors:validation.errors};
+  const validation=validatePreferences(parsed,limits);
+  // Allow remove to save even if user manually exceeded limits and is trimming back down.
+  if(mode!=='remove'&&!validation.valid)return {ok:false,code:'INVALID_SCHEMA',errors:validation.errors};
   atomicText(filePath,serializePreferences(parsed));
   return {ok:true,category:c.name,count:c.items.length,totalItems:validation.totalItems,filePath};
 }
@@ -68,7 +78,12 @@ export function buildPreferencesDigest({maxChars=1600,...options}={}) {
 if(direct(import.meta.url)){
   const options={filePath:arg('--file'),category:arg('--category'),index:arg('--index'),text:arg('--text')};
   const cmd=process.argv[2];
-  const handlers={init:()=>ensurePreferencesFile(options),list:()=>parsePreferences(fs.readFileSync(ensurePreferencesFile(options),'utf8')),validate:()=>validatePreferences(parsePreferences(fs.readFileSync(ensurePreferencesFile(options),'utf8'))),digest:()=>buildPreferencesDigest(options),add:()=>addPreference(options),replace:()=>replacePreference(options),remove:()=>removePreference(options)};
-  const result=handlers[cmd]?.();console.log(typeof result==='string'&&!process.argv.includes('--json')?result:JSON.stringify(result,null,2));
+  if(!cmd||cmd==='--help'||cmd==='-h'){
+    console.log('用法: node scripts/preferences.mjs <init|list|validate|digest|add|replace|remove> [--category "<分类>"] [--index <1-5>] [--text "<内容>"] [--file "<路径>"] [--json]');
+  }else{
+    const handlers={init:()=>ensurePreferencesFile(options),list:()=>parsePreferences(fs.readFileSync(ensurePreferencesFile(options),'utf8')),validate:()=>validatePreferences(parsePreferences(fs.readFileSync(ensurePreferencesFile(options),'utf8')),prefLimits(options)),digest:()=>buildPreferencesDigest(options),add:()=>addPreference(options),replace:()=>replacePreference(options),remove:()=>removePreference(options)};
+    if(!handlers[cmd]){console.error('未知命令: '+cmd);process.exitCode=1;}
+    else{const result=handlers[cmd]();console.log(typeof result==='string'&&!process.argv.includes('--json')?result:JSON.stringify(result,null,2));}
+  }
 }
 

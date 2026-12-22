@@ -203,7 +203,7 @@ function prepareSubagent(args, payload, cfg) {
   }
 
   const roleKey = ROLE_BY_TYPENAME[normType] || (/(?:audit|review)/i.test(typeName) ? 'auditor' : '');
-  const primaryContract = (discoverContracts({ payload })[0] || discoverContracts({ text: prompt })[0]) ?? null;
+  const primaryContract = (discoverContracts({ text: prompt })[0] || discoverContracts({ payload })[0]) ?? null;
 
   const hostPreaudit = /\[HOST-PREAUDIT-ONLY\]/i.test(prompt);
 

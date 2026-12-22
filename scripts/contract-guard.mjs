@@ -215,7 +215,7 @@ function handlePreToolUse(payload) {
     ? path.join(artifactDir, 'scratch', '.agy_studio_lane_state.json')
     : null;
   const convId = payload?.conversationId || 'default';
-  const userStep = getLatestUserStepIndex(payload?.transcriptPath);
+  const userStep = getLatestUserStepIndex(payload?.transcriptPath || payload?.transcript_path);
   const turnKey = `${convId}#u${userStep}`;
   const allState = statePath ? readJsonSafe(statePath, {}) || {} : {};
 

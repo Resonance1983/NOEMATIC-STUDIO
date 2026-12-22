@@ -92,20 +92,37 @@ node ~/.gemini/config/plugins/noematic-studio/scripts/context-guard.mjs --set-bu
 
 **懒得给价目表也有保底**：只填名称即可（不写 `allowModels` 默认覆盖全部权威模型，不写 `multipliers` 默认按 `1.0×` 官方价保底，不写 `aliases` 默认用标准模型名）。
 
-**支持同时配置多个中转站**：
-- 同一模型若多个中转站都提供，顾问会自动**按倍率比价择优**（并在推荐表直接标明走哪个中转站、倍率及中转站别名 ID）；
-- 如果你同时开了官方订阅 + 备用中转站，官方订阅余量充足时优先用已付费订阅，一旦官方订阅跌到低水位（`<10%`），会**自动切到备用中转站**。
+- **支持同时配置多个中转站**：
+  - 同一模型若多个中转站都提供，顾问会自动**按倍率比价择优**（并在推荐表直接标明走哪个中转站、倍率及中转站别名 ID）；
+  - 如果你同时开了官方订阅 + 备用中转站，官方订阅余量健康时优先用已付费订阅，一旦官方订阅跌到低水位（默认 `<20%`），会**自动切到备用中转站**。
 
-命令行示例（可多次执行添加多个中转站）：
+命令行示例（推荐使用 `--upsert-relay-file`，Windows PowerShell 5.1 / macOS / Linux 通用，避免 Shell 引号转义踩坑）：
 ```powershell
 # 如果全部走公司中转站，可先把未开通的官方渠道设为 disabled
 node ~/.gemini/config/plugins/noematic-studio/scripts/context-guard.mjs --set-channel antigravity=disabled --set-channel codex=disabled --set-channel claude=disabled
 
 # 添加中转站 1（公司内部网关）
-node ~/.gemini/config/plugins/noematic-studio/scripts/context-guard.mjs --upsert-relay '{"id":"corp","name":"公司网关","allowModels":["claude-sonnet-5-5","gpt-6.2-sol","deepseek-v4-pro"],"multipliers":{"claude":0.8,"default":1.0},"aliases":{"claude-sonnet-5-5":"corp/claude-sonnet-5.5"}}'
+@'
+{
+  "id": "corp",
+  "name": "公司网关",
+  "allowModels": ["claude-sonnet-5-5", "gpt-6.2-sol", "deepseek-v4-pro"],
+  "multipliers": { "claude": 0.8, "default": 1.0 },
+  "aliases": { "claude-sonnet-5-5": "corp/claude-sonnet-5.5" }
+}
+'@ | Set-Content -Encoding UTF8 relay-corp.json
+node ~/.gemini/config/plugins/noematic-studio/scripts/context-guard.mjs --upsert-relay-file relay-corp.json
 
 # 添加中转站 2（个人特惠备用中转，自动与网关 1 比价）
-node ~/.gemini/config/plugins/noematic-studio/scripts/context-guard.mjs --upsert-relay '{"id":"backup","name":"特惠中转","allowModels":["claude-sonnet-5-5","gpt-6.2-sol"],"multipliers":{"claude-sonnet-5-5":0.4,"gpt-6.2-sol":0.5}}'
+@'
+{
+  "id": "backup",
+  "name": "特惠中转",
+  "allowModels": ["claude-sonnet-5-5", "gpt-6.2-sol"],
+  "multipliers": { "claude-sonnet-5-5": 0.4, "gpt-6.2-sol": 0.5 }
+}
+'@ | Set-Content -Encoding UTF8 relay-backup.json
+node ~/.gemini/config/plugins/noematic-studio/scripts/context-guard.mjs --upsert-relay-file relay-backup.json
 
 # 查看 / 开关 / 删除中转站
 node ~/.gemini/config/plugins/noematic-studio/scripts/context-guard.mjs --list-relays
@@ -153,6 +170,10 @@ node ~/.gemini/config/plugins/noematic-studio/scripts/sync-agents.mjs sync
 
 **Q：项目契约里直接写了 `"Gemini Carbon (High)"` 这类展示名会识别失败吗？**
 不会。模型顾问会自动把常见展示名（如 `Gemini Carbon (High)`、`Claude Sonnet 5.5`、`GPT-6.2 Sol`）与中转站别名映射到对应权威模型，准确命中其额度池与跨模型独立审计防自审规则。
+
+**Q：如何打包分享给朋友，或自动发布到 GitHub Releases？**
+- **本地一键打包**：在源码仓库根目录运行 `node scripts/package-plugin.mjs`，自动经白名单与零密钥校验后在 `dist/` 生成纯净的 `noematic-studio-v<version>.zip` 与 `SHA256SUMS.txt`；
+- **GitHub 自动发包**：本仓内置 `.github/workflows/release.yml`——每次推送到 `main` 会自动跑通全部单元测试并更新置顶的 `latest` Release（`noematic-studio-latest.zip`）；推送版本标签（如 `v1.0.0`）时会自动创建永久冻结的正式 Release。
 
 **Q：我想开发/二次修改这个插件怎么跑测试？**
 在源码仓库根目录运行 `node --test tests/*.test.mjs` 即可完成全部确定性单元测试（无需联网、不碰真实配置目录）。

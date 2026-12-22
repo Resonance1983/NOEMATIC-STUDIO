@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  CONTRACT_REL_PATH, resolveProjectStudioDir,
+  resolveProjectStudioDir,
+  resolveContractPath,
   DEFAULT_CONTRACT,
   inspectProjectContract,
   readJsonSafe,
@@ -12,7 +13,6 @@ import {
   writeJsonAtomic,
 } from './contract.mjs';
 import {
-  STUDIO_REL_DIR,
   ensureStudioLayout,
   inspectGitState,
   loadHandoffSettings,
@@ -35,7 +35,7 @@ function printHelp() {
       '  --with-graph           同时调用 upstreams.mjs graph ensure 初始化/同步 CodeGraph 索引',
       '  --graph-dir "<子目录>"  指定 CodeGraph 索引目录（相对项目目录或绝对路径，适合大型仓库或 Monorepo 聚焦核心源码子目录）',
       '  --skip-prepare         跳过 upstreams.mjs prepare 上游依赖与缓存检查',
-      '  --skip-contract        跳过默认 .agents/agy-studio/contract.json 初始化',
+      '  --skip-contract        跳过默认 .agents/noematic-studio/contract.json 初始化',
       '  --no-global           Skip personal L1 bootstrap',
       '  --dry-run              仅只读预览初始化计划与现状，不创建目录或修改文件',
       '  --help, -h             显示帮助',
@@ -116,7 +116,7 @@ function main() {
   const handoffPath = resolveScopedPath(projectRoot, settings.relativePath);
   const historyDir = resolveScopedPath(projectRoot, settings.historyRelativeDir);
   const imagesDir = resolveScopedPath(projectRoot, settings.imagesRelativeDir);
-  const contractPath = path.join(studioDir,'contract.json');
+  const contractPath = resolveContractPath(projectRoot);
   const graphTarget = opts.graphDir ? path.resolve(projectRoot, opts.graphDir) : projectRoot;
   if (opts.graphDir && (!fs.existsSync(graphTarget) || !fs.statSync(graphTarget).isDirectory())) {
     throw new Error(`--graph-dir 指定目录不存在: ${graphTarget}`);

@@ -57,6 +57,8 @@ const sanitizeRelays=list=>{
   }
   return out;
 };
+const FAMILY_ALIASES={gemini:'google',gpt:'openai',claude:'anthropic',deepseek:'deepseek'};
+const GROUP_KEYS=new Set(['default','antigravity','codex','claude','deepseek','openai','anthropic','google','gemini','gpt']);
 const canonicalSlug=raw=>String(raw||'')
   .trim()
   .toLowerCase()
@@ -69,41 +71,43 @@ const stripVersionDigits=slug=>slug.replace(/-(?:\d+)(?=-|$)/g,'');
 export function normalizeModelId(input,models=[],relays=[]){
   const raw=String(input||'').trim();
   if(!raw)return null;
-  const exact=models.find(m=>m.id.toLowerCase()===raw.toLowerCase());
+  const low=raw.toLowerCase();
+  const exact=models.find(m=>m.id.toLowerCase()===low);
   if(exact)return exact.id;
   for(const relay of relays){
     for(const [stdId,aliasVal] of Object.entries(relay.aliases||{})){
-      if(aliasVal.toLowerCase()===raw.toLowerCase()){
+      if(aliasVal.toLowerCase()===low){
         const hit=models.find(m=>m.id.toLowerCase()===stdId.toLowerCase());
         if(hit)return hit.id;
       }
     }
   }
   const slug=canonicalSlug(raw);
-  if(!slug)return null;
-  for(const m of models){
-    if(canonicalSlug(m.id)===slug)return m.id;
-  }
+  if(!slug||GROUP_KEYS.has(slug))return null;
+  const slugHits=models.filter(m=>canonicalSlug(m.id)===slug);
+  if(slugHits.length===1)return slugHits[0].id;
   const bare=stripVersionDigits(slug);
-  for(const m of models){
-    const mBare=stripVersionDigits(canonicalSlug(m.id));
-    if(bare&&mBare&&bare===mBare)return m.id;
+  if(bare&&!GROUP_KEYS.has(bare)){
+    const bareHits=models.filter(m=>stripVersionDigits(canonicalSlug(m.id))===bare);
+    if(bareHits.length===1)return bareHits[0].id;
   }
-  const byPrefix=models.find(m=>{
-    const ms=canonicalSlug(m.id);
-    return slug.startsWith(ms+'-')||ms.startsWith(slug+'-');
-  });
-  return byPrefix?byPrefix.id:null;
+  const suffixHits=models.filter(m=>slug.startsWith(canonicalSlug(m.id)+'-'));
+  return suffixHits.length===1?suffixHits[0].id:null;
 }
 const resolveRelayMultiplier=(relay,model,models)=>{
   const map=relay.multipliers||{};
   if(Number.isFinite(map[model.id.toLowerCase()]))return map[model.id.toLowerCase()];
   for(const [k,v] of Object.entries(map)){
-    if(k==='default')continue;
+    if(GROUP_KEYS.has(k))continue;
     if(normalizeModelId(k,models,[relay])===model.id)return v;
   }
-  if(model.family&&Number.isFinite(map[String(model.family).toLowerCase()]))return map[String(model.family).toLowerCase()];
-  if(model.host&&Number.isFinite(map[String(model.host).toLowerCase()]))return map[String(model.host).toLowerCase()];
+  const fam=String(model.family||'').toLowerCase();
+  const host=String(model.host||'').toLowerCase();
+  if(fam&&Number.isFinite(map[fam]))return map[fam];
+  if(host&&Number.isFinite(map[host]))return map[host];
+  for(const [brand,targetFam] of Object.entries(FAMILY_ALIASES)){
+    if(targetFam===fam&&Number.isFinite(map[brand]))return map[brand];
+  }
   if(Number.isFinite(map.default))return map.default;
   return 1;
 };
@@ -115,10 +119,12 @@ const resolveRelayAlias=(relay,model,models)=>{
 };
 const relayAllowsModel=(relay,model,models)=>{
   if(!relay.allowModels||relay.allowModels.length===0)return true;
+  const fam=String(model.family||'').toLowerCase();
+  const host=String(model.host||'').toLowerCase();
   for(const entry of relay.allowModels){
     const low=entry.toLowerCase();
     if(low==='*'||low==='all')return true;
-    if(low===model.id.toLowerCase()||low===String(model.family||'').toLowerCase()||low===String(model.host||'').toLowerCase())return true;
+    if(low===model.id.toLowerCase()||low===fam||low===host||FAMILY_ALIASES[low]===fam)return true;
     if(normalizeModelId(entry,models,[relay])===model.id)return true;
   }
   return false;
@@ -195,6 +201,7 @@ export async function recommendPlan({task='standard',roles=['manager','architect
     let penalty=0;
     let tierPenalty=0;
     let priceAdj=0;
+    let quotaKnown=false;
     let quotaLabel='';
     if(route.type==='relay'){
       const mult=route.multiplier;
@@ -219,14 +226,15 @@ export async function recommendPlan({task='standard',roles=['manager','architect
     }else{
       const quota=quotas?.hosts?.[m.host];
       const values=[quota?.left5h,quota?.leftWeek].filter(Number.isFinite);
-      const minLeft=values.length?Math.min(...values):Infinity;
+      quotaKnown=values.length>0;
+      const minLeft=quotaKnown?Math.min(...values):Infinity;
       penalty=minLeft<10?18:minLeft<lowQuotaWarnPercent?10:0;
-      if(values.length&&penalty===0)priceAdj=1.5; // Healthy subscription beats equal-price extra PAYG/relay
+      if(quotaKnown&&penalty===0)priceAdj=1.5;
       if(activeBudget==='saver'){
         if(m.costTier==='flagship')tierPenalty=task==='light'?10:task==='standard'?6:0;
         else if(m.costTier==='balanced'&&task==='light')tierPenalty=2;
       }
-      quotaLabel=values.length?values.join('/')+'%'+(penalty?'（额度偏低）':''):'订阅未探测（按权威+性价比）';
+      quotaLabel=quotaKnown?values.join('/')+'%'+(penalty?'（额度偏低）':''):'订阅未探测（按权威+性价比）';
     }
     const execFamily=executor?.family||null;
     const crossFamilyBonus=role==='auditor'&&execFamily&&m.family!==execFamily?3:0;
@@ -241,6 +249,7 @@ export async function recommendPlan({task='standard',roles=['manager','architect
       multiplier:route.multiplier??null,
       role,
       billingMode:route.type,
+      quotaKnown,
       score,
       roleScore,
       penalty,
@@ -276,7 +285,12 @@ export async function recommendPlan({task='standard',roles=['manager','architect
         });
       }
       if(!routes.length)return null;
-      const scored=routes.map(r=>scoreRouteForModel(m,role,r)).sort((a,b)=>b.score-a.score||(a.billingMode==='subscription'?-1:b.billingMode==='subscription'?1:0)||(a.multiplier??99)-(b.multiplier??99)||String(a.relayId||'').localeCompare(String(b.relayId||'')));
+      const isHealthySub=r=>r.billingMode==='subscription'&&r.quotaKnown&&r.penalty===0;
+      const scored=routes.map(r=>scoreRouteForModel(m,role,r)).sort((a,b)=>{
+        const ah=isHealthySub(a),bh=isHealthySub(b);
+        if(ah!==bh)return ah?-1:1;
+        return b.score-a.score||(a.billingMode==='subscription'?-1:b.billingMode==='subscription'?1:0)||(a.multiplier??99)-(b.multiplier??99)||String(a.relayId||'').localeCompare(String(b.relayId||''));
+      });
       return scored[0];
     };
     const candidates=data.models
@@ -298,7 +312,8 @@ export async function recommendPlan({task='standard',roles=['manager','architect
         }
         const lockBilling=hit?.billingMode||activeChannels[hostKey]||'payg';
         let fallbackLabel='订阅未探测（按权威+性价比）';
-        if(lockBilling==='payg')fallbackLabel=known?.costHint?'按量计费 · '+known.costHint:'按量计费';
+        if(lockBilling==='disabled')fallbackLabel='渠道已禁用（契约保留）';
+        else if(lockBilling==='payg')fallbackLabel=known?.costHint?'按量计费 · '+known.costHint:'按量计费';
         else if(lockBilling==='subscription'){
           const quota=quotas?.hosts?.[hostKey];
           const values=[quota?.left5h,quota?.leftWeek].filter(Number.isFinite);
@@ -334,7 +349,15 @@ export function formatPlanMarkdown(result) {
 }
 if(direct(import.meta.url)){
   const has=x=>process.argv.includes(x);
-  const result=process.argv[2]==='status'?getAdvisorCacheStatus(loadGuardConfig().advisor):await recommendPlan({task:arg('--task'),budgetMode:arg('--budget'),projectRoot:arg('--project'),includeFrontend:has('--frontend'),includeTester:has('--tester'),forceRefresh:has('--refresh'),forceRefreshAuthority:has('--refresh-authority'),forceRefreshQuotas:has('--refresh-quotas')});
-  console.log(has('--json')||process.argv[2]==='status'?JSON.stringify(result,null,2):formatPlanMarkdown(result));
+  const sub=process.argv[2];
+  if(!sub||sub==='--help'||sub==='-h'){
+    console.log('用法: node scripts/model-advisor.mjs <recommend|status> [--task light|standard|heavy] [--budget saver|balanced|quality] [--project "<dir>"] [--frontend] [--tester] [--refresh] [--json]');
+  }else if(sub!=='status'&&sub!=='recommend'){
+    console.error('未知子命令: '+sub+'（支持 recommend | status）');
+    process.exitCode=1;
+  }else{
+    const result=sub==='status'?getAdvisorCacheStatus(loadGuardConfig().advisor):await recommendPlan({task:arg('--task'),budgetMode:arg('--budget'),projectRoot:arg('--project'),includeFrontend:has('--frontend'),includeTester:has('--tester'),forceRefresh:has('--refresh'),forceRefreshAuthority:has('--refresh-authority'),forceRefreshQuotas:has('--refresh-quotas')});
+    console.log(has('--json')||sub==='status'?JSON.stringify(result,null,2):formatPlanMarkdown(result));
+  }
 }
 

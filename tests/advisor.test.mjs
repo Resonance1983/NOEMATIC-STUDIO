@@ -162,4 +162,80 @@ test('display-name alias mapping, multi-relay comparison, low-quota failover, an
  assert.equal(savedRelays[0].id,'corp-gw');
  assert.equal(savedRelays[0].multipliers.claude,0.5);
 });
+test('Round 1 audit P1 regressions: group key multiplier isolation, healthy subscription precedence, combined context-guard flags, unknown flag rejection, disabled lock label',async t=>{
+ const globalDir=temp(t),projectRoot=temp(t),nowMs=Date.parse('2026-12-22');
+ const models=[
+  {id:'claude-opus-5-5',host:'claude',family:'anthropic',costTier:'flagship',scores:{code:92}},
+  {id:'claude-sonnet-5-5',host:'claude',family:'anthropic',costTier:'balanced',scores:{code:90}},
+  {id:'gemini-4-neon',host:'antigravity',family:'google',costTier:'flagship',scores:{code:89}},
+  {id:'gemini-4-carbon',host:'antigravity',family:'google',costTier:'flagship',scores:{code:91}},
+ ];
+ // P1-1: group/brand keys ("claude", "gemini") must NOT match a single model via startsWith
+ assert.equal(normalizeModelId('claude',models),null);
+ assert.equal(normalizeModelId('gemini',models),null);
+ assert.equal(normalizeModelId('claude-opus-5-5-20261201',models),'claude-opus-5-5');
+ // P1-1: model-specific multiplier (2.0) must override channel/family key ("claude": 0.5) regardless of key order
+ const claudeMultPlan=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'balanced',
+  channels:{antigravity:'disabled',codex:'disabled',claude:'disabled',deepseek:'disabled'},
+  relays:[{
+   id:'corp-claude',name:'混合倍率',enabled:true,
+   allowModels:['claude'],
+   multipliers:{claude:0.5,'Claude Opus 5.5':2.0},
+  }],
+  probeQuotasImpl:()=>{throw Error('unexpected probe');},
+ });
+ assert.equal(claudeMultPlan.recommendations.executor.id,'claude-sonnet-5-5');
+ assert.equal(claudeMultPlan.recommendations.executor.multiplier,0.5);
+ // P1-1: "gemini" brand token allows ALL gemini models (not just first gemini-4-neon) and applies 0.4x
+ const geminiMultPlan=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'saver',
+  channels:{antigravity:'disabled',codex:'disabled',claude:'disabled',deepseek:'disabled'},
+  relays:[{
+   id:'corp-gemini',name:'Gemini中转',enabled:true,
+   allowModels:['gemini'],
+   multipliers:{gemini:0.4},
+  }],
+  probeQuotasImpl:()=>{throw Error('unexpected probe');},
+ });
+ assert.equal(geminiMultPlan.recommendations.executor.id,'gemini-helium');
+ assert.equal(geminiMultPlan.recommendations.executor.multiplier,0.4);
+
+ // P1-2: healthy official subscription (90/90%) must beat discounted backup relay (0.4x) for the same model
+ const healthySubPlan=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'saver',forceRefreshQuotas:true,
+  channels:{antigravity:'disabled',codex:'subscription',claude:'disabled',deepseek:'disabled'},
+  relays:[{id:'cheap-gw',name:'特惠中转',enabled:true,allowModels:['gpt-6.2-sol','gpt-6.3-astra'],multipliers:{default:0.4}}],
+  probeQuotasImpl:()=>({hosts:{codex:{left5h:90,leftWeek:90}},available:true,warnings:[]}),
+ });
+ assert.equal(healthySubPlan.recommendations.executor.billingMode,'subscription');
+ assert.equal(healthySubPlan.recommendations.executor.relayId,null);
+
+ // P2-1: disabled channel locked model shows explicit disabled label
+ fs.mkdirSync(path.join(projectRoot,'.agents','noematic-studio'),{recursive:true});
+ fs.writeFileSync(path.join(projectRoot,'.agents','noematic-studio','contract.json'),JSON.stringify({
+  schemaVersion:1,project:'DisabledLock',roles:{executor:{mode:'external_cli',cli:'claude',model:'claude-sonnet-5-5'}},
+ }));
+ const disPlan=await recommendPlan({
+  globalDir,projectRoot,nowMs,
+  channels:{antigravity:'payg',codex:'payg',claude:'disabled',deepseek:'payg'},
+  probeQuotasImpl:()=>{throw Error('unexpected probe');},
+ });
+ assert.equal(disPlan.recommendations.executor.quotaLabel,'渠道已禁用（契约保留）');
+
+ // P1-4: combined write + query flags persist to disk AND unknown flag exits non-zero
+ const env={...process.env,NOEMATIC_GLOBAL_DIR:globalDir};
+ const relayFile=path.join(globalDir,'relay.json');
+ fs.writeFileSync(relayFile,JSON.stringify({id:'r1',name:'网关1',multipliers:{default:0.8}}));
+ const listOut=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--upsert-relay-file',relayFile,'--set-budget','saver','--list-relays'],{env,encoding:'utf8'}));
+ assert.equal(listOut.length,1);
+ const persisted=JSON.parse(fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8'));
+ assert.equal(persisted.advisor.budgetMode,'saver');
+ assert.equal(persisted.advisor.relays[0].id,'r1');
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--toggle-relay','r1','off','--status'],{env,encoding:'utf8'});
+ assert.equal(JSON.parse(fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8')).advisor.relays[0].enabled,false);
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--remove-relay','r1','--status'],{env,encoding:'utf8'});
+ assert.equal(JSON.parse(fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8')).advisor.relays.length,0);
+ assert.throws(()=>execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--unknown-flag-xyz'],{env,stdio:'pipe'}));
+});
 

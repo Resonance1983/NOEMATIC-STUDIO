@@ -425,7 +425,7 @@ function handlePreInvocation(payload, cfg) {
       const previewList = newItems.slice(0, 5).map((item) => item.path).join(', ');
       const suffix = newItems.length > 5 ? ` 等共 ${newItems.length} 张` : '';
       modelNotices.push(
-        `[AGY-Studio 图片收件箱] 检测到 ${cfg.imageGuard.inboxRelativeDir}/ 中新增 ${newItems.length} 张待识别图片：${previewList}${suffix}。若本轮需要看图，禁止主会话直接 read_file 读图，请派一个轻量 research Subagent 读取并返回纯文字结论；${cleanupNote}`,
+        `[Noematic Studio 图片收件箱] 检测到 ${cfg.imageGuard.inboxRelativeDir}/ 中新增 ${newItems.length} 张待识别图片：${previewList}${suffix}。若本轮需要看图，禁止主会话直接 read_file 读图，请派一个轻量 research Subagent 读取并返回纯文字结论；${cleanupNote}`,
       );
     }
   }
@@ -686,11 +686,12 @@ async function runCli(args) {
   const cfg = loadConfig();
 
   let dirty = false;
+  let action = 'status';
+  let actionArg = '';
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--status') {
-      printStatus(cfg);
-      return;
+      action = 'status';
     } else if (a === '--set-preset') {
       const p = String(args[++i] || '').toUpperCase();
       if (!['A', 'B', 'C'].includes(p)) throw new Error(`未知档位 ${p}，可选 A / B / C`);
@@ -859,61 +860,72 @@ async function runCli(args) {
       target.enabled = v === 'on' || v === 'true';
       dirty = true;
     } else if (a === '--list-relays') {
-      process.stdout.write(`${JSON.stringify(cfg.advisor?.relays || [], null, 2)}\n`);
-      return;
+      action = 'list-relays';
     } else if (a === '--toggle-auto-inbox') {
       throw new Error('收件箱改为显式创建，请使用 --init-inbox "<workspace>" 或 /noematic-studio-init');
     } else if (a === '--init-inbox') {
-      const ws = args[++i];
-      const created = await ensureWorkspaceInbox(ws, cfg);
-      process.stdout.write(`${JSON.stringify({ inboxDir: created, ok: Boolean(created) })}\n`);
-      return;
+      action = 'init-inbox';
+      actionArg = args[++i] || '';
     } else if (a === '--doctor') {
-      const projectDir = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : process.cwd();
-      const absProject = path.resolve(projectDir);
-      const hooks = readJsonSafe(HOOKS_PATH, {}) || {};
-      const [{ runStatus: inspectGlobalSyncStatus }, { inspectHandoff }] = await Promise.all([
-        import('./sync-agents.mjs'),
-        import('./handoff.mjs'),
-      ]);
-      const l1 = inspectGlobalSyncStatus();
-      const contractStatus = inspectProjectContract(absProject);
-      const contract = contractStatus.contract;
-      const handoff = inspectHandoff(absProject);
-      const report = {
-        pluginVersion: readJsonSafe(path.join(PLUGIN_ROOT, 'plugin.json'), {})?.version || 'unknown',
-        projectDir: absProject,
-        L1_globalCrossAgent: l1,
-        L2_pluginGuards: {
-          hooksEnabled: Object.fromEntries(Object.entries(hooks).map(([k, v]) => [k, v?.enabled !== false])),
-          contextBudgetPreset: resolveThresholds(cfg).presetName,
-          imageGuardEnabled: cfg.imageGuard.enabled,
-          autoAccelerateEnabled: cfg.autoAccelerate.enabled,
-          contractAutoInject: cfg.autoAccelerate.contractAutoInject,
-          contractGuard: cfg.contractGuard,
-          shellGuard: cfg.shellGuard,
-          advisor: cfg.advisor,
-        },
-        L3_projectArtifacts: {
-          contractExists: contractStatus.exists,
-          contractValid: contractStatus.valid,
-          contractErrors: contractStatus.errors,
-          lockedRoles: contract?.roles || {},
-          forbiddenWriteRoots: contract?.boundaries?.forbiddenWriteRoots || [],
-          handoffExists: handoff.exists,
-          handoffDrifted: handoff.drifted,
-          pitfallsExists: fs.existsSync(path.join(resolveProjectStudioDir(absProject).dir,'PITFALLS.md')),
-          codegraphExists: hasCodegraphIndex(absProject),
-        },
-      };
-      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-      return;
+      action = 'doctor';
+      actionArg = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : process.cwd();
+    } else {
+      throw new Error(`未知参数: ${a}`);
     }
   }
 
   if (dirty) {
     writeJsonAtomic(CONFIG_PATH, cfg);
+  }
 
+  if (action === 'list-relays') {
+    process.stdout.write(`${JSON.stringify(cfg.advisor?.relays || [], null, 2)}\n`);
+    return;
+  }
+  if (action === 'init-inbox') {
+    const created = await ensureWorkspaceInbox(actionArg, cfg);
+    process.stdout.write(`${JSON.stringify({ inboxDir: created, ok: Boolean(created) })}\n`);
+    return;
+  }
+  if (action === 'doctor') {
+    const absProject = path.resolve(actionArg || process.cwd());
+    const hooks = readJsonSafe(HOOKS_PATH, {}) || {};
+    const [{ runStatus: inspectGlobalSyncStatus }, { inspectHandoff }] = await Promise.all([
+      import('./sync-agents.mjs'),
+      import('./handoff.mjs'),
+    ]);
+    const l1 = inspectGlobalSyncStatus();
+    const contractStatus = inspectProjectContract(absProject);
+    const contract = contractStatus.contract;
+    const handoff = inspectHandoff(absProject);
+    const report = {
+      pluginVersion: readJsonSafe(path.join(PLUGIN_ROOT, 'plugin.json'), {})?.version || 'unknown',
+      projectDir: absProject,
+      L1_globalCrossAgent: l1,
+      L2_pluginGuards: {
+        hooksEnabled: Object.fromEntries(Object.entries(hooks).map(([k, v]) => [k, v?.enabled !== false])),
+        contextBudgetPreset: resolveThresholds(cfg).presetName,
+        imageGuardEnabled: cfg.imageGuard.enabled,
+        autoAccelerateEnabled: cfg.autoAccelerate.enabled,
+        contractAutoInject: cfg.autoAccelerate.contractAutoInject,
+        contractGuard: cfg.contractGuard,
+        shellGuard: cfg.shellGuard,
+        advisor: cfg.advisor,
+      },
+      L3_projectArtifacts: {
+        contractExists: contractStatus.exists,
+        contractValid: contractStatus.valid,
+        contractErrors: contractStatus.errors,
+        lockedRoles: contract?.roles || {},
+        forbiddenWriteRoots: contract?.boundaries?.forbiddenWriteRoots || [],
+        handoffExists: handoff.exists,
+        handoffDrifted: handoff.drifted,
+        pitfallsExists: fs.existsSync(path.join(resolveProjectStudioDir(absProject).dir,'PITFALLS.md')),
+        codegraphExists: hasCodegraphIndex(absProject),
+      },
+    };
+    process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+    return;
   }
   printStatus(cfg);
 }

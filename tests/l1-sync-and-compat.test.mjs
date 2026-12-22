@@ -7,6 +7,7 @@ import {runSync,runStatus} from '../scripts/sync-agents.mjs';
 import {ensureStudioLayout,inspectHandoff} from '../scripts/handoff.mjs';
 import {addPreference,ensurePreferencesFile,parsePreferences} from '../scripts/preferences.mjs';
 import {installLocal} from '../scripts/install-local.mjs';
+import {packagePlugin} from '../scripts/package-plugin.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ensurePitfalls} from '../scripts/runtime-config.mjs';
@@ -158,5 +159,17 @@ test('manager.adversarialReview contract defaults, validation, SessionStart surf
   const injected=String(hookOut?.overwrite?.Prompt||'');
   assert.doesNotMatch(injected,/adversarialReview|maxReworkRounds|p2Policy|对抗审查|返工上限/);
  }
+ // P1-5: inherited plugin rules/AGENTS.md must NEVER expose adversarialReview details to subagents
+ const pluginRules=fs.readFileSync(path.join(REPO_ROOT,'rules','AGENTS.md'),'utf8');
+ assert.doesNotMatch(pluginRules,/adversarialReview|maxReworkRounds|对抗性审查|返工/);
+});
+test('package-plugin creates clean archive with SHA256SUMS and zero private files',t=>{
+ const outDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-dist-'));t.after(()=>fs.rmSync(outDir,{recursive:true,force:true}));
+ const res=packagePlugin({source:REPO_ROOT,outDir,filename:'test-bundle.zip'});
+ assert.equal(res.ok,true);
+ assert.ok(fs.existsSync(res.zipPath));
+ assert.ok(fs.existsSync(res.sha256File));
+ assert.match(fs.readFileSync(res.sha256File,'utf8'),new RegExp(res.sha256+'  test-bundle\\.zip'));
+ assert.ok(res.fileCount>=50);
 });
 

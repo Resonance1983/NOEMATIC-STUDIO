@@ -187,7 +187,7 @@ export function inspectCommand(command, { host = 'antigravity', payload = {}, se
     if (disallowing) {
       return {
         decision: 'deny',
-        reason: `[AGY-Studio Git 守卫] 项目契约 (${disallowing.project}) 明确禁止 git push（git.allowPush=false）。如需推送必须由用户显式授权或修改 .agents/agy-studio/contract.json。`,
+        reason: `[Noematic Studio Git 守卫] 项目契约 (${disallowing.project}) 明确禁止 git push（git.allowPush=false）。如需推送必须由用户显式授权或修改 ${disallowing.contractPath}。`,
       };
     }
     if (globalPolicy.requireAskOnGitPush) {

@@ -13,7 +13,7 @@ function moveDirSafe(src,dest){
     catch(e){
       if(e.code==='EXDEV'){fs.cpSync(src,dest,{recursive:true});return true;}
       if((e.code==='EPERM'||e.code==='EBUSY'||e.code==='EACCES')&&i<4){sleepSync(150*(i+1));continue;}
-      if(e.code==='EPERM'||e.code==='EBUSY'){fs.cpSync(src,dest,{recursive:true});return false;}
+      if(e.code==='EPERM'||e.code==='EBUSY'||e.code==='EACCES'){fs.cpSync(src,dest,{recursive:true});return false;}
       throw e;
     }
   }
@@ -70,7 +70,11 @@ export function installLocal({target=path.join(home(),'.gemini','config','plugin
       const old=backup||path.join(os.tmpdir(),'noematic-studio-old-'+crypto.randomUUID());
       const moved=moveDirSafe(target,old);
       if(moved&&!fs.existsSync(target)){
-        try{moveDirSafe(stage,target);}catch(e){if(!fs.existsSync(target))moveDirSafe(old,target);throw e;}
+        try{moveDirSafe(stage,target);}catch(e){
+          try{if(fs.existsSync(target))fs.rmSync(target,{recursive:true,force:true});}catch{}
+          try{moveDirSafe(old,target);}catch{}
+          throw e;
+        }
       }else{
         // Target directory handle is held (e.g., Windows live plugin watcher): update in place without removing target root.
         syncInPlace(stage,target,files);

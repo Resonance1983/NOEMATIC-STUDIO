@@ -1,0 +1,77 @@
+name: Release Noematic Studio Plugin
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run deterministic unit tests
+        run: node --test tests/*.test.mjs
+
+      - name: Package clean plugin archive
+        id: pkg
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ASSET_NAME="noematic-studio-${GITHUB_REF_NAME}.zip"
+            IS_TAG="true"
+          else
+            ASSET_NAME="noematic-studio-latest.zip"
+            IS_TAG="false"
+          fi
+          node scripts/package-plugin.mjs --out-dir dist --name "${ASSET_NAME}"
+          echo "asset_name=${ASSET_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "is_tag=${IS_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify zip contents contain zero private/secret files
+        run: |
+          unzip -l "dist/${{ steps.pkg.outputs.asset_name }}"
+          if unzip -l "dist/${{ steps.pkg.outputs.asset_name }}" | grep -E '(\.git/|\.agents/|PREFERENCES\.md|GLOBAL_PITFALLS\.md|guard-config\.json|guard-policy\.json|\.env)'; then
+            echo "Forbidden file found in packaged zip!" >&2
+            exit 1
+          fi
+
+      - name: Publish versioned Release (tag v*)
+        if: steps.pkg.outputs.is_tag == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/${{ steps.pkg.outputs.asset_name }}
+            dist/SHA256SUMS.txt
+
+      - name: Update rolling latest Release (main / manual)
+        if: steps.pkg.outputs.is_tag != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Noematic Studio (Latest Build)
+          body: |
+            自动构建自 `main`（`${{ github.sha }}`），已通过全部单元测试与零密钥纯净校验。
+
+            ### 快速安装
+            1. 下载下方 `${{ steps.pkg.outputs.asset_name }}` 并解压其中的 `noematic-studio/` 到 `~/.gemini/config/plugins/`；
+            2. 运行 `node ~/.gemini/config/plugins/noematic-studio/scripts/sync-agents.mjs sync`；
+            3. 在 Antigravity 的 **Customizations → Installed** 启用 **Noematic Studio**。
+          prerelease: true
+          make_latest: 'false'
+          files: |
+            dist/${{ steps.pkg.outputs.asset_name }}
+            dist/SHA256SUMS.txt

@@ -372,7 +372,8 @@ function handleSessionStartHook() {
           `[Noematic Studio L3 项目契约生效] ${sanitizeInline(contract.project, 80)}（${contract.contractPath}）：${greenLabel}、受保护路径 ${protectedCnt} 条、禁写目录 ${forbidden} 个、允许 push=${Boolean(contract.git?.allowPush)}${roleSummary ? `、锁定角色(${roleSummary})` : ''}${reviewSummary}。`,
         );
       } else {
-        const studioDir = resolveProjectStudioDir(root).dir;
+        const studioInfo = resolveProjectStudioDir(root);
+        const studioDir = studioInfo.dir;
         if (fs.existsSync(studioDir)) {
           const imagesDirName = path.basename(settings.imagesRelativeDir || DEFAULT_IMAGES_REL).toLowerCase();
           const hasProjectArtifact = fs
@@ -380,7 +381,7 @@ function handleSessionStartHook() {
             .some((name) => name.toLowerCase() !== imagesDirName);
           if (hasProjectArtifact) {
             userMarkdownNotices.push(
-              `> **ℹ️ Noematic Studio L3 契约提示**：检测到 \`${sanitizeInline(path.basename(path.resolve(root)), 80)}\` 已接入 \`.agents/noematic-studio/\`，但尚无 \`contract.json\`。开展工程改造前，可运行 \`/noematic-studio-init\` 初始化项目机器契约（锁定角色模型、绿/黄道红线与禁写目录）。`,
+              `> **ℹ️ Noematic Studio L3 契约提示**：检测到 \`${sanitizeInline(path.basename(path.resolve(root)), 80)}\` 已接入 \`${studioInfo.rel}/\`，但尚无 \`contract.json\`。开展工程改造前，可运行 \`/noematic-studio-init\` 初始化项目机器契约（锁定角色模型、绿/黄道红线与禁写目录）。`,
             );
           }
         }
