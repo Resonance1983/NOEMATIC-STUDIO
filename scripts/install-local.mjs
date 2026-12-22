@@ -9,14 +9,37 @@ function sleepSync(ms){try{Atomics.wait(new Int32Array(new SharedArrayBuffer(4))
 function moveDirSafe(src,dest){
   fs.mkdirSync(path.dirname(dest),{recursive:true});
   for(let i=0;i<5;i++){
-    try{fs.renameSync(src,dest);return;}
+    try{fs.renameSync(src,dest);return true;}
     catch(e){
-      if(e.code==='EXDEV'){fs.cpSync(src,dest,{recursive:true});return;}
+      if(e.code==='EXDEV'){fs.cpSync(src,dest,{recursive:true});return true;}
       if((e.code==='EPERM'||e.code==='EBUSY'||e.code==='EACCES')&&i<4){sleepSync(150*(i+1));continue;}
-      if(e.code==='EPERM'||e.code==='EBUSY'){fs.cpSync(src,dest,{recursive:true});return;}
+      if(e.code==='EPERM'||e.code==='EBUSY'){fs.cpSync(src,dest,{recursive:true});return false;}
       throw e;
     }
   }
+  return false;
+}
+function syncInPlace(stage,target,files){
+  fs.mkdirSync(target,{recursive:true});
+  const keep=new Set(files.map(f=>f.replace(/\\/g,'/').toLowerCase()));
+  for(const rel of files){
+    const dest=path.join(target,rel);
+    fs.mkdirSync(path.dirname(dest),{recursive:true});
+    fs.copyFileSync(path.join(stage,rel),dest);
+  }
+  function prune(dir,prefix=''){
+    for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+      const rel=prefix?prefix+'/'+entry.name:entry.name;
+      const full=path.join(dir,entry.name);
+      if(entry.isDirectory()){
+        prune(full,rel);
+        try{if(fs.readdirSync(full).length===0)fs.rmdirSync(full);}catch{}
+      }else if(!keep.has(rel.toLowerCase())){
+        try{fs.rmSync(full,{force:true});}catch{}
+      }
+    }
+  }
+  prune(target);
 }
 export function installLocal({target=path.join(home(),'.gemini','config','plugins','noematic-studio'),dryRun=false,force=false,noBackup=false,source=root}={}){
   target=path.resolve(target);source=path.resolve(source);
@@ -45,10 +68,14 @@ export function installLocal({target=path.join(home(),'.gemini','config','plugin
     for(const rel of files){const dest=path.join(stage,rel);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(source,rel),dest);}
     if(exists){
       const old=backup||path.join(os.tmpdir(),'noematic-studio-old-'+crypto.randomUUID());
-      moveDirSafe(target,old);
-      if(fs.existsSync(target))fs.rmSync(target,{recursive:true,force:true});
-      try{moveDirSafe(stage,target);}catch(e){if(!fs.existsSync(target))moveDirSafe(old,target);throw e;}
-      if(!backup)fs.rmSync(old,{recursive:true,force:true});
+      const moved=moveDirSafe(target,old);
+      if(moved&&!fs.existsSync(target)){
+        try{moveDirSafe(stage,target);}catch(e){if(!fs.existsSync(target))moveDirSafe(old,target);throw e;}
+      }else{
+        // Target directory handle is held (e.g., Windows live plugin watcher): update in place without removing target root.
+        syncInPlace(stage,target,files);
+      }
+      if(!backup&&fs.existsSync(old))fs.rmSync(old,{recursive:true,force:true});
     }else moveDirSafe(stage,target);
   }finally{fs.rmSync(stage,{recursive:true,force:true});}
   return {target,backup,files,dryRun};
