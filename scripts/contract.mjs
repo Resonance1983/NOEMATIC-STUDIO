@@ -557,7 +557,7 @@ function runCli(args) {
     process.stdout.write(
       [
         '用法: node scripts/contract.mjs <init|show|validate> "<项目目录>"',
-        '  init     在 <项目目录>/.agents/agy-studio/contract.json 初始化默认契约（不覆盖已有文件）',
+        '  init     在 <项目目录>/.agents/noematic-studio/contract.json 初始化默认契约（兼容已有 .agents/agy-studio/，不覆盖已有文件）',
         '  show     显示已解析的项目契约',
         '  validate 校验项目契约格式',
       ].join('\n') + '\n',
@@ -565,7 +565,7 @@ function runCli(args) {
     return;
   }
   const root = path.resolve(projectDir || process.cwd());
-  const target = path.join(root, CONTRACT_REL_PATH);
+  const target = resolveContractPath(root);
   if (cmd === 'init') {
     if (fs.existsSync(target)) {
       process.stdout.write(`${JSON.stringify({ ok: true, existed: true, contractPath: target }, null, 2)}\n`);
@@ -586,8 +586,8 @@ function runCli(args) {
     return;
   }
   if (cmd === 'validate') {
-    const { exists, valid, errors } = inspectProjectContract(root);
-    process.stdout.write(`${JSON.stringify({ valid: valid === true, errors: exists ? errors : ['未找到契约文件'], contractPath: target }, null, 2)}\n`);
+    const { exists, valid, errors, contractPath } = inspectProjectContract(root);
+    process.stdout.write(`${JSON.stringify({ valid: valid === true, errors: exists ? errors : ['未找到契约文件'], contractPath }, null, 2)}\n`);
     if (!valid) process.exitCode = 1;
     return;
   }

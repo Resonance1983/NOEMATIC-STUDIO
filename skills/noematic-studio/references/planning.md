@@ -6,7 +6,7 @@
 
 ## 预规划
 
-先只读调研项目能回答的问题。围绕用户必须决定的目标、兼容性或关键取舍逐题提问，给出建议和后果。用户选择原生访谈时，在 Antigravity 输入 `/plan /grill-me <需求>`，结束后在同一聊天输入 `/agy-studio 根据访谈结论做工程预规划，等我批准`。读取已有结论，后续审批仍覆盖 AGY-Studio 的分工、验收和版本管理范围。
+先只读调研项目能回答的问题。围绕用户必须决定的目标、兼容性或关键取舍逐题提问，给出建议和后果。用户选择原生访谈时，在 Antigravity 输入 `/plan /grill-me <需求>`，结束后在同一聊天输入 `/noematic-studio 根据访谈结论做工程预规划，等我批准`。读取已有结论，后续审批仍覆盖 Noematic Studio 的分工、验收和版本管理范围。
 
 - **L1** 在施工前明确最终目标、核心功能、总体架构、技术约束、设计原则、质量要求和最终验收标准。
 - **L2** 在施工前给出总体阶段与模块切分。结合目标范围、复杂度、专业要求、模块依赖、验收难度、技术风险、资源和协调成本确定阶段数量。每阶段给出目标、主要任务、前置依赖、交付物、验收项和所需角色。实施中持续细化。并行任务应可独立验收且文件所有权互不冲突。
@@ -21,7 +21,7 @@
 - 识别现有工具、配置、工作区状态和相关历史。沿用项目的管理方式，保护历史和未提交改动。没有版本管理时，按工程规模、复杂度、协作和可追溯性评估。适用时优先推荐本地 Git，也可建议其他方式或保留无版本管理并说明风险。
 - 将推荐理由、替代方式和对并行协作的影响纳入预规划。初始化仓库、分支、工作树、提交和配置变更按用户批准的范围执行。
 - 使用 Git 时，在重大改动前保留可恢复的基线，按约定在重要阶段建立有意义的本地提交。描述实际改动，避免把密钥、凭证和敏感文件带入提交。根据任务独立性使用分支或工作树，明确文件所有权。Manager 负责集成和冲突处理，并在集成后复核受影响的验收证据。
-- **插件产物目录约束**：AGY-Studio 写入目标项目的自有产物必须统一收拢于 `.agents/agy-studio/`（`PITFALLS.md` 入 Git；`handoff.md`、`history/`、`images/` 以及根目录 `.codegraph/` 统一由脚本写入 `.git/info/exclude`，保持 `git status` 零污染）；过程性预规划文档优先写入会话 Artifact，长期文档收拢至 `docs/`，避免项目根目录繁杂。
+- **插件产物目录约束**：Noematic Studio 写入目标项目的自有产物统一收拢于 `.agents/noematic-studio/`（向下完全兼容既有项目的 `.agents/agy-studio/`；`PITFALLS.md` 入 Git；`handoff.md`、`history/`、`images/` 以及根目录 `.codegraph/` 统一由脚本写入 `.git/info/exclude`，保持 `git status` 零污染）；过程性预规划文档优先写入会话 Artifact，长期文档收拢至 `docs/`，避免项目根目录繁杂。
 - 远程推送、破坏性历史操作、生产部署、不可逆数据库迁移和重要数据删除须有明确授权。
 
 ## 团队
@@ -41,18 +41,18 @@
 - 按角色或实际任务组列人数、职责、负责范围、拟用模型或宿主档位、选择理由。同一角色有不同模型时分行。明确继承哪一会话的模型。宿主需要的 Swarm 支持角色也列进去。
 - 以会话可见的选择器、已暴露的查询工具和真实派发参数为依据。宿主只允许继承或按档位选择时，在表里写清实际粒度。未确认的具体模型标为待确定。用户可选择批准继承或指定宿主支持的模型。若需从 UI 更换 Manager 的模型，切换后核对再派发。
 - 当前会话提供 `ask_question` 时，优先让用户点选批准当前确认表、修改选择或暂缓。需要单独选择时，可就协作方式、模型档位和版本操作范围给出选项。保留确认表和用户实际选择，再判断获准范围。工具不可用时接受明确的文字批准。
-- 先记录用户对当前方案的明确批准，再创建 Worker 或派发施工。批准须覆盖表中的团队、模型、协作方式及获准的项目操作。**批准生效时，立即将锁定的角色模型（含外部 CLI）、三档通道阈值与受保护路径（`greenMaxFiles` / `protectedPaths`）、只读禁写目录（`forbiddenWriteRoots`）以及 Git 策略写入 `.agents/agy-studio/contract.json`**（新项目也可先用 `/agy-studio-init` 或 `node "<插件路径>/scripts/init-project.mjs" "<项目目录>"` 初始化脚手架，更新契约后执行 `node "<插件路径>/scripts/contract.mjs" validate "<项目目录>"` 校验；无契约时才显式调用 `contract.mjs init`），后续由 `agy-studio-contract-guard` 与 `agy-studio-auto-accelerate` Hook 机械守卫执行，跨 `/compact` 与新会话持续生效。用户可随时修改方案；团队、模型或硬边界变化时同步更新 `contract.json` 并再次确认。
+- 先记录用户对当前方案的明确批准，再创建 Worker 或派发施工。批准须覆盖表中的团队、模型、协作方式及获准的项目操作。**批准生效时，立即将锁定的角色模型（含外部 CLI）、三档通道阈值与受保护路径（`greenMaxFiles` / `protectedPaths`）、只读禁写目录（`forbiddenWriteRoots`）以及 Git 策略写入项目 `contract.json`（默认 `.agents/noematic-studio/contract.json`，兼容已有 `.agents/agy-studio/contract.json`）**（新项目也可先用 `/noematic-studio-init` 或 `node "<插件路径>/scripts/init-project.mjs" "<项目目录>"` 初始化脚手架，更新契约后执行 `node "<插件路径>/scripts/contract.mjs" validate "<项目目录>"` 校验；无契约时才显式调用 `contract.mjs init`），后续由 `noematic-studio-contract-guard` 与 `noematic-studio-auto-accelerate` Hook 机械守卫执行，跨 `/compact` 与新会话持续生效。用户可随时修改方案；团队、模型或硬边界变化时同步更新 `contract.json` 并再次确认。
 
 ## Antigravity 原生派发
 
-- **三档快慢车道（改前必经显式判断；绿/黄道交由 Manager 自主决策，红线由 `agy-studio-contract-guard` 机械护航）。** 阶段验收后或日常迭代遇到局部小改动时，不强套完整多智能体流程，但动笔前必须先完成一步通道判断：
+- **三档快慢车道（存在项目契约或显式 `/noematic-studio` 工程任务时生效，由 `noematic-studio-contract-guard` 机械护航）。** 阶段验收后或日常迭代遇到局部小改动时，不强套完整多智能体流程：
   - **绿道（Manager 直修）**：Manager 评估为边界清晰、风险可控的局部小改（参考 `<= greenMaxFiles` 文件且不碰 `protectedPaths`）时，可直接修改、跑对应构建测试并验证；完成后按需同步图谱索引，确保后续新启 Subagent 无断层。
-  - **黄道（单 Executor 专项）**：Manager 评估为多文件联动、复杂改动或触碰核心安全边界时，主动派发 1 个 `agy-studio-executor`（由 `auto-accelerate` 自动注入契约锁定模型与命令）实现并补单测，高危红线改动须追加独立只读 Auditor 核验（`protectedPaths` 由 Hook 对主会话保留通道守卫，Executor 侧重独立核验；`forbiddenWriteRoots` 对已注册编辑工具生效，Shell 与外部 CLI 由宿主或系统权限约束）。
+  - **黄道（单 Executor 专项）**：Manager 评估为多文件联动、复杂改动或触碰核心安全边界时，主动派发 1 个 `noematic-studio-executor`（由 `auto-accelerate` 自动注入契约锁定模型与命令）实现并补单测，高危红线改动须追加独立只读 Auditor 核验（`protectedPaths` 由 Hook 对主会话保留通道守卫，Executor 侧重独立核验；`forbiddenWriteRoots` 对已注册编辑工具生效，Shell 与外部 CLI 由宿主或系统权限约束）。
   - **红道（完整阶段闭环）**：大型里程碑交付按获批团队执行多任务并行、全量回归与独立只读 Auditor 裁决。
 - **Manager 自动选择。** 目录边界清晰、仅需「Manager 派发 → 独立完成 → 回传汇总」的星型任务（无论单模块还是多模块并行），**默认优先用轻量常规 Subagent**（上下文干净、无全板历史通胀、工具继承更佳）。多模块批量并行且需结构化汇总时，可选宿主提供的 `run_workflow`。仅当存在持续的多角色横向交接、共享实时证据或用户明确需要可视化看板监督时，才权衡 Token 开销、无自动 MCP 继承等成本选择原生 Swarm。把理由和备用路径列入同一份开工确认。
 - **Swarm 异步防重派守卫。** Swarm Worker 后台运行耗时命令并暂停等通知时，看板状态可能短暂显示 `waiting`。Manager 向同一文件边界改派或重派任务前，必须先核对原 Worker 的后台进程与工作区改动状态，严禁两路并行写入同一独占文件。
 - **外部 CLI 混合外壳模式。** 在确认表列出宿主调度档位、外部 CLI、请求模型和角色权限。先用 `cli-brain probe` 检查可用性，再从提供方元数据核实实际路由。无法核实时如实标注，由用户确认是否接受。外部 CLI 不可用或配额耗尽时暂停报备。
-- 常规角色委托使用 `invoke_subagent`。调用前核对当前工具参数、可选模型和工作区模式。使用插件内角色 `agy-studio-architect`、`agy-studio-executor`、`agy-studio-auditor`、`agy-studio-tester`，或在支持时用 `define_subagent` 增设领域角色（定义时必须设置 `EnableMCPTools: true`，确保继承 `agy-fast_fast` 与 `agy-studio_codegraph`）。同一角色可多次调用，各用独立任务身份。
+- 常规角色委托使用 `invoke_subagent`。调用前核对当前工具参数、可选模型和工作区模式。使用插件内角色 `noematic-studio-architect`、`noematic-studio-executor`、`noematic-studio-auditor`、`noematic-studio-tester`，或在支持时用 `define_subagent` 增设领域角色（定义时必须设置 `EnableMCPTools: true`，确保继承 `agy-fast_fast` 与 `noematic-studio_codegraph`）。同一角色可多次调用，各用独立任务身份。
 - 自定义 Subagent 配置的 `model` 档位是 `inherit`、`flash_lite`、`flash`、`pro`，派发时以当前 `invoke_subagent` 的签名和实际角色配置为准。Swarm 可通过 `swarm(action="models")` 查询并指定宿主列出的具体模型。工作流的模型约束也以实际签名为准。确认表记录能够兑现的档位或型号。
 - `run_workflow` 的每批任务只覆盖获批的工作和文件边界。把结构化结果汇总后再做阶段验收。阶段之间有独立验收门禁时，分次执行工作流，前一阶段通过后再派发依赖任务。
 - 每份委托包含 L1/L2 摘要、批准边界、依赖与产物、独占修改范围、验收证据要求、插件根路径，以及方法论、图谱和错题本的位置。子任务从独立上下文开始。按已批准的版本管理方案选共享工作区或工作树。

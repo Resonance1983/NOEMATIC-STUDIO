@@ -238,7 +238,7 @@ function main() {
     nextSteps.push(`检测到 L1 跨端全局层有待同步项（${(l1Sync.pendingReasons || []).join('；')}），如需同步请经用户确认后运行：node "${path.join(__dirname, 'sync-agents.mjs')}" sync`);
   }
   if (nextSteps.length === 0) {
-    nextSteps.push('项目已就绪，可直接输入 /agy-studio 开始规划，或直接按绿/黄/红三档通道规范开展局部改动。');
+    nextSteps.push('项目已就绪，可直接输入 /noematic-studio 开始规划，或直接按绿/黄/红三档通道规范开展局部改动。');
   }
 
   process.stdout.write(

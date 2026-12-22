@@ -6,7 +6,9 @@ const exclude=/^(?:\.git|\.agents|tests|work|\.cache|s2-local-.*|studio-.*|v48-.
 const forbidden=/^(?:\.env(?:\..*)?|PREFERENCES\.md|GLOBAL_PITFALLS\.md|advisor-cache\.json|guard-config\.json|guard-policy\.json|auth\.json|credentials.*|oauth.*|.*\.(?:pem|key|p12))$/i;
 export function installLocal({target=path.join(home(),'.gemini','config','plugins','noematic-studio'),dryRun=false,force=false,noBackup=false,source=root}={}){
   target=path.resolve(target);source=path.resolve(source);
-  if(target===source||source.startsWith(target+path.sep)||target.startsWith(source+path.sep))throw new Error('安装目标与源码重叠');
+  const cmp=p=>process.platform==='win32'?p.toLowerCase():p;
+  const cmpTarget=cmp(target),cmpSource=cmp(source);
+  if(cmpTarget===cmpSource||cmpSource.startsWith(cmpTarget+path.sep)||cmpTarget.startsWith(cmpSource+path.sep))throw new Error('安装目标与源码重叠');
   const files=[];
   function walk(rel){
     const name=path.basename(rel);

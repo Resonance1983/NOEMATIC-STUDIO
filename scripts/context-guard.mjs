@@ -378,20 +378,20 @@ function handlePreInvocation(payload, cfg) {
       next.bucket = 'hard';
       const handoffExtra = suggestHandoff
         ? metrics.hasHistoricalInlineImage
-          ? '；且本对话残留历史粘贴图片（`/compact` 无法完全卸图），更推荐先执行 `/agy-studio 交接` 再新开纯文本对话用 `/agy-studio 恢复`'
-          : '；若刚好跨阶段/跨批次，也可执行 `/agy-studio 交接` 后新开纯文本对话用 `/agy-studio 恢复`'
+          ? '；且本对话残留历史粘贴图片（`/compact` 无法完全卸图），更推荐先执行 `/noematic-studio 交接` 再新开纯文本对话用 `/noematic-studio 恢复`'
+          : '；若刚好跨阶段/跨批次，也可执行 `/noematic-studio 交接` 后新开纯文本对话用 `/noematic-studio 恢复`'
         : '';
       userMarkdownNotices.push(
-        `> **⚠️ AGY-Studio 上下文强提醒**：当前实时上下文约 **${formatK(live)} tokens**（约空载基线 45k 的 ${mult}×，已超过档位 ${presetName} 强阈值 ${formatK(hard)}）。建议立刻执行 \`/compact\`（避免后续缓存失效引发 10×+ token 暴涨）${handoffExtra}。`,
+        `> **⚠️ Noematic Studio 上下文强提醒**：当前实时上下文约 **${formatK(live)} tokens**（约空载基线 45k 的 ${mult}×，已超过档位 ${presetName} 强阈值 ${formatK(hard)}）。建议立刻执行 \`/compact\`${handoffExtra}。`,
       );
     } else if (live >= soft && next.bucket === 'none') {
       next.bucket = 'soft';
       const handoffExtra =
         suggestHandoff && metrics.hasHistoricalInlineImage
-          ? '（检测到本对话含历史粘贴图片，跨阶段时建议直接 `/agy-studio 交接` 并新开纯文本对话以彻底清零图片残留）'
+          ? '（检测到本对话含历史粘贴图片，跨阶段时建议直接 `/noematic-studio 交接` 并新开纯文本对话以彻底清零图片残留）'
           : '';
       userMarkdownNotices.push(
-        `> **💡 AGY-Studio 上下文提醒**：当前实时上下文约 **${formatK(live)} tokens**（约基线 ${mult}×，已达档位 ${presetName} 软阈值 ${formatK(soft)}）。可在合适节点执行 \`/compact\`${handoffExtra}。`,
+        `> **💡 Noematic Studio 上下文提醒**：当前实时上下文约 **${formatK(live)} tokens**（约基线 ${mult}×，已达档位 ${presetName} 软阈值 ${formatK(soft)}）。可在合适节点执行 \`/compact\`${handoffExtra}。`,
       );
     }
 
@@ -402,13 +402,13 @@ function handlePreInvocation(payload, cfg) {
     ) {
       next.warnedImageStep = metrics.latestInlineImageStep;
       const handoffHint = suggestHandoff
-        ? '；若计划跨批次或彻底洗掉图片，可在收尾时执行 `/agy-studio 交接` 后新开纯文本对话'
+        ? '；若计划跨批次或彻底洗掉图片，可在收尾时执行 `/noematic-studio 交接` 后新开纯文本对话'
         : '';
       const cleanupTip = cfg.imageGuard.autoCleanupInbox
         ? '（已开启读后自动清理，子代理读取完成后会自动删除原图）'
         : '';
       userMarkdownNotices.push(
-        `> **🖼️ AGY-Studio 图片收件箱提醒**：检测到本轮在聊天框直接粘贴了图片。下次可将截图放入项目收件箱 \`${cfg.imageGuard.inboxRelativeDir}/\` 交 \`research\` 子代理读取${cleanupTip}；未初始化时可先运行 \`/agy-studio-init\`。本轮结束后可执行 \`/compact\`${handoffHint}。`,
+        `> **🖼️ Noematic Studio 图片收件箱提醒**：检测到本轮在聊天框直接粘贴了图片。下次可将截图放入项目收件箱 \`${cfg.imageGuard.inboxRelativeDir}/\` 交 \`research\` 子代理读取${cleanupTip}；未初始化时可先运行 \`/noematic-studio-init\`。本轮结束后可执行 \`/compact\`${handoffHint}。`,
       );
     }
   }
@@ -507,7 +507,7 @@ function handlePreToolUse(payload, cfg) {
       : '（主会话默认禁止直读图片）';
   emitJson({
     decision: 'deny',
-    reason: `AGY-Studio 图片守卫已拦截主会话直读图片${ctxNote}。请改为派一个一次性轻量 research Subagent 调用 read_file 看图并只回传纯文字结论。下次可将截图放入项目收件箱 ${cfg.imageGuard.inboxRelativeDir}/。${cleanupHint} 如需调整守卫，请使用 /agy-studio-guard。`,
+    reason: `Noematic Studio 图片守卫已拦截主会话直读图片${ctxNote}。请改为派一个一次性轻量 research Subagent 调用 read_file 看图并只回传纯文字结论。下次可将截图放入项目收件箱 ${cfg.imageGuard.inboxRelativeDir}/。${cleanupHint} 如需调整守卫，请使用 /noematic-studio-guard。`,
   });
 }
 
@@ -771,7 +771,7 @@ async function runCli(args) {
       cfg.imageGuard.blockMainSessionReadAboveTokens = parseTokensArg(args[++i], { allowZero: true });
       dirty = true;
     } else if (a === '--toggle-auto-inbox') {
-      throw new Error('收件箱改为显式创建，请使用 --init-inbox "<workspace>" 或 /agy-studio-init');
+      throw new Error('收件箱改为显式创建，请使用 --init-inbox "<workspace>" 或 /noematic-studio-init');
     } else if (a === '--init-inbox') {
       const ws = args[++i];
       const created = await ensureWorkspaceInbox(ws, cfg);

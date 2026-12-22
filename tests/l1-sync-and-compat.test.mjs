@@ -9,6 +9,7 @@ import {addPreference,ensurePreferencesFile,parsePreferences} from '../scripts/p
 import {installLocal} from '../scripts/install-local.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {ensurePitfalls} from '../scripts/runtime-config.mjs';
 const REPO_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 test('isolated L1 sync migrates markers and preserves preferences',t=>{
  const homeDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-sync-'));t.after(()=>fs.rmSync(homeDir,{recursive:true,force:true}));
@@ -67,5 +68,62 @@ test('SessionStart digest is main-only and contract guard is casual-chat friendl
  assert.equal(casual.decision,'allow');
  execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--toggle-shell-guard','off'],{env});
  assert.equal(JSON.parse(fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8')).shellGuard.enabled,false);
+});
+test('P1/P2 audit regressions: workflow dir, legacy contract init, marked pitfalls, SessionStart controls, win32 case overlap, pref change flag',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-audit-reg-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const homeDir=path.join(root,'home'),globalDir=path.join(homeDir,'global');
+ const env={...process.env,NOEMATIC_HOME_DIR:homeDir,NOEMATIC_GLOBAL_DIR:globalDir};
+ // P1-1: workflow pitfall writes to .agents/noematic-studio on fresh project and .agents/agy-studio on legacy project
+ const freshProj=path.join(root,'fresh'),legacyProj=path.join(root,'legacy');
+ fs.mkdirSync(freshProj,{recursive:true});
+ fs.mkdirSync(path.join(legacyProj,'.agents','agy-studio'),{recursive:true});
+ const recFile=path.join(root,'pit.json');
+ fs.writeFileSync(recFile,JSON.stringify({key:'core/test',rootCause:'r',prevention:'p',evidence:'e'}));
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','workflow.mjs'),'pitfall',freshProj,recFile],{env});
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','workflow.mjs'),'pitfall',legacyProj,recFile],{env});
+ assert.equal(fs.existsSync(path.join(freshProj,'.agents','noematic-studio','PITFALLS.md')),true);
+ assert.equal(fs.existsSync(path.join(freshProj,'.agents','agy-studio','PITFALLS.md')),false);
+ assert.equal(fs.existsSync(path.join(legacyProj,'.agents','agy-studio','PITFALLS.md')),true);
+ // P1-2: contract init must NOT shadow legacy .agents/agy-studio/contract.json & validate reports real path
+ const legacyContractPath=path.join(legacyProj,'.agents','agy-studio','contract.json');
+ fs.writeFileSync(legacyContractPath,JSON.stringify({schemaVersion:1,project:'Demo6',boundaries:{forbiddenWriteRoots:['locked']}}));
+ const initOut=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','contract.mjs'),'init',legacyProj],{env,encoding:'utf8'}));
+ assert.equal(initOut.existed,true);
+ assert.equal(path.resolve(initOut.contractPath),path.resolve(legacyContractPath));
+ assert.equal(fs.existsSync(path.join(legacyProj,'.agents','noematic-studio','contract.json')),false);
+ const valOut=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','contract.mjs'),'validate',legacyProj],{env,encoding:'utf8'}));
+ assert.equal(valOut.valid,true);
+ assert.equal(path.resolve(valOut.contractPath),path.resolve(legacyContractPath));
+ // P1-3: ensurePitfalls wraps markers so add-pitfall succeeds and sync does not duplicate
+ const pitFile=ensurePitfalls({globalDir,platform:'linux'});
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','sync-agents.mjs'),'add-pitfall','custom pitfall line'],{env});
+ const pitContent=fs.readFileSync(pitFile,'utf8');
+ assert.equal((pitContent.match(/## 全局环境与 CLI 避坑铁律/g)||[]).length,1);
+ assert.match(pitContent,/custom pitfall line/);
+ // P2-1: SessionStart injects custom pitfall, respects preferences toggle, and still runs when handoff sniff is off
+ const prefFile=ensurePreferencesFile({globalDir});
+ const cat=parsePreferences(fs.readFileSync(prefFile,'utf8')).categories[0].name;
+ addPreference({globalDir,category:cat,text:'pref toggle check'});
+ fs.writeFileSync(path.join(globalDir,'guard-config.json'),JSON.stringify({handoff:{enabled:false},preferences:{enabled:true,injectOnSessionStart:false}}));
+ const ssOut=JSON.stringify(JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','handoff.mjs'),'--hook','session-start'],{env,input:JSON.stringify({cwd:freshProj,lastUserInput:'hi'}),encoding:'utf8'})));
+ assert.match(ssOut,/custom pitfall line/);
+ assert.doesNotMatch(ssOut,/pref toggle check/);
+ // P2-4: sync-agents reports changed=true when only preferences change
+ fs.mkdirSync(path.join(homeDir,'.codex'),{recursive:true});
+ runSync({homeDir,globalDir,platform:'linux'});
+ addPreference({globalDir,category:cat,text:'second pref for changed flag'});
+ const secondSync=runSync({homeDir,globalDir,platform:'linux',dryRun:true});
+ const codexRow=secondSync.markdownSync.find(r=>r.agent==='codex-cli');
+ assert.equal(codexRow?.changed,true);
+ // P2-2: model-advisor status honors custom guard-config TTL
+ fs.writeFileSync(path.join(globalDir,'advisor-cache.json'),JSON.stringify({schemaVersion:1,quotas:{fetchedAt:new Date(Date.now()-10*60000).toISOString(),hosts:{}}}));
+ fs.writeFileSync(path.join(globalDir,'guard-config.json'),JSON.stringify({advisor:{quotaTtlMinutes:5,authorityTtlDays:7}}));
+ const advStatus=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','model-advisor.mjs'),'status'],{env,encoding:'utf8'}));
+ assert.equal(advStatus.quotas.stale,true);
+ // P2-3: install-local case-insensitive overlap check on Windows
+ if(process.platform==='win32'){
+  const srcDir=path.join(root,'CaseSrc');fs.mkdirSync(srcDir);fs.writeFileSync(path.join(srcDir,'plugin.json'),'{}');
+  assert.throws(()=>installLocal({source:srcDir,target:path.join(root,'casesrc'),dryRun:true}),/重叠/);
+ }
 });
 

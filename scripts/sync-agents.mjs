@@ -237,8 +237,12 @@ export function runSync({dryRun=false,includeGemini=false,refreshDefaultPitfalls
       markdownSync.push({ agent: t.agent, path: t.file, skipped: true, reason: `${t.dir} 不存在` });
       continue;
     }
-    markdownSync.push({ agent: t.agent, ...syncMarkdownFile(t.file, block, dryRun) });
-    if(digest||fs.existsSync(t.file)&&fs.readFileSync(t.file,'utf8').includes('NOEMATIC-GLOBAL-PREFERENCES:START'))syncMarkdownFile(t.file,preferenceBlock,dryRun);
+    const pitRes = syncMarkdownFile(t.file, block, dryRun);
+    let prefChanged = false;
+    if (digest || (fs.existsSync(t.file) && fs.readFileSync(t.file, 'utf8').includes('NOEMATIC-GLOBAL-PREFERENCES:START'))) {
+      prefChanged = syncMarkdownFile(t.file, preferenceBlock, dryRun).changed;
+    }
+    markdownSync.push({ agent: t.agent, ...pitRes, changed: pitRes.changed || prefChanged });
   }
 
   const claudeHook = syncClaudeSettingsHook(dryRun,options);

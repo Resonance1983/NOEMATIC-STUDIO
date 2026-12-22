@@ -44,6 +44,9 @@ const DEFAULT_AUTO_ACCELERATE = {
   ponytailAutoInject: true,
   ponytailInjectMode: 'compact',
   ponytailTargetTypes: [
+    'noematic-studio-executor',
+    'noematic-studio-architect',
+    'noematic-studio-tester',
     'agy-studio-executor',
     'agy-studio-architect',
     'agy-studio-tester',
@@ -215,11 +218,11 @@ function prepareSubagent(args, payload, cfg) {
     if (auditorSpec.mode === 'external_cli') {
       const cliBrainScript = path.join(PLUGIN_ROOT, 'scripts', 'cli-brain.mjs');
       return {
-        reason: `[AGY-Studio 契约拦截] 项目 ${primaryContract.project} 锁定独立审计大脑为外部 CLI（${auditorSpec.cli} / ${auditorSpec.model}），但 agy-studio-auditor 子代理禁用 Shell 无法调用外部 CLI。请由 Manager 直接运行：cli-brain audit --project "${primaryContract.projectRoot}" --input "<审计包文件>"（或 node "${cliBrainScript}" audit ...）；若仅需宿主辅助初审，请在 Prompt 中注明 [HOST-PREAUDIT-ONLY]。`,
+        reason: `[Noematic Studio 契约拦截] 项目 ${primaryContract.project} 锁定独立审计大脑为外部 CLI（${auditorSpec.cli} / ${auditorSpec.model}），但 noematic-studio-auditor 子代理禁用 Shell 无法调用外部 CLI。请由 Manager 直接运行：cli-brain audit --project "${primaryContract.projectRoot}" --input "<审计包文件>"（或 node "${cliBrainScript}" audit ...）；若仅需宿主辅助初审，请在 Prompt 中注明 [HOST-PREAUDIT-ONLY]。`,
       };
     }
     return {
-      reason: `[AGY-Studio 契约拦截] 项目 ${primaryContract.project} 锁定独立审计大脑为 mcp_cli（${auditorSpec.model}），但 agy-studio-auditor 子代理禁用 Shell 无法运行命令行：${auditorSpec.command}。请由 Manager 直接调用对应只读 MCP 工具或运行该命令；若仅需宿主辅助初审，请在 Prompt 中注明 [HOST-PREAUDIT-ONLY]。`,
+      reason: `[Noematic Studio 契约拦截] 项目 ${primaryContract.project} 锁定独立审计大脑为 mcp_cli（${auditorSpec.model}），但 noematic-studio-auditor 子代理禁用 Shell 无法运行命令行：${auditorSpec.command}。请由 Manager 直接调用对应只读 MCP 工具或运行该命令；若仅需宿主辅助初审，请在 Prompt 中注明 [HOST-PREAUDIT-ONLY]。`,
     };
   }
 

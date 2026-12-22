@@ -33,7 +33,10 @@ export function defaultPitfalls(platform=process.platform) {
 }
 export function ensurePitfalls({globalDir=globalPath(),platform=process.platform}={}) {
   const file=path.join(globalDir,'GLOBAL_PITFALLS.md');
-  if (!fs.existsSync(file)) atomicText(file,defaultPitfalls(platform));
+  if (!fs.existsSync(file)) {
+    const wrapped='<!-- NOEMATIC-GLOBAL-PITFALLS:START -->\n'+defaultPitfalls(platform)+'<!-- NOEMATIC-GLOBAL-PITFALLS:END -->\n';
+    atomicText(file,wrapped);
+  }
   return file;
 }
 

@@ -299,10 +299,7 @@ function emitJson(obj) {
 
 function handleSessionStartHook() {
   const settings = loadHandoffSettings();
-  if (!settings.enabled || !settings.sniffOnSessionStart) {
-    emitJson({});
-    return;
-  }
+  const guardCfg = loadGuardConfig();
   let payload = {};
   try {
     const raw = readStdinText().trim();
@@ -330,21 +327,23 @@ function handleSessionStartHook() {
   const userMarkdownNotices = [];
   for (const root of rootsMap.values()) {
     try {
-      const info = inspectHandoff(root, loadHandoffSettings(root), { light: true });
-      if (info.exists) {
-        const m = info.meta || {};
-        const title = sanitizeInline(m.project || path.basename(info.root), 80);
-        const updated = sanitizeInline(m.updated_at || '未知时间', 40);
-        const stage = sanitizeInline(m.stage || '未注明阶段', 80);
-        const status = sanitizeInline(m.status || '待确认', 40);
-        const nextAction = sanitizeInline(m.next_action || '', 160);
-        const next = nextAction ? ` 下一步：${nextAction}` : '';
-        const driftNote = info.drifted
-          ? `（注意：Git HEAD 已从 ${sanitizeInline(m.head || m.git_head, 40)} 变为 ${sanitizeInline(info.git.head, 40)}，恢复时请先核对改动）`
-          : '';
-        modelNotices.push(
-          `[AGY-Studio 交接包就绪] 检测到 ${title} 的跨会话交接包（${info.handoffPath}，更新于 ${updated}，阶段：${stage}，状态：${status}）。${next}${driftNote} 当用户请求恢复工程或输入 /agy-studio 恢复 时，直接用 read_file 读取该文件并核对 Git HEAD 即可接续，无需盲扫代码库。`,
-        );
+      if (settings.enabled && settings.sniffOnSessionStart) {
+        const info = inspectHandoff(root, loadHandoffSettings(root), { light: true });
+        if (info.exists) {
+          const m = info.meta || {};
+          const title = sanitizeInline(m.project || path.basename(info.root), 80);
+          const updated = sanitizeInline(m.updated_at || '未知时间', 40);
+          const stage = sanitizeInline(m.stage || '未注明阶段', 80);
+          const status = sanitizeInline(m.status || '待确认', 40);
+          const nextAction = sanitizeInline(m.next_action || '', 160);
+          const next = nextAction ? ` 下一步：${nextAction}` : '';
+          const driftNote = info.drifted
+            ? `（注意：Git HEAD 已从 ${sanitizeInline(m.head || m.git_head, 40)} 变为 ${sanitizeInline(info.git.head, 40)}，恢复时请先核对改动）`
+            : '';
+          modelNotices.push(
+            `[Noematic Studio 交接包就绪] 检测到 ${title} 的跨会话交接包（${info.handoffPath}，更新于 ${updated}，阶段：${stage}，状态：${status}）。${next}${driftNote} 当用户请求恢复工程或输入 /noematic-studio 恢复 时，直接用 read_file 读取该文件并核对 Git HEAD 即可接续，无需盲扫代码库。`,
+          );
+        }
       }
 
       // L3 contract sniff (auto-surface locked models/lanes or suggest init when .agents/noematic-studio exists)
@@ -370,7 +369,7 @@ function handleSessionStartHook() {
           ? `、Manager对抗审查(返工上限=${ar.maxReworkRounds}轮,标准=${sanitizeInline(ar.passCriteria, 32)},超限=${sanitizeInline(ar.onExceedMaxReworkRounds, 32)},P2=${sanitizeInline(ar.p2Policy, 40)})`
           : '';
         modelNotices.push(
-          `[AGY-Studio L3 项目契约生效] ${sanitizeInline(contract.project, 80)}（${contract.contractPath}）：${greenLabel}、受保护路径 ${protectedCnt} 条、禁写目录 ${forbidden} 个、允许 push=${Boolean(contract.git?.allowPush)}${roleSummary ? `、锁定角色(${roleSummary})` : ''}${reviewSummary}。`,
+          `[Noematic Studio L3 项目契约生效] ${sanitizeInline(contract.project, 80)}（${contract.contractPath}）：${greenLabel}、受保护路径 ${protectedCnt} 条、禁写目录 ${forbidden} 个、允许 push=${Boolean(contract.git?.allowPush)}${roleSummary ? `、锁定角色(${roleSummary})` : ''}${reviewSummary}。`,
         );
       } else {
         const studioDir = resolveProjectStudioDir(root).dir;
@@ -381,14 +380,14 @@ function handleSessionStartHook() {
             .some((name) => name.toLowerCase() !== imagesDirName);
           if (hasProjectArtifact) {
             userMarkdownNotices.push(
-              `> **ℹ️ AGY-Studio L3 契约提示**：检测到 \`${sanitizeInline(path.basename(path.resolve(root)), 80)}\` 已接入 \`.agents/noematic-studio/\`，但尚无 \`contract.json\`。开展工程改造前，可运行 \`/agy-studio-init\` 初始化项目机器契约（锁定角色模型、绿/黄道红线与禁写目录）。`,
+              `> **ℹ️ Noematic Studio L3 契约提示**：检测到 \`${sanitizeInline(path.basename(path.resolve(root)), 80)}\` 已接入 \`.agents/noematic-studio/\`，但尚无 \`contract.json\`。开展工程改造前，可运行 \`/noematic-studio-init\` 初始化项目机器契约（锁定角色模型、绿/黄道红线与禁写目录）。`,
             );
           }
         }
       }
     } catch (error) {
       if (error.code === 'INVALID_PROJECT_CONTRACT') {
-        modelNotices.push(`[AGY-Studio] ${error.message}。请先核对并修复契约。`);
+        modelNotices.push(`[Noematic Studio] ${error.message}。请先核对并修复契约。`);
       }
     }
   }
@@ -399,7 +398,7 @@ function handleSessionStartHook() {
     if (syncHealth.needsSync) {
       const syncScript = path.join(PLUGIN_ROOT, 'scripts', 'sync-agents.mjs');
       userMarkdownNotices.push(
-        `> **🔄 AGY-Studio L1 跨端同步提醒**：检测到全局避坑层存在待同步项（${syncHealth.pendingReasons.join('；')}）。如需同步，可运行 \`/agy-studio-guard\` 或执行 \`node "${syncScript}" sync\`。`,
+        `> **🔄 Noematic Studio L1 跨端同步提醒**：检测到全局层存在待同步项（${syncHealth.pendingReasons.join('；')}）。如需同步，可运行 \`/noematic-studio-guard\` 或执行 \`node "${syncScript}" sync\`。`,
       );
     }
   } catch {
@@ -407,13 +406,18 @@ function handleSessionStartHook() {
   }
 
   try {
-    const digest=buildPreferencesDigest();
-    if(digest)modelNotices.push('PREFERENCES.md\n'+digest);
-    const status=getAdvisorCacheStatus(loadGuardConfig().advisor);
-    modelNotices.push('Advisor TTL: '+(status.authority.stale?'authority stale':'authority fresh')+'; '+(status.quotas.stale?'quotas stale':'quotas fresh'));
-    const pitfalls=path.join(globalPath(),'GLOBAL_PITFALLS.md');
-    if(fs.existsSync(pitfalls))modelNotices.push(pitfalls+'\n'+defaultPitfalls());
-  }catch{}
+    if (guardCfg.preferences?.enabled !== false && guardCfg.preferences?.injectOnSessionStart !== false) {
+      const digest = buildPreferencesDigest();
+      if (digest) modelNotices.push('PREFERENCES.md\n' + digest);
+    }
+    const status = getAdvisorCacheStatus(guardCfg.advisor);
+    modelNotices.push('Advisor TTL: ' + (status.authority.stale ? 'authority stale' : 'authority fresh') + '; ' + (status.quotas.stale ? 'quotas stale' : 'quotas fresh'));
+    const pitfalls = path.join(globalPath(), 'GLOBAL_PITFALLS.md');
+    if (fs.existsSync(pitfalls)) {
+      const body = fs.readFileSync(pitfalls, 'utf8').replace(/<!--[\s\S]*?-->/g, '').trim();
+      if (body) modelNotices.push(pitfalls + '\n' + body);
+    }
+  } catch {}
   const injectSteps = [];
   if (userMarkdownNotices.length > 0) {
     injectSteps.push({

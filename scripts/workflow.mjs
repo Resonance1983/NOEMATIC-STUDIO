@@ -1,6 +1,7 @@
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import { withLock } from './lock.mjs';
+import { resolveProjectStudioDir } from './contract.mjs';
 
 const requiredText = (value) => typeof value === 'string' && value.trim().length > 0;
 const pitfallKey = /^[a-z0-9][a-z0-9./-]{0,79}$/;
@@ -103,7 +104,7 @@ async function recordPitfall(project, record) {
   }
   const root = await realpath(project);
   let folder = root;
-  for (const name of ['.agents', 'agy-studio']) {
+  for (const name of resolveProjectStudioDir(root).rel.split('/')) {
     const target = join(folder, name);
     try {
       const existing = await lstat(target);
@@ -125,7 +126,7 @@ async function recordPitfall(project, record) {
   const path = join(folder, 'PITFALLS.md');
   const lock = join(folder, '.pitfalls-lock');
   return withLock(lock, { staleMs: 30000, waitMs: 10000, busyMessage: '错题本正在更新，请稍后重试' }, async () => {
-    let text = '# AGY-Studio 项目错题本\n';
+    let text = '# Noematic Studio 项目错题本\n';
     try {
       const file = await lstat(path);
       if (!file.isFile() || file.isSymbolicLink()) throw new Error('错题本必须是项目中的普通文件');

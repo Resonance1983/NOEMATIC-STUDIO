@@ -67,7 +67,7 @@ export function formatPlanMarkdown(result) {
 }
 if(direct(import.meta.url)){
   const has=x=>process.argv.includes(x);
-  const result=process.argv[2]==='status'?getAdvisorCacheStatus():await recommendPlan({task:arg('--task'),projectRoot:arg('--project'),includeFrontend:has('--frontend'),includeTester:has('--tester'),forceRefresh:has('--refresh'),forceRefreshAuthority:has('--refresh-authority'),forceRefreshQuotas:has('--refresh-quotas')});
+  const result=process.argv[2]==='status'?getAdvisorCacheStatus(loadGuardConfig().advisor):await recommendPlan({task:arg('--task'),projectRoot:arg('--project'),includeFrontend:has('--frontend'),includeTester:has('--tester'),forceRefresh:has('--refresh'),forceRefreshAuthority:has('--refresh-authority'),forceRefreshQuotas:has('--refresh-quotas')});
   console.log(has('--json')||process.argv[2]==='status'?JSON.stringify(result,null,2):formatPlanMarkdown(result));
 }
 

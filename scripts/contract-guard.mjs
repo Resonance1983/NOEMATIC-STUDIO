@@ -109,12 +109,12 @@ function extractTargetPaths(toolName, args, fallbackCwd) {
 function formatExecutorHint(contract) {
   const execRole = contract?.roles?.executor;
   if (execRole?.mode === 'external_cli') {
-    return `请按黄道标准派发 agy-studio-executor（契约锁定 ${execRole.cli} / ${execRole.model}，经由 cli-brain exec 执行），交付后再走独立只读审计。`;
+    return `请按黄道标准派发 noematic-studio-executor（契约锁定 ${execRole.cli} / ${execRole.model}，经由 cli-brain exec 执行），交付后再走独立只读审计。`;
   }
   if (execRole?.mode === 'mcp_cli') {
-    return `请按黄道标准派发 agy-studio-executor（契约锁定 mcp_cli / ${execRole.model}，命令：${execRole.command}），交付后再走独立只读审计。`;
+    return `请按黄道标准派发 noematic-studio-executor（契约锁定 mcp_cli / ${execRole.model}，命令：${execRole.command}），交付后再走独立只读审计。`;
   }
-  return '请按黄道标准派发 agy-studio-executor 完成实现与自测，再经独立只读审核。';
+  return '请按黄道标准派发 noematic-studio-executor 完成实现与自测，再经独立只读审核。';
 }
 
 function handlePreToolUse(payload) {
