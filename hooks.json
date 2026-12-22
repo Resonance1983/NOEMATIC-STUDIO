@@ -1,0 +1,94 @@
+{
+  "noematic-studio-context-budget": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node scripts/context-guard.mjs --hook pre-invocation",
+        "timeout": 10
+      }
+    ]
+  },
+  "noematic-studio-image-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/context-guard.mjs --hook pre-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/context-guard.mjs --hook post-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "noematic-studio-handoff": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node scripts/handoff.mjs --hook session-start",
+        "timeout": 10
+      }
+    ]
+  },
+  "noematic-studio-auto-accelerate": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/auto-accelerate.mjs --hook pre-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "noematic-studio-contract-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "edit_file|write_file|mcp_agy-fast_fast_apply_edits|call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/contract-guard.mjs --hook pre-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "noematic-studio-shell-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node scripts/shell-guard.mjs --hook pre-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
