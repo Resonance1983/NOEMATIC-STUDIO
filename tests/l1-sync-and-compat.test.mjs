@@ -36,14 +36,17 @@ test('studio layout initializes under .agents/noematic-studio',t=>{
 });
 test('installer dry run, secret rejection and backup',t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-install-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
- const source=path.join(root,'source'),target=path.join(root,'target');
+ const source=path.join(root,'source'),pluginsDir=path.join(root,'plugins'),target=path.join(pluginsDir,'target'),backupDir=path.join(root,'backups');
  fs.mkdirSync(path.join(source,'scripts'),{recursive:true});
  fs.writeFileSync(path.join(source,'plugin.json'),'{}');
  fs.writeFileSync(path.join(source,'scripts','safe.mjs'),'export {}');
  fs.mkdirSync(path.join(source,'.agents'));fs.writeFileSync(path.join(source,'.agents','private'),'secret');
- assert.equal(installLocal({source,target,dryRun:true}).files.length,2);assert.equal(fs.existsSync(target),false);
- installLocal({source,target});assert.equal(fs.existsSync(path.join(target,'.agents')),false);
- const result=installLocal({source,target,force:true});assert.ok(fs.existsSync(result.backup));
+ assert.equal(installLocal({source,target,backupDir,dryRun:true}).files.length,2);assert.equal(fs.existsSync(target),false);
+ installLocal({source,target,backupDir});assert.equal(fs.existsSync(path.join(target,'.agents')),false);
+ const result=installLocal({source,target,backupDir,force:true});
+ assert.ok(fs.existsSync(result.backup));
+ assert.equal(path.dirname(result.backup),backupDir);
+ assert.equal(fs.readdirSync(pluginsDir).length,1);
  fs.writeFileSync(path.join(source,'scripts','auth.json'),'{}');
  assert.throws(()=>installLocal({source,target,dryRun:true}),/Forbidden/);
 });

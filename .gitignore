@@ -1,31 +1,15 @@
-# Explicitly exclude local runtime credentials, histories, and generated data.
+# Explicitly exclude local runtime credentials, packages, and generated data.
 .env
 .env.*
 *.key
 *.pem
 *.pfx
-*.sqlite
-*.sqlite-*
-*.db
-*.db-*
-*.exe
-*.dll
-*.msi
 *.zip
 *.tgz
 *.tar.gz
 node_modules/
 dist/
-target/
-*.lnk
-.cache/
 .gemini/
 .codex/
 .agents/
 .codegraph/
-work/
-s2-local-*/
-studio-crash-*/
-studio-int-*/
-studio-test-*/
-v48-acl-probe-*/

@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {root,home,direct,arg} from './runtime-config.mjs';
+import {root,home,globalPath,direct,arg} from './runtime-config.mjs';
 const allowed=['plugin.json','hooks.json','mcp_config.json','upstreams.json','README.md','LICENSE','assets','defaults','presets','rules','agents','skills','scripts','docs'];
-const exclude=/^(?:\.git|\.agents|tests|work|\.cache|s2-local-.*|studio-.*|v48-.*)$|\.bak/i;
+const exclude=/^(?:\.git|\.agents|tests)$|\.bak/i;
 const forbidden=/^(?:\.env(?:\..*)?|PREFERENCES\.md|GLOBAL_PITFALLS\.md|advisor-cache\.json|guard-config\.json|guard-policy\.json|auth\.json|credentials.*|oauth.*|.*\.(?:pem|key|p12))$/i;
 function sleepSync(ms){try{Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);}catch{const end=Date.now()+ms;while(Date.now()<end){}}}
 function moveDirSafe(src,dest){
@@ -41,7 +41,20 @@ function syncInPlace(stage,target,files){
   }
   prune(target);
 }
-export function installLocal({target=path.join(home(),'.gemini','config','plugins','noematic-studio'),dryRun=false,force=false,noBackup=false,source=root}={}){
+function pruneBackups(backupDir, prefix, keep = 3){
+  try{
+    if(!fs.existsSync(backupDir))return;
+    const dirs=fs.readdirSync(backupDir,{withFileTypes:true})
+      .filter(e=>e.isDirectory()&&e.name.startsWith(prefix))
+      .map(e=>e.name)
+      .sort()
+      .reverse();
+    for(const old of dirs.slice(keep)){
+      try{fs.rmSync(path.join(backupDir,old),{recursive:true,force:true});}catch{}
+    }
+  }catch{}
+}
+export function installLocal({target=path.join(home(),'.gemini','config','plugins','noematic-studio'),backupDir=path.join(globalPath(),'backups'),dryRun=false,force=false,noBackup=false,source=root}={}){
   target=path.resolve(target);source=path.resolve(source);
   const cmp=p=>process.platform==='win32'?p.toLowerCase():p;
   const cmpTarget=cmp(target),cmpSource=cmp(source);
@@ -61,7 +74,8 @@ export function installLocal({target=path.join(home(),'.gemini','config','plugin
   for(const name of allowed)walk(name);
   const exists=fs.existsSync(target);
   if(exists&&!force&&!dryRun)throw new Error('Target exists; use --force');
-  const backup=exists&&!noBackup?target+'.bak-'+new Date().toISOString().replace(/[:.]/g,'-'):null;
+  const backupPrefix=path.basename(target)+'.bak-';
+  const backup=exists&&!noBackup?path.join(path.resolve(backupDir),backupPrefix+new Date().toISOString().replace(/[:.]/g,'-')):null;
   if(dryRun)return {target,backup,files,dryRun};
   const stage=path.join(os.tmpdir(),'noematic-studio-stage-'+crypto.randomUUID());
   let tempOld=null;
@@ -81,6 +95,7 @@ export function installLocal({target=path.join(home(),'.gemini','config','plugin
         // Target directory handle is held (e.g., Windows live plugin watcher): update in place without removing target root.
         syncInPlace(stage,target,files);
       }
+      if(backup)pruneBackups(path.resolve(backupDir),backupPrefix,3);
     }else moveDirSafe(stage,target);
   }finally{
     fs.rmSync(stage,{recursive:true,force:true});
