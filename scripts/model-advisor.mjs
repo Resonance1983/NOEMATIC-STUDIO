@@ -29,8 +29,9 @@ const DEFAULT_OUTPUT_WEIGHT=0.75;
 
 export const DEFAULT_PROVIDERS=[
   {id:'antigravity',name:'Antigravity',kind:'subscription',enabled:true,quotaHost:'antigravity',allowModels:['google'],multiplier:1,multipliers:{},pricing:{},aliases:{}},
+  {id:'antigravity-claude',name:'Antigravity (Claude)',kind:'subscription',enabled:true,quotaHost:'antigravity-claude',allowModels:['anthropic'],multiplier:1,multipliers:{},pricing:{},aliases:{}},
   {id:'codex',name:'Codex',kind:'subscription',enabled:true,quotaHost:'codex',allowModels:['openai'],multiplier:1,multipliers:{},pricing:{},aliases:{}},
-  {id:'claude',name:'Claude',kind:'subscription',enabled:true,quotaHost:'claude',allowModels:['anthropic'],multiplier:1,multipliers:{},pricing:{},aliases:{}},
+  {id:'claude',name:'Claude Code',kind:'subscription',enabled:false,quotaHost:'claude',allowModels:['anthropic'],multiplier:1,multipliers:{},pricing:{},aliases:{}},
   {id:'deepseek',name:'DeepSeek',kind:'payg',enabled:true,allowModels:['deepseek'],multiplier:1,multipliers:{},pricing:{},aliases:{}},
 ];
 
@@ -142,6 +143,10 @@ export function resolveProviders({baseProviders,legacyChannels,legacyRelays,over
       const mode=String(v||'').trim().toLowerCase();
       if(!host||!['subscription','payg','disabled'].includes(mode))continue;
       const existing=out.find(p=>p.id.toLowerCase()===host||(p.kind==='subscription'&&p.quotaHost===host));
+      if(host==='claude'&&!Object.prototype.hasOwnProperty.call(map,'antigravity-claude')){
+        const agyClaude=out.find(p=>p.id.toLowerCase()==='antigravity-claude');
+        if(agyClaude)agyClaude.enabled=false;
+      }
       if(mode==='disabled'){
         if(existing)existing.enabled=false;
       }else if(existing){
@@ -347,7 +352,8 @@ export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlHours,
     overrideRelays:relays,
   });
   const cache=readJsonSafe(cacheFile(globalDir),{});
-  const {authority}=resolveBestAuthority(cache?.authority,seed());
+  const seedData=seed();
+  const {authority,source}=resolveBestAuthority(cache?.authority,seedData);
   const updatedAt=authority.fetchedAt||authority.updatedAt;
   const ageHours=age(nowMs,updatedAt,3600000);
   const ageDays=ageHours/24;
@@ -368,7 +374,7 @@ export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlHours,
     display:{currency:resolvedCurrency,fxRate:fx.rate,fxSource:fx.source},
     ttl:{authorityHours:effAuthHours,fxHours:effFxHours,quotaMinutes:effQuotaMins},
     providers:resolvedProviders,
-    authority:{updatedAt,ageHours,ageDays,ttlHours:effAuthHours,stale:!Number.isFinite(ageHours)||ageHours>=effAuthHours},
+    authority:{source,seedAgeDays:age(nowMs,seedData.updatedAt,86400000),updatedAt,ageHours,ageDays,ttlHours:effAuthHours,stale:!Number.isFinite(ageHours)||ageHours>=effAuthHours},
     fx,
     quotas:{
       fetchedAt,
@@ -415,7 +421,7 @@ export async function recommendPlan({
     quotaTtlMinutes:30,
     lowQuotaWarnPercent:20,
     networkTimeoutMs:5000,
-    quotaTimeoutMs:4000,
+    quotaTimeoutMs:12000,
     authorityFeedUrl:'',
     fxFeedUrl:DEFAULT_FX_FEED_URL,
     budgetMode:'balanced',
@@ -500,6 +506,8 @@ export async function recommendPlan({
     }
   }
   if(authorityMeta.fallbackReason)warnings.push(authorityMeta.fallbackReason);
+  authorityMeta.updatedAt=data.fetchedAt||data.updatedAt;
+  if(authorityMeta.source==='seed'&&authorityMeta.ageDays>90)warnings.push(`静态权威数据已陈旧 ${Math.floor(authorityMeta.ageDays)} 天，请更新 defaults/authority-models.json`);
   if(fxMeta.fallbackReason&&(forceRefresh||forceRefreshFx))warnings.push(fxMeta.fallbackReason);
 
   let contract;
@@ -537,7 +545,8 @@ export async function recommendPlan({
       costAdj=calcCostAdj(officialRelCost,role,task,activeBudget,subScale);
       quotaLabel=quotaKnown
         ?values.join('/')+'%'+(penalty?'（额度偏低）':midQuota?'（中水位节流）':'')
-        :'订阅未探测（按能力+消耗档）';
+        :(['antigravity','antigravity-claude'].includes(hostKey)&&quotas?.agyCliInstalled===false
+          ?'订阅（需 agy CLI · 按健康水位）':'订阅未探测（按能力+消耗档）');
     }else{
       const customPrice=resolveProviderPricingOverride(provider,m,data.models);
       let effectivePricing;
@@ -707,7 +716,16 @@ export async function recommendPlan({
 }
 
 export function formatPlanMarkdown(result) {
+  const authority=result.authorityMeta||{};
+  const quota=result.quotaMeta||{};
+  const pools=[...new Set((result.providers||[]).filter(p=>p.enabled&&p.kind==='subscription').map(p=>p.quotaHost||p.id))].map(host=>{
+    const q=quota.hosts?.[host];
+    const values=[q?.left5h,q?.leftWeek].filter(Number.isFinite);
+    return `${host} ${values.length?values.join('/')+'%':(['antigravity','antigravity-claude'].includes(host)&&quota.agyCliInstalled===false?'需 agy CLI':'未探测')}`;
+  });
   const lines=[
+    `> 数据状态：权威分 ${authority.source||'未知'} ${authority.updatedAt?.slice(0,10)||'未知日期'}（${Number.isFinite(authority.ageDays)?Math.floor(authority.ageDays)+' 天':'未知时效'}） · USD/CNY ${result.display?.fxRate??'未知'}（${result.display?.fxSource||'未知'}） · 订阅 ${pools.join('，')||'无'} · 预算 ${result.budgetMode}`,
+    '',
     '| 角色 | 推荐模型 | 供给路由 | 实时计费/额度状态 | 推荐理由 |',
     '| --- | --- | --- | --- | --- |',
     ...Object.entries(result.recommendations).map(([role,r])=>{

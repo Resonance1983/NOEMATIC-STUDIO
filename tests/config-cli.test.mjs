@@ -50,7 +50,43 @@ test('config CLI direct entry and legacy entry produce equivalent results', (t) 
   assert.equal(run('config-cli.mjs', ['--toggle-auto-inbox', 'on']).status, 1);
 });
 
-test('context guard stays within the Stage 1 line limit', () => {
+test('context guard stays within the Stage 1 line limit and uses zero heavy top-level imports', () => {
   const source = fs.readFileSync(path.join(scripts, 'context-guard.mjs'), 'utf8');
   assert.ok(source.trimEnd().split(/\r?\n/).length <= 520);
+  assert.doesNotMatch(source, /^import\s+.*from\s+['"]\.\//m);
+});
+
+test('Stage 2: non-image read_file hook fast-path allows and config-cli --sync-hooks updates hooks.json', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'noematic-stage2-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const globalDir = path.join(dir, 'global');
+  const env = { ...process.env, NOEMATIC_HOME_DIR: dir, NOEMATIC_GLOBAL_DIR: globalDir };
+
+  // Non-image PreToolUse & PostToolUse fast-path
+  const preRes = spawnSync(process.execPath, [path.join(scripts, 'context-guard.mjs'), '--hook', 'pre-tool-use'], {
+    env, input: JSON.stringify({ toolCall: { name: 'read_file', args: { Path: 'README.md' } } }), encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(preRes.status, 0);
+  assert.equal(JSON.parse(preRes.stdout).decision, 'allow');
+
+  const postRes = spawnSync(process.execPath, [path.join(scripts, 'context-guard.mjs'), '--hook', 'post-tool-use'], {
+    env, input: JSON.stringify({ toolCall: { name: 'read_file', args: { Path: 'README.md' } } }), encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(postRes.status, 0);
+  assert.deepEqual(JSON.parse(postRes.stdout), {});
+
+  // --sync-hooks updates isolated hooks file without touching source repo hooks.json
+  const tmpHooks = path.join(dir, 'hooks.json');
+  fs.copyFileSync(path.join(scripts, '..', 'hooks.json'), tmpHooks);
+  const syncRes = spawnSync(process.execPath, [
+    path.join(scripts, 'config-cli.mjs'),
+    '--toggle-image', 'off',
+    '--toggle-accelerate', 'off',
+    '--sync-hooks', '--hooks-file', tmpHooks,
+  ], { env, encoding: 'utf8', timeout: 10000 });
+  assert.equal(syncRes.status, 0, syncRes.stderr);
+  const synced = JSON.parse(fs.readFileSync(tmpHooks, 'utf8'));
+  assert.equal(synced['noematic-studio-image-guard'].enabled, false);
+  assert.equal(synced['noematic-studio-auto-accelerate'].enabled, false);
+  assert.equal(synced['noematic-studio-contract-guard'].enabled, true);
 });

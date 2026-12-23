@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {home,direct} from './runtime-config.mjs';
 const now=()=>new Date().toISOString();
 
@@ -90,11 +91,52 @@ export function readCodexLocalQuota({homeDir=home(),sessionsDir=path.join(homeDi
   return null;
 }
 
+export function parseAgyUsageJson(rawOrObj,nowIso) {
+  const result={antigravity:null,antigravityClaude:null};
+  let groups;
+  try {groups=(typeof rawOrObj==='string'?JSON.parse(rawOrObj):rawOrObj)?.command?.data?.groups;} catch {return result;}
+  if(!Array.isArray(groups)) return result;
+  for(const group of groups) {
+    const name=String(group?.name||'');
+    const key=/gemini/i.test(name)?'antigravity':/claude|3p/i.test(name)?'antigravityClaude':null;
+    if(!key||!Array.isArray(group.buckets)) continue;
+    const gemini=key==='antigravity';
+    const quota={host:gemini?'antigravity':'antigravity-claude',label:gemini?'Antigravity (Gemini)':'Antigravity (Claude)',left5h:null,reset5h:null,leftWeek:null,resetWeek:null,fetchedAt:nowIso};
+    for(const bucket of group.buckets) {
+      if(!bucket||bucket.disabled===true||!['5h','weekly'].includes(bucket.window)||!Number.isFinite(bucket.remaining_fraction)) continue;
+      const weekly=bucket.window==='weekly';
+      const left=weekly?'leftWeek':'left5h';
+      const reset=weekly?'resetWeek':'reset5h';
+      const pct=clampPct(bucket.remaining_fraction*100);
+      if(quota[left]===null||pct<quota[left]) {
+        quota[left]=pct;
+        quota[reset]=formatResetEpoch(Date.parse(bucket.reset_time)/1000,weekly);
+      }
+    }
+    if(quota.left5h!==null||quota.leftWeek!==null) result[key]=quota;
+  }
+  return result;
+}
+
+export function readAntigravityCliQuota({timeoutMs=12000,agyBin,execFileSyncImpl=execFileSync,homeDir=home(),localAppData=process.env.LOCALAPPDATA}={}) {
+  if(process.env.NOEMATIC_OFFLINE==='1'&&!agyBin&&execFileSyncImpl===execFileSync) return {installed:false,antigravity:null,antigravityClaude:null};
+  const localBin=process.platform==='win32'?(localAppData&&path.join(localAppData,'agy','bin','agy.exe')):path.join(homeDir,'.local','bin','agy');
+  const bin=agyBin||(localBin&&fs.existsSync(localBin)?localBin:'agy');
+  const result={installed:false,antigravity:null,antigravityClaude:null};
+  try {
+    const raw=execFileSyncImpl(bin,['usage','--json'],{encoding:'utf8',timeout:timeoutMs,windowsHide:true,stdio:['ignore','pipe','pipe']});
+    return {installed:true,...parseAgyUsageJson(String(raw),now())};
+  } catch(error) {
+    return {...result,installed:bin!=='agy' ? fs.existsSync(bin)||error?.code!=='ENOENT' : error?.code!=='ENOENT'};
+  }
+}
+
 export function probeLocalQuotas(options={}) {
   let codex=null;
   try {codex=readCodexLocalQuota(options);} catch {}
-  const hosts={codex,antigravity:null,claude:null};
-  return {fetchedAt:now(),hosts,available:Object.values(hosts).some(Boolean),warnings:Object.keys(hosts).filter(h=>!hosts[h]).map(h=>h+' 配额未探测')};
+  const agy=readAntigravityCliQuota(options);
+  const hosts={codex,antigravity:agy.antigravity,'antigravity-claude':agy.antigravityClaude,claude:null};
+  return {fetchedAt:now(),hosts,agyCliInstalled:agy.installed,available:Object.values(hosts).some(Boolean),warnings:Object.keys(hosts).filter(h=>!hosts[h]&&(agy.installed||!h.startsWith('antigravity'))).map(h=>h+' 配额未探测')};
 }
 if(direct(import.meta.url))console.log(JSON.stringify(probeLocalQuotas(),null,2));
 

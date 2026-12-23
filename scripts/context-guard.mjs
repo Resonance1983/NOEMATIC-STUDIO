@@ -1,18 +1,10 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  findContractForPath,
-  isMainSessionForInjection,
-  isSameOrInside,
-  isSubagentForExemption,
-  normalizeComparePath,
-  normalizePosix,
-  readFileTailUtf8,
-  readJsonSafe,
-  writeJsonAtomic,
-} from './contract.mjs';
-import { loadGuardConfig, direct } from './runtime-config.mjs';
+import { fileURLToPath } from 'node:url';
+
+let findContractForPath, isMainSessionForInjection, isSameOrInside, isSubagentForExemption,
+  normalizeComparePath, normalizePosix, readFileTailUtf8, readJsonSafe, writeJsonAtomic;
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
 const BASELINE_TOKENS = 45000;
@@ -481,7 +473,7 @@ async function runCli(args) {
       const toolName = payload?.toolCall?.name;
       const toolArgs = payload?.toolCall?.args || {};
       const targetPath = toolArgs.Path || toolArgs.path || toolArgs.file_path || toolArgs.filePath || '';
-      if ((toolName && toolName !== 'read_file') || !isImagePath(targetPath)) {
+      if (payload?.error || toolName !== 'read_file' || !isImagePath(targetPath)) {
         emitJson({ decision: 'allow' });
         return;
       }
@@ -490,11 +482,15 @@ async function runCli(args) {
       const toolName = payload?.toolCall?.name;
       const toolArgs = payload?.toolCall?.args || {};
       const targetPath = toolArgs.Path || toolArgs.path || toolArgs.file_path || toolArgs.filePath || '';
-      if (payload?.error || (toolName && toolName !== 'read_file') || !isImagePath(targetPath)) {
+      if (payload?.error || toolName !== 'read_file' || !isImagePath(targetPath)) {
         emitJson({});
         return;
       }
     }
+    if (!['pre-invocation', 'pre-tool-use', 'post-tool-use'].includes(mode)) return emitJson({});
+    ({ findContractForPath, isMainSessionForInjection, isSameOrInside, isSubagentForExemption,
+      normalizeComparePath, normalizePosix, readFileTailUtf8, readJsonSafe, writeJsonAtomic } = await import('./contract.mjs'));
+    const { loadGuardConfig } = await import('./runtime-config.mjs');
     const cfg = loadGuardConfig();
     if (mode === 'pre-invocation') return handlePreInvocation(payload, cfg);
     if (mode === 'pre-tool-use') return handlePreToolUse(payload, cfg);
@@ -506,7 +502,7 @@ async function runCli(args) {
   await runConfigCli(args);
 }
 
-if (direct(import.meta.url)) {
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runCli(process.argv.slice(2)).catch((err) => {
     if (process.argv.includes('--hook')) {
       const mode = process.argv[process.argv.indexOf('--hook') + 1];

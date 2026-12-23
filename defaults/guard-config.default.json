@@ -6,7 +6,7 @@
     "quotaTtlMinutes": 30,
     "lowQuotaWarnPercent": 20,
     "networkTimeoutMs": 5000,
-    "quotaTimeoutMs": 4000,
+    "quotaTimeoutMs": 12000,
     "authorityFeedUrl": "",
     "fxFeedUrl": "https://open.er-api.com/v6/latest/USD",
     "budgetMode": "balanced",
@@ -24,6 +24,14 @@
         "allowModels": ["google"]
       },
       {
+        "id": "antigravity-claude",
+        "name": "Antigravity (Claude)",
+        "kind": "subscription",
+        "enabled": true,
+        "quotaHost": "antigravity-claude",
+        "allowModels": ["anthropic"]
+      },
+      {
         "id": "codex",
         "name": "Codex",
         "kind": "subscription",
@@ -33,9 +41,9 @@
       },
       {
         "id": "claude",
-        "name": "Claude",
+        "name": "Claude Code",
         "kind": "subscription",
-        "enabled": true,
+        "enabled": false,
         "quotaHost": "claude",
         "allowModels": ["anthropic"]
       },

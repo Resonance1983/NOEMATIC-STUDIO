@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { inspectProjectContract, resolveProjectStudioDir, readJsonSafe, writeJsonAtomic } from './contract.mjs';
 import { hasCodegraphIndex } from './codegraph-index.mjs';
-import { loadGuardConfig, globalPath, direct, root } from './runtime-config.mjs';
+import { loadGuardConfig, globalPath, direct, root, home } from './runtime-config.mjs';
 import { resolveThresholds, resolveInboxDir } from './context-guard.mjs';
 
 const PLUGIN_ROOT = root;
@@ -139,12 +139,18 @@ export async function runConfigCli(args) {
   let dirty = false;
   let action = 'status';
   let actionArg = '';
+  let hooksFile = path.join(home(), '.gemini', 'config', 'plugins', 'noematic-studio', 'hooks.json');
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--help' || a === '-h') {
       action = 'help';
     } else if (a === '--status') {
       action = 'status';
+    } else if (a === '--sync-hooks') {
+      action = 'sync-hooks';
+    } else if (a === '--hooks-file') {
+      if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error('--hooks-file requires a path');
+      hooksFile = path.resolve(args[++i]);
     } else if (a === '--set-preset') {
       const p = String(args[++i] || '').toUpperCase();
       if (!['A', 'B', 'C'].includes(p)) throw new Error(`未知档位 ${p}，可选 A / B / C`);
@@ -377,6 +383,7 @@ export async function runConfigCli(args) {
         '用法: node scripts/config-cli.mjs [选项]（兼容旧入口 context-guard.mjs）',
         '  --status | --doctor ["<dir>"] | --list-providers | --list-relays | --init-inbox "<dir>"',
         '  --help | -h',
+        '  --sync-hooks [--hooks-file "<path>"]',
         '  --set-preset A|B|C | --set-custom <softK> <hardK>',
         '  --set-ponytail-mode compact|full | --set-inbox <dir> | --set-image-threshold <tokens>',
         '  --set-budget saver|balanced|quality | --set-currency CNY|USD | --set-fx-rate <数字|auto>',
@@ -389,6 +396,20 @@ export async function runConfigCli(args) {
     return;
   }
 
+  if (action === 'sync-hooks') {
+    const hooks = JSON.parse(fs.readFileSync(hooksFile, 'utf8').replace(/^\uFEFF/, ''));
+    const sections = { 'context-budget': 'contextBudget', 'image-guard': 'imageGuard', handoff: 'handoff',
+      'auto-accelerate': 'autoAccelerate', 'contract-guard': 'contractGuard', 'shell-guard': 'shellGuard' };
+    const enabled = {};
+    for (const [suffix, section] of Object.entries(sections)) {
+      const id = `noematic-studio-${suffix}`;
+      if (!hooks[id] || typeof hooks[id] !== 'object' || Array.isArray(hooks[id])) throw new Error(`Missing hook group: ${id}`);
+      enabled[id] = hooks[id].enabled = cfg[section].enabled === true;
+    }
+    writeJsonAtomic(hooksFile, hooks);
+    process.stdout.write(`${JSON.stringify({ hooksFile, enabled }, null, 2)}\n`);
+    return;
+  }
   if (action === 'list-providers' || action === 'list-relays') {
     const { resolveProviders } = await import('./model-advisor.mjs');
     const all = resolveProviders({

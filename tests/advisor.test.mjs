@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {loadAuthorityMatrix,loadFxRate,DEFAULT_FX_RATE} from '../scripts/authority.mjs';
 import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown,normalizeModelId} from '../scripts/model-advisor.mjs';
-import {readCodexLocalQuota} from '../scripts/quotas.mjs';
+import {readCodexLocalQuota,parseAgyUsageJson,readAntigravityCliQuota} from '../scripts/quotas.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
@@ -363,4 +363,60 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
  assert.throws(()=>execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--unknown-flag-xyz'],{env:cliEnv,stdio:'pipe'}));
  const cliJson=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','model-advisor.mjs'),'recommend','--task','light','--roles','manager,executor','--json'],{env:cliEnv,encoding:'utf8'}));
  assert.deepEqual(Object.keys(cliJson.recommendations).sort(),['executor','manager']);
+});
+
+test('Stage 2: agy usage JSON parser skips disabled 5h bucket, penalizes 0% weekly Claude, surfaces data freshness & >90d stale seed warning',async t=>{
+ const globalDir=temp(t);
+ const sampleAgyJson=JSON.stringify({
+  status:'SUCCESS',
+  command:{name:'usage',data:{groups:[
+   {name:'Gemini Models',buckets:[
+    {id:'gemini-weekly',window:'weekly',remaining_fraction:0.44436,reset_time:'2026-12-27T01:08:05Z'},
+    {id:'gemini-5h',window:'5h',remaining_fraction:0.93800,reset_time:'2026-12-23T15:32:49Z'},
+   ]},
+   {name:'Claude and GPT models',buckets:[
+    {id:'3p-weekly',window:'weekly',remaining_fraction:0,reset_time:'2026-12-23T16:06:03Z'},
+    {id:'3p-5h',window:'5h',disabled:true,remaining_fraction:1},
+   ]},
+  ]}},
+ });
+ const parsed=parseAgyUsageJson(sampleAgyJson,'2026-12-23T13:30:00.000Z');
+ assert.equal(parsed.antigravity.left5h,93.8);
+ assert.equal(parsed.antigravity.leftWeek,44.4);
+ assert.equal(parsed.antigravityClaude.left5h,null);
+ assert.equal(parsed.antigravityClaude.leftWeek,0);
+
+ // Missing agy CLI falls back silently without throwing
+ const missingAgy=readAntigravityCliQuota({
+  agyBin:'nonexistent-agy-cli-bin-xyz',
+  execFileSyncImpl:()=>{const e=new Error('ENOENT');e.code='ENOENT';throw e;},
+ });
+ assert.equal(missingAgy.installed,false);
+ assert.equal(missingAgy.antigravity,null);
+
+ // 0% weekly Claude triggers -18 penalty so Auditor routes away from exhausted Claude
+ const plan=await recommendPlan({
+  globalDir,nowMs:Date.parse('2026-12-23T13:30:00.000Z'),fxRate:7,task:'standard',roles:['manager','executor','auditor'],forceRefreshQuotas:true,
+  probeQuotasImpl:()=>({
+   hosts:{codex:{left5h:85,leftWeek:75},antigravity:parsed.antigravity,'antigravity-claude':parsed.antigravityClaude,claude:null},
+   agyCliInstalled:true,available:true,warnings:[],
+  }),
+ });
+ assert.notEqual(plan.recommendations.auditor.family,'anthropic');
+ const md=formatPlanMarkdown(plan);
+ assert.match(md,/^> 数据状态：权威分 seed /);
+ assert.match(md,/antigravity 93\.8\/44\.4%/);
+ assert.match(md,/antigravity-claude 0%/);
+
+ // >90d stale seed emits explicit warning and exposes authority.source / seedAgeDays
+ const staleNow=Date.parse('2027-04-15T00:00:00.000Z');
+ const status=getAdvisorCacheStatus({globalDir,nowMs:staleNow});
+ assert.equal(status.authority.source,'seed');
+ assert.ok(status.authority.seedAgeDays>90);
+ const stalePlan=await recommendPlan({
+  globalDir,nowMs:staleNow,fxRate:7,task:'light',roles:['manager'],
+  probeQuotasImpl:()=>({hosts:{},agyCliInstalled:false,available:false,warnings:[]}),
+ });
+ assert.ok(stalePlan.warnings.some(w=>w.includes('defaults/authority-models.json')));
+ assert.match(formatPlanMarkdown(stalePlan),/需 agy CLI/);
 });
