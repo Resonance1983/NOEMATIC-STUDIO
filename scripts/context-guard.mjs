@@ -538,6 +538,24 @@ function handlePostToolUse(payload, cfg) {
   emitJson({});
 }
 
+function parseDurationArg(raw, targetUnit = 'hours') {
+  const s = String(raw || '').trim().toLowerCase();
+  const m = s.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)?$/);
+  if (!m) throw new Error(`无效的 TTL 时长: ${raw}（示例: 30m / 12h / 1d）`);
+  const val = Number(m[1]);
+  if (!Number.isFinite(val) || val <= 0) throw new Error(`TTL 必须大于 0: ${raw}`);
+  const unit = m[2] || (targetUnit === 'minutes' ? 'm' : 'h');
+  const hours = unit.startsWith('d') ? val * 24 : unit.startsWith('h') ? val : val / 60;
+  if (targetUnit === 'minutes') {
+    const mins = Math.round(hours * 60 * 100) / 100;
+    if (mins < 1 || mins > 10080) throw new Error(`配额 TTL 需在 1 分钟到 7 天之间: ${raw}`);
+    return mins;
+  }
+  const roundedHours = Math.round(hours * 100) / 100;
+  if (roundedHours < 0.25 || roundedHours > 720) throw new Error(`TTL 需在 15 分钟到 30 天之间: ${raw}`);
+  return roundedHours;
+}
+
 function parseTokensArg(raw, { allowZero = false } = {}) {
   const s = String(raw || '').trim().toLowerCase();
   if (allowZero && /^(?:0+(?:\.0+)?k?)$/.test(s)) return 0;
@@ -735,6 +753,48 @@ async function runCli(args) {
       }
       setOverride('advisor', 'budgetMode', mode);
       dirty = true;
+    } else if (a === '--set-currency') {
+      const cur = String(args[++i] || '').trim().toUpperCase();
+      if (!['CNY', 'USD'].includes(cur)) throw new Error(`未知币种 ${cur}，可选 CNY | USD`);
+      const nextDisplay = { ...(cfg.advisor?.display || {}), currency: cur };
+      setOverride('advisor', 'display', nextDisplay);
+      dirty = true;
+    } else if (a === '--set-fx-rate') {
+      const raw = String(args[++i] || '').trim().toLowerCase();
+      let nextRate = null;
+      if (!['auto', 'null', 'reset'].includes(raw)) {
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 3 || n > 15) {
+          throw new Error(`无效汇率 ${raw}，请传 3–15 之间的数字或 auto`);
+        }
+        nextRate = Math.round(n * 10000) / 10000;
+      }
+      const nextDisplay = { ...(cfg.advisor?.display || {}), fxRate: nextRate };
+      setOverride('advisor', 'display', nextDisplay);
+      dirty = true;
+    } else if (a === '--set-ttl') {
+      const raw = String(args[++i] || '').trim();
+      let kind = '';
+      let dur = '';
+      if (raw.includes('=')) {
+        [kind, dur] = raw.split('=').map((s) => s.trim());
+      } else {
+        kind = raw;
+        dur = String(args[++i] || '').trim();
+      }
+      kind = kind.toLowerCase();
+      if (kind === 'authority' || kind === 'models') {
+        const hours = parseDurationArg(dur, 'hours');
+        setOverride('advisor', 'authorityTtlHours', hours);
+        if (overrides.advisor && 'authorityTtlDays' in overrides.advisor) delete overrides.advisor.authorityTtlDays;
+      } else if (kind === 'fx' || kind === 'rate') {
+        setOverride('advisor', 'fxTtlHours', parseDurationArg(dur, 'hours'));
+      } else if (kind === 'quota' || kind === 'quotas') {
+        setOverride('advisor', 'quotaTtlMinutes', parseDurationArg(dur, 'minutes'));
+      } else {
+        throw new Error(`未知 TTL 类型 ${kind || '(空)'}，可选 authority | fx | quota（示例: --set-ttl authority=12h）`);
+      }
+      dirty = true;
     } else if (a === '--set-channel') {
       const raw = String(args[++i] || '').trim();
       let host = '';
@@ -751,70 +811,67 @@ async function runCli(args) {
       if (!['subscription', 'payg', 'disabled'].includes(mode)) {
         throw new Error(`未知渠道计费模式 ${mode}，可选 subscription | payg | disabled`);
       }
-      cfg.advisor = cfg.advisor || {};
-      cfg.advisor.channels = { ...(cfg.advisor.channels || {}), [host]: mode };
-      overrides.advisor = overrides.advisor && typeof overrides.advisor === 'object' ? overrides.advisor : {};
-      overrides.advisor.channels = { ...(overrides.advisor.channels || {}), [host]: mode };
+      const { resolveProviders } = await import('./model-advisor.mjs');
+      const nextProviders = resolveProviders({
+        baseProviders: cfg.advisor?.providers,
+        legacyChannels: cfg.advisor?.channels,
+        legacyRelays: cfg.advisor?.relays,
+        overrideChannels: { [host]: mode },
+      });
+      setOverride('advisor', 'providers', nextProviders);
       dirty = true;
-    } else if (a === '--upsert-relay' || a === '--upsert-relay-file') {
+    } else if (a === '--upsert-provider' || a === '--upsert-provider-file' || a === '--upsert-relay' || a === '--upsert-relay-file') {
+      const isFile = a.endsWith('-file');
+      const isRelayFlag = a.includes('-relay');
       const src = args[++i];
-      if (!src) throw new Error(`${a} 需要传入中转站 JSON 或文件路径`);
-      const parsed = a === '--upsert-relay-file'
+      if (!src) throw new Error(`${a} 需要传入供给配置 JSON 或文件路径`);
+      const parsed = isFile
         ? JSON.parse(fs.readFileSync(path.resolve(src), 'utf8').replace(/^\uFEFF/, ''))
         : JSON.parse(src);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('中转站配置必须是 JSON 对象');
+        throw new Error('供给配置必须是 JSON 对象');
       }
-      const id = String(parsed.id || parsed.name || '').trim();
-      if (!id) throw new Error('中转站必须提供 id 或 name');
-      const multipliers = {};
-      if (parsed.multipliers && typeof parsed.multipliers === 'object' && !Array.isArray(parsed.multipliers)) {
-        for (const [k, v] of Object.entries(parsed.multipliers)) {
-          const n = Number(v);
-          if (k && Number.isFinite(n) && n > 0) multipliers[String(k).trim().toLowerCase()] = Math.round(Math.max(0.05, Math.min(10, n)) * 1000) / 1000;
-        }
-      }
-      const aliases = {};
-      if (parsed.aliases && typeof parsed.aliases === 'object' && !Array.isArray(parsed.aliases)) {
-        for (const [k, v] of Object.entries(parsed.aliases)) {
-          const kk = String(k || '').trim();
-          const vv = String(v || '').trim();
-          if (kk && vv) aliases[kk] = vv;
-        }
-      }
-      // Security: intentionally strip any apiKey/token/baseUrl/url fields; never persist secrets in guard-config.json
-      const cleanRelay = {
-        id,
-        name: String(parsed.name || id).trim(),
-        enabled: parsed.enabled !== false,
-        allowModels: Array.isArray(parsed.allowModels) ? parsed.allowModels.map((x) => String(x || '').trim()).filter(Boolean) : [],
-        multipliers,
-        aliases,
-      };
-      const list = Array.isArray(cfg.advisor?.relays) ? [...cfg.advisor.relays] : [];
-      const idx = list.findIndex((r) => String(r?.id || '').toLowerCase() === id.toLowerCase());
-      if (idx >= 0) list[idx] = cleanRelay;
-      else list.push(cleanRelay);
-      setOverride('advisor', 'relays', list);
+      const { sanitizeProvider, resolveProviders } = await import('./model-advisor.mjs');
+      const clean = sanitizeProvider(isRelayFlag ? { ...parsed, kind: 'relay' } : parsed, isRelayFlag ? 'relay' : 'payg');
+      if (!clean) throw new Error('供给配置必须提供 id 或 name');
+      const list = resolveProviders({
+        baseProviders: cfg.advisor?.providers,
+        legacyChannels: cfg.advisor?.channels,
+        legacyRelays: cfg.advisor?.relays,
+      });
+      const idx = list.findIndex((p) => p.id.toLowerCase() === clean.id.toLowerCase());
+      if (idx >= 0) list[idx] = clean;
+      else list.push(clean);
+      setOverride('advisor', 'providers', list);
       dirty = true;
-    } else if (a === '--remove-relay') {
+    } else if (a === '--remove-provider' || a === '--remove-relay') {
       const id = String(args[++i] || '').trim().toLowerCase();
-      if (!id) throw new Error('--remove-relay 需要提供中转站 id');
-      const nextList = (Array.isArray(cfg.advisor?.relays) ? cfg.advisor.relays : []).filter(
-        (r) => String(r?.id || '').toLowerCase() !== id,
-      );
-      setOverride('advisor', 'relays', nextList);
+      if (!id) throw new Error(`${a} 需要提供供给 id`);
+      const { resolveProviders } = await import('./model-advisor.mjs');
+      const list = resolveProviders({
+        baseProviders: cfg.advisor?.providers,
+        legacyChannels: cfg.advisor?.channels,
+        legacyRelays: cfg.advisor?.relays,
+      }).filter((p) => p.id.toLowerCase() !== id);
+      setOverride('advisor', 'providers', list);
       dirty = true;
-    } else if (a === '--toggle-relay') {
+    } else if (a === '--toggle-provider' || a === '--toggle-relay') {
       const id = String(args[++i] || '').trim().toLowerCase();
       const v = String(args[++i] || '').trim().toLowerCase();
-      if (!id || !['on', 'off', 'true', 'false'].includes(v)) throw new Error('用法: --toggle-relay <id> on|off');
-      const list = Array.isArray(cfg.advisor?.relays) ? structuredClone(cfg.advisor.relays) : [];
-      const target = list.find((r) => String(r?.id || '').toLowerCase() === id);
-      if (!target) throw new Error(`未找到中转站: ${id}`);
+      if (!id || !['on', 'off', 'true', 'false'].includes(v)) throw new Error(`用法: ${a} <id> on|off`);
+      const { resolveProviders } = await import('./model-advisor.mjs');
+      const list = resolveProviders({
+        baseProviders: cfg.advisor?.providers,
+        legacyChannels: cfg.advisor?.channels,
+        legacyRelays: cfg.advisor?.relays,
+      });
+      const target = list.find((p) => p.id.toLowerCase() === id);
+      if (!target) throw new Error(`未找到供给源: ${id}`);
       target.enabled = v === 'on' || v === 'true';
-      setOverride('advisor', 'relays', list);
+      setOverride('advisor', 'providers', list);
       dirty = true;
+    } else if (a === '--list-providers') {
+      action = 'list-providers';
     } else if (a === '--list-relays') {
       action = 'list-relays';
     } else if (a === '--toggle-auto-inbox') {
@@ -839,18 +896,27 @@ async function runCli(args) {
     process.stdout.write(
       [
         '用法: node scripts/context-guard.mjs [选项]',
-        '  --status | --doctor ["<dir>"] | --list-relays | --init-inbox "<dir>"',
+        '  --status | --doctor ["<dir>"] | --list-providers | --list-relays | --init-inbox "<dir>"',
         '  --set-preset A|B|C | --set-custom <softK> <hardK>',
-        '  --set-budget saver|balanced|quality | --set-channel <host>=<subscription|payg|disabled>',
-        '  --upsert-relay-file "<json>" | --upsert-relay \'<json>\' | --toggle-relay <id> on|off | --remove-relay <id>',
+        '  --set-budget saver|balanced|quality | --set-currency CNY|USD | --set-fx-rate <数字|auto>',
+        '  --set-ttl <authority|fx|quota>=<如 12h / 30m / 1d>',
+        '  --upsert-provider-file "<json>" | --upsert-provider \'<json>\' | --toggle-provider <id> on|off | --remove-provider <id>',
+        '  （兼容旧别名: --set-channel / --upsert-relay(-file) / --toggle-relay / --remove-relay）',
         '  --toggle-context|image|cleanup|handoff|accelerate|codegraph-auto|ponytail-auto|contract-guard|lane-guard|shell-guard|contract-inject on|off',
       ].join('\n') + '\n',
     );
     return;
   }
 
-  if (action === 'list-relays') {
-    process.stdout.write(`${JSON.stringify(cfg.advisor?.relays || [], null, 2)}\n`);
+  if (action === 'list-providers' || action === 'list-relays') {
+    const { resolveProviders } = await import('./model-advisor.mjs');
+    const all = resolveProviders({
+      baseProviders: cfg.advisor?.providers,
+      legacyChannels: cfg.advisor?.channels,
+      legacyRelays: cfg.advisor?.relays,
+    });
+    const out = action === 'list-relays' ? all.filter((p) => p.kind === 'relay') : all;
+    process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
     return;
   }
   if (action === 'init-inbox') {

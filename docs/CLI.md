@@ -25,53 +25,55 @@ node "<plugin_root>/scripts/context-guard.mjs" --doctor "<项目绝对路径>"
 
 ---
 
-## 2. 模型顾问与计费模式
+## 2. 模型顾问、展示币种与自定义 TTL
 
 ```powershell
-# 查看权威评分缓存、各渠道计费/额度与中转站摘要
+# 查看权威评分、汇率、各供给路由与 TTL 缓存状态
 node "<plugin_root>/scripts/model-advisor.mjs" status
 
 # 生成角色分工建议表（当某未锁定角色有 ≥3 个候选与第 1 名分差 ≤1.0 分时，自动附带候选实测算分表）
 # --task: light | standard | heavy
 # --budget: saver | balanced | quality
 # --roles: 自由指定逗号分隔的角色子集（如 manager,executor 或 manager,frontend,auditor），不传则默认 4 角色
-# 可选: --frontend --tester --refresh --refresh-quotas --refresh-authority --json
+# 可选: --currency CNY|USD --frontend --tester --refresh --refresh-quotas --refresh-authority --refresh-fx --json
 node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --project "<项目目录>"
 node "<plugin_root>/scripts/model-advisor.mjs" recommend --task light --roles manager,executor
 
-# 分渠道设置计费模式：subscription（订阅）| payg（按量计费）| disabled（未开通过滤）
-# 内置 25 模型矩阵中的 5 个国产渠道（kimi / qwen / glm / minimax / hunyuan）默认 disabled，按需开启或走中转站
-node "<plugin_root>/scripts/context-guard.mjs" --set-channel antigravity=payg --set-channel claude=disabled --set-channel kimi=payg
+# 预算倾向、展示币种与汇率（默认 12h 自动探测汇率，显式设定数字后跳过网络探测，传 auto 恢复自动）
+node "<plugin_root>/scripts/context-guard.mjs" --set-budget saver --set-currency CNY --set-fx-rate auto
 
-# 设置预算倾向：saver（省钱优先）| balanced（均衡默认）| quality（效果优先）
-node "<plugin_root>/scripts/context-guard.mjs" --set-budget saver
+# 自定义三项刷新 TTL（默认: authority=3d / fx=12h / quota=30m，支持 m / h / d 单位）
+node "<plugin_root>/scripts/context-guard.mjs" --set-ttl authority=3d --set-ttl fx=12h --set-ttl quota=30m
 ```
 
 ---
 
-## 3. 中转站 / 企业网关配置
+## 3. 个人供给路由配置（订阅 / 按量 API / 中转站统一管理）
 
-推荐使用 `--upsert-relay-file` 传入配置文件（Windows PowerShell 5.1 / macOS / Linux 通用，避免引号转义问题）。系统自动只保留 `{ id, name, enabled, allowModels, multipliers, aliases }`，强制剔除任何 `apiKey` / `token` / `baseUrl` / `url` 字段。
+公共模型库只存客观 7 维能力与官方公开牌价；你个人开通的订阅、按量 API 与中转站统一存在 `~/.agents/global/guard-config.json` 的 `advisor.providers[]` 白名单中（未配置的厂商不会进入推荐池）。推荐使用 `--upsert-provider-file` 传入配置，系统严格只保留 `{ id, name, kind, enabled, quotaHost, allowModels, multiplier, multipliers, pricing, aliases }`，强制剔除任何 `apiKey` / `token` / `baseUrl` / `url` 字段。
 
 ```powershell
-# 示例：将官方未开通渠道禁用后，配置多个中转站自动比价
-node "<plugin_root>/scripts/context-guard.mjs" --set-channel antigravity=disabled --set-channel codex=disabled --set-channel claude=disabled
+# 快捷切换官方供给计费模式（兼容命令，底层直接更新 providers[]）
+node "<plugin_root>/scripts/context-guard.mjs" --set-channel antigravity=payg --set-channel claude=disabled
 
+# 示例：添加一个支持倍率 + 实价覆盖的公司中转站供给源
 @'
 {
   "id": "corp",
   "name": "公司网关",
+  "kind": "relay",
   "allowModels": ["claude-sonnet-5-5", "gpt-6.2-sol", "deepseek-v4.1-flash"],
-  "multipliers": { "claude": 0.8, "default": 1.0 },
+  "multipliers": { "anthropic": 0.5, "default": 1.0 },
+  "pricing": { "claude-sonnet-5-5": { "input": 6, "output": 30, "currency": "CNY" } },
   "aliases": { "claude-sonnet-5-5": "corp/claude-sonnet-5.5" }
 }
-'@ | Set-Content -Encoding UTF8 relay-corp.json
-node "<plugin_root>/scripts/context-guard.mjs" --upsert-relay-file relay-corp.json
+'@ | Set-Content -Encoding UTF8 provider-corp.json
+node "<plugin_root>/scripts/context-guard.mjs" --upsert-provider-file provider-corp.json
 
-# 查看 / 开关 / 删除中转站
-node "<plugin_root>/scripts/context-guard.mjs" --list-relays
-node "<plugin_root>/scripts/context-guard.mjs" --toggle-relay corp off
-node "<plugin_root>/scripts/context-guard.mjs" --remove-relay corp
+# 查看 / 开关 / 删除供给源（旧 --list-relays / --toggle-relay / --remove-relay 保持兼容）
+node "<plugin_root>/scripts/context-guard.mjs" --list-providers
+node "<plugin_root>/scripts/context-guard.mjs" --toggle-provider corp off
+node "<plugin_root>/scripts/context-guard.mjs" --remove-provider corp
 ```
 
 ---

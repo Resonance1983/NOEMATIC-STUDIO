@@ -1,7 +1,12 @@
 {
-  "schemaVersion": 1,
-  "snapshotVersion": "refreshed-2026-12-23",
-  "updatedAt": "2026-12-23T02:45:00.000Z",
+  "schemaVersion": 2,
+  "snapshotVersion": "clean-2026-12-23",
+  "updatedAt": "2026-12-23T04:20:00.000Z",
+  "pricingBasis": {
+    "unit": "per 1M tokens",
+    "outputWeight": 0.75,
+    "baselineBlendedUsd": 8.0
+  },
   "sources": {
     "webdev_arena": { "label": "网页开发与视觉实现", "url": "https://arena.ai/leaderboard/code/webdev" },
     "swebench": { "label": "真实软件缺陷修复 (SWE-bench Pro / rebench)", "url": "https://www.swebench.com/" },
@@ -9,234 +14,183 @@
     "aider": { "label": "多语言代码编辑", "url": "https://aider.chat/docs/leaderboards/" },
     "gpqa": { "label": "高难度科学推理", "url": "https://artificialanalysis.ai/" },
     "termbench": { "label": "终端操作与代理执行 (Terminal-Bench 4.1)", "url": "https://www.tbench.ai/" },
-    "arena_overall": { "label": "综合对话与人类偏好", "url": "https://arena.ai/leaderboard/chat/text" },
-    "aa_index": { "label": "综合智能与成本效率 (Artificial Analysis / BenchLM)", "url": "https://artificialanalysis.ai/" }
+    "arena_overall": { "label": "综合对话与人类偏好", "url": "https://arena.ai/leaderboard/chat/text" }
   },
   "models": [
     {
       "id": "gpt-6.3-astra",
-      "host": "codex",
       "family": "openai",
-      "costTier": "flagship",
-      "relativeCost": 4,
-      "costHint": "¥56/¥280 per 1M",
-      "scores": { "ui": 97, "fix": 93, "code": 95, "edit": 93, "arch": 96, "agent": 96, "chat": 97, "value": 84 }
+      "officialProvider": "codex",
+      "officialPricing": { "input": 8, "output": 40, "currency": "USD" },
+      "scores": { "ui": 97, "fix": 93, "code": 95, "edit": 93, "arch": 96, "agent": 96, "chat": 97 }
     },
     {
       "id": "gpt-6.2-astra",
-      "host": "codex",
       "family": "openai",
-      "costTier": "flagship",
-      "relativeCost": 4,
-      "costHint": "¥56/¥280 per 1M",
-      "scores": { "ui": 93, "fix": 90, "code": 92, "edit": 90, "arch": 93, "agent": 92, "chat": 93, "value": 78 }
+      "officialProvider": "codex",
+      "officialPricing": { "input": 8, "output": 40, "currency": "USD" },
+      "scores": { "ui": 93, "fix": 90, "code": 92, "edit": 90, "arch": 93, "agent": 92, "chat": 93 }
     },
     {
       "id": "gpt-6.2-sol",
-      "host": "codex",
       "family": "openai",
-      "costTier": "balanced",
-      "relativeCost": 1,
-      "costHint": "¥14/¥70 per 1M",
-      "scores": { "ui": 87, "fix": 94, "code": 94, "edit": 93, "arch": 88, "agent": 91, "chat": 87, "value": 91 }
+      "officialProvider": "codex",
+      "officialPricing": { "input": 2, "output": 10, "currency": "USD" },
+      "scores": { "ui": 87, "fix": 94, "code": 94, "edit": 93, "arch": 88, "agent": 91, "chat": 87 }
     },
     {
       "id": "gpt-6.1-terra",
-      "host": "codex",
       "family": "openai",
-      "costTier": "balanced",
-      "relativeCost": 0.4,
-      "costHint": "¥5.6/¥28 per 1M",
-      "scores": { "ui": 86, "fix": 86, "code": 87, "edit": 86, "arch": 85, "agent": 86, "chat": 85, "value": 88 }
+      "officialProvider": "codex",
+      "officialPricing": { "input": 0.8, "output": 4, "currency": "USD" },
+      "scores": { "ui": 86, "fix": 86, "code": 87, "edit": 86, "arch": 85, "agent": 86, "chat": 85 }
     },
     {
       "id": "gpt-6-luna",
-      "host": "codex",
       "family": "openai",
-      "costTier": "economy",
-      "relativeCost": 0.04,
-      "costHint": "¥0.56/¥2.8 per 1M",
-      "scores": { "ui": 73, "fix": 74, "code": 76, "edit": 75, "arch": 74, "agent": 75, "chat": 76, "value": 82 }
+      "officialProvider": "codex",
+      "officialPricing": { "input": 0.08, "output": 0.4, "currency": "USD" },
+      "scores": { "ui": 73, "fix": 74, "code": 76, "edit": 75, "arch": 74, "agent": 75, "chat": 76 }
     },
     {
       "id": "claude-opus-5-5",
-      "host": "claude",
       "family": "anthropic",
-      "costTier": "flagship",
-      "relativeCost": 2,
-      "costHint": "¥28/¥140 per 1M",
-      "scores": { "ui": 96, "fix": 96, "code": 93, "edit": 96, "arch": 94, "agent": 95, "chat": 92, "value": 83 }
+      "officialProvider": "claude",
+      "officialPricing": { "input": 4, "output": 20, "currency": "USD" },
+      "scores": { "ui": 96, "fix": 96, "code": 93, "edit": 96, "arch": 94, "agent": 95, "chat": 92 }
     },
     {
       "id": "claude-sonnet-5-5",
-      "host": "claude",
       "family": "anthropic",
-      "costTier": "balanced",
-      "relativeCost": 1,
-      "costHint": "¥14/¥70 per 1M",
-      "scores": { "ui": 92, "fix": 91, "code": 90, "edit": 92, "arch": 89, "agent": 92, "chat": 86, "value": 88 }
+      "officialProvider": "claude",
+      "officialPricing": { "input": 2, "output": 10, "currency": "USD" },
+      "scores": { "ui": 92, "fix": 91, "code": 90, "edit": 92, "arch": 89, "agent": 92, "chat": 86 }
     },
     {
       "id": "claude-haiku-5-5",
-      "host": "claude",
       "family": "anthropic",
-      "costTier": "economy",
-      "relativeCost": 0.05,
-      "costHint": "¥0.7/¥3.5 per 1M",
-      "scores": { "ui": 78, "fix": 76, "code": 77, "edit": 79, "arch": 75, "agent": 76, "chat": 80, "value": 88 }
+      "officialProvider": "claude",
+      "officialPricing": { "input": 0.1, "output": 0.5, "currency": "USD" },
+      "scores": { "ui": 78, "fix": 76, "code": 77, "edit": 79, "arch": 75, "agent": 76, "chat": 80 }
     },
     {
       "id": "gemini-4-neon",
-      "host": "antigravity",
       "family": "google",
-      "costTier": "flagship",
-      "relativeCost": 1.5,
-      "costHint": "¥21/¥105 per 1M",
-      "scores": { "ui": 90, "fix": 89, "code": 90, "edit": 87, "arch": 95, "agent": 90, "chat": 94, "value": 87 }
+      "officialProvider": "antigravity",
+      "officialPricing": { "input": 3, "output": 15, "currency": "USD" },
+      "scores": { "ui": 90, "fix": 89, "code": 90, "edit": 87, "arch": 95, "agent": 90, "chat": 94 }
     },
     {
       "id": "gemini-4-carbon",
-      "host": "antigravity",
       "family": "google",
-      "costTier": "flagship",
-      "relativeCost": 2,
-      "costHint": "¥28/¥140 per 1M",
-      "scores": { "ui": 89, "fix": 91, "code": 91, "edit": 89, "arch": 95, "agent": 90, "chat": 95, "value": 82 }
+      "officialProvider": "antigravity",
+      "officialPricing": { "input": 4, "output": 20, "currency": "USD" },
+      "scores": { "ui": 89, "fix": 91, "code": 91, "edit": 89, "arch": 95, "agent": 90, "chat": 95 }
     },
     {
       "id": "gemini-helium",
-      "host": "antigravity",
       "family": "google",
-      "costTier": "balanced",
-      "relativeCost": 0.75,
-      "costHint": "¥10.5/¥52.5 per 1M",
-      "scores": { "ui": 88, "fix": 85, "code": 87, "edit": 84, "arch": 89, "agent": 86, "chat": 88, "value": 93 }
+      "officialProvider": "antigravity",
+      "officialPricing": { "input": 1.5, "output": 7.5, "currency": "USD" },
+      "scores": { "ui": 88, "fix": 85, "code": 87, "edit": 84, "arch": 89, "agent": 86, "chat": 88 }
     },
     {
       "id": "gemini-4-hydrogen",
-      "host": "antigravity",
       "family": "google",
-      "costTier": "economy",
-      "relativeCost": 0.75,
-      "costHint": "¥10.5/¥52.5 per 1M",
-      "scores": { "ui": 82, "fix": 83, "code": 86, "edit": 82, "arch": 87, "agent": 83, "chat": 85, "value": 92 }
+      "officialProvider": "antigravity",
+      "officialPricing": { "input": 1.5, "output": 7.5, "currency": "USD" },
+      "scores": { "ui": 82, "fix": 83, "code": 86, "edit": 82, "arch": 87, "agent": 83, "chat": 85 }
     },
     {
       "id": "gemini-4-argon",
-      "host": "antigravity",
       "family": "google",
-      "costTier": "balanced",
-      "relativeCost": 1,
-      "costHint": "¥14/¥70 per 1M",
-      "scores": { "ui": 84, "fix": 85, "code": 86, "edit": 83, "arch": 89, "agent": 84, "chat": 87, "value": 86 }
+      "officialProvider": "antigravity",
+      "officialPricing": { "input": 2, "output": 10, "currency": "USD" },
+      "scores": { "ui": 84, "fix": 85, "code": 86, "edit": 83, "arch": 89, "agent": 84, "chat": 87 }
     },
     {
       "id": "gemini-3.8-flash",
-      "host": "antigravity",
       "family": "google",
-      "costTier": "economy",
-      "relativeCost": 0.38,
-      "costHint": "¥5.25/¥26.25 per 1M",
-      "scores": { "ui": 79, "fix": 78, "code": 80, "edit": 78, "arch": 80, "agent": 79, "chat": 81, "value": 89 }
+      "officialProvider": "antigravity",
+      "officialPricing": { "input": 0.75, "output": 3.75, "currency": "USD" },
+      "scores": { "ui": 79, "fix": 78, "code": 80, "edit": 78, "arch": 80, "agent": 79, "chat": 81 }
     },
     {
       "id": "gemini-3.5-flash-lite",
-      "host": "antigravity",
       "family": "google",
-      "costTier": "economy",
-      "relativeCost": 0.23,
-      "costHint": "¥2.1/¥17.5 per 1M",
-      "scores": { "ui": 68, "fix": 67, "code": 70, "edit": 68, "arch": 69, "agent": 68, "chat": 72, "value": 86 }
+      "officialProvider": "antigravity",
+      "officialPricing": { "input": 0.3, "output": 2.5, "currency": "USD" },
+      "scores": { "ui": 68, "fix": 67, "code": 70, "edit": 68, "arch": 69, "agent": 68, "chat": 72 }
     },
     {
       "id": "deepseek-v4.1-flash",
-      "host": "deepseek",
       "family": "deepseek",
-      "costTier": "economy",
-      "relativeCost": 0.12,
-      "costHint": "¥2/¥8 per 1M (cache ¥0.04)",
-      "scores": { "ui": 80, "fix": 86, "code": 91, "edit": 85, "arch": 90, "agent": 85, "chat": 83, "value": 96 }
+      "officialProvider": "deepseek",
+      "officialPricing": { "input": 2, "output": 8, "currency": "CNY" },
+      "scores": { "ui": 80, "fix": 86, "code": 91, "edit": 85, "arch": 90, "agent": 85, "chat": 83 }
     },
     {
       "id": "deepseek-v4-flash-vision-exp",
-      "host": "deepseek",
       "family": "deepseek",
-      "costTier": "economy",
-      "relativeCost": 0.12,
-      "costHint": "¥2/¥8 per 1M",
-      "scores": { "ui": 82, "fix": 80, "code": 83, "edit": 79, "arch": 82, "agent": 79, "chat": 80, "value": 93 }
+      "officialProvider": "deepseek",
+      "officialPricing": { "input": 2, "output": 8, "currency": "CNY" },
+      "scores": { "ui": 82, "fix": 80, "code": 83, "edit": 79, "arch": 82, "agent": 79, "chat": 80 }
     },
     {
       "id": "kimi-k3.1-pro",
-      "host": "kimi",
       "family": "moonshot",
-      "costTier": "balanced",
-      "relativeCost": 0.96,
-      "costHint": "¥13/¥68 per 1M",
-      "scores": { "ui": 84, "fix": 87, "code": 88, "edit": 86, "arch": 89, "agent": 87, "chat": 87, "value": 88 }
+      "officialProvider": "kimi",
+      "officialPricing": { "input": 13, "output": 68, "currency": "CNY" },
+      "scores": { "ui": 84, "fix": 87, "code": 88, "edit": 86, "arch": 89, "agent": 87, "chat": 87 }
     },
     {
       "id": "qwen4-max",
-      "host": "qwen",
       "family": "alibaba",
-      "costTier": "balanced",
-      "relativeCost": 0.33,
-      "costHint": "¥7/¥21 per 1M",
-      "scores": { "ui": 88, "fix": 85, "code": 87, "edit": 85, "arch": 87, "agent": 86, "chat": 86, "value": 85 }
+      "officialProvider": "qwen",
+      "officialPricing": { "input": 7, "output": 21, "currency": "CNY" },
+      "scores": { "ui": 88, "fix": 85, "code": 87, "edit": 85, "arch": 87, "agent": 86, "chat": 86 }
     },
     {
       "id": "glm-5.4",
-      "host": "glm",
       "family": "zhipu",
-      "costTier": "balanced",
-      "relativeCost": 0.43,
-      "costHint": "¥8/¥28 per 1M",
-      "scores": { "ui": 81, "fix": 86, "code": 87, "edit": 85, "arch": 86, "agent": 86, "chat": 83, "value": 89 }
+      "officialProvider": "glm",
+      "officialPricing": { "input": 8, "output": 28, "currency": "CNY" },
+      "scores": { "ui": 81, "fix": 86, "code": 87, "edit": 85, "arch": 86, "agent": 86, "chat": 83 }
     },
     {
       "id": "glm-5.3-flash",
-      "host": "glm",
       "family": "zhipu",
-      "costTier": "economy",
-      "relativeCost": 0.03,
-      "costHint": "¥0.56/¥1.96 per 1M",
-      "scores": { "ui": 73, "fix": 75, "code": 78, "edit": 75, "arch": 76, "agent": 76, "chat": 77, "value": 81 }
+      "officialProvider": "glm",
+      "officialPricing": { "input": 0.56, "output": 1.96, "currency": "CNY" },
+      "scores": { "ui": 73, "fix": 75, "code": 78, "edit": 75, "arch": 76, "agent": 76, "chat": 77 }
     },
     {
       "id": "MiniMax-M4",
-      "host": "minimax",
       "family": "minimax",
-      "costTier": "balanced",
-      "relativeCost": 0.3,
-      "costHint": "¥5/¥20 per 1M",
-      "scores": { "ui": 86, "fix": 84, "code": 86, "edit": 84, "arch": 86, "agent": 85, "chat": 87, "value": 88 }
+      "officialProvider": "minimax",
+      "officialPricing": { "input": 5, "output": 20, "currency": "CNY" },
+      "scores": { "ui": 86, "fix": 84, "code": 86, "edit": 84, "arch": 86, "agent": 85, "chat": 87 }
     },
     {
       "id": "MiniMax-M3.1-Flash",
-      "host": "minimax",
       "family": "minimax",
-      "costTier": "economy",
-      "relativeCost": 0.06,
-      "costHint": "¥1/¥4 per 1M",
-      "scores": { "ui": 74, "fix": 74, "code": 76, "edit": 74, "arch": 75, "agent": 75, "chat": 78, "value": 83 }
+      "officialProvider": "minimax",
+      "officialPricing": { "input": 1, "output": 4, "currency": "CNY" },
+      "scores": { "ui": 74, "fix": 74, "code": 76, "edit": 74, "arch": 75, "agent": 75, "chat": 78 }
     },
     {
       "id": "Hy4",
-      "host": "hunyuan",
       "family": "tencent",
-      "costTier": "balanced",
-      "relativeCost": 0.29,
-      "costHint": "¥6/¥18 per 1M",
-      "scores": { "ui": 82, "fix": 82, "code": 84, "edit": 82, "arch": 85, "agent": 82, "chat": 85, "value": 86 }
+      "officialProvider": "hunyuan",
+      "officialPricing": { "input": 6, "output": 18, "currency": "CNY" },
+      "scores": { "ui": 82, "fix": 82, "code": 84, "edit": 82, "arch": 85, "agent": 82, "chat": 85 }
     },
     {
       "id": "Hy4-flash",
-      "host": "hunyuan",
       "family": "tencent",
-      "costTier": "economy",
-      "relativeCost": 0.01,
-      "costHint": "¥0.1/¥0.4 per 1M",
-      "scores": { "ui": 70, "fix": 71, "code": 73, "edit": 71, "arch": 72, "agent": 71, "chat": 76, "value": 76 }
+      "officialProvider": "hunyuan",
+      "officialPricing": { "input": 0.1, "output": 0.4, "currency": "CNY" },
+      "scores": { "ui": 70, "fix": 71, "code": 73, "edit": 71, "arch": 72, "agent": 71, "chat": 76 }
     }
   ]
 }
