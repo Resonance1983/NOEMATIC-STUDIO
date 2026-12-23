@@ -1,64 +1,56 @@
-# 规划与派发
+# Planning & Dispatch
 
-## 检查当前环境
+## Environment Check
 
-启动时检查 Skills、Custom Agents、Subagents、并行调度和每角色模型选择的实际可用性，以及现行的配置格式。读取已有设置和项目限制。能力不可用时在预规划中列明限制、影响及可行的替代方式。
+At startup, verify actual availability of Skills, Custom Agents, Subagents, parallel scheduling, per-role model selection, and active configuration formats. Read existing settings and project constraints. Document any unavailable capabilities, their impact, and viable alternatives in the pre-plan.
 
-## 预规划
+## Pre-Planning
 
-先只读调研项目能回答的问题。围绕用户必须决定的目标、兼容性或关键取舍逐题提问，给出建议和后果。用户选择原生访谈时，在 Antigravity 输入 `/plan /grill-me <需求>`，结束后在同一聊天输入 `/noematic-studio 根据访谈结论做工程预规划，等我批准`。读取已有结论，后续审批仍覆盖 Noematic Studio 的分工、验收和版本管理范围。
+Research everything the codebase can answer in read-only mode first. Ask focused questions one by one for goals, compatibility, or trade-offs only the user can decide, presenting a recommendation and consequences. If the user chooses native interviewing (`/plan /grill-me <requirements>`), read its conclusions when they follow up with `/noematic-studio` and keep full approval coverage over roles, audit policy, and version control.
 
-- **L1** 在施工前明确最终目标、核心功能、总体架构、技术约束、设计原则、质量要求和最终验收标准。
-- **L2** 在施工前给出总体阶段与模块切分。结合目标范围、复杂度、专业要求、模块依赖、验收难度、技术风险、资源和协调成本确定阶段数量。每阶段给出目标、主要任务、前置依赖、交付物、验收项和所需角色。实施中持续细化。并行任务应可独立验收且文件所有权互不冲突。
-- **L3** 实施时由负责角色细化代码、算法、数据结构、内部接口与文件组织、局部选型、测试和性能。可先研究、比较或验证潜在改进。符合批准的目标、架构和约束的实现细节由团队决定。重大调整要提交变更建议和证据，取得用户批准后实施。
-- **图谱** 预规划用 `upstreams.mjs graph probe "<项目目录>"` 只读探测。经开工批准或用户明确要求初始化后，再按获准目录运行 `graph ensure` 建库或同步。新项目源码不足时保留 `deferred_greenfield`，首次独立审计前再次检查，索引仍不可用时交接文件清单、差异和搜索证据。
-- **计划审计** 检查目标、架构、路线可行性、阶段与依赖、风险、验收可验证性和关键遗漏或矛盾。可请独立 Auditor 审查已授权的只读任务，或由 Manager 组织只读计划复核并说明独立性。重大缺陷先修正，合理的 L3 待定项留给实施。
+- **L1**: define final goals, core features, overall architecture, technical constraints, design principles, quality bar, and final acceptance criteria before editing.
+- **L2**: define stages and module splits before editing. Size stage count to scope, complexity, domain boundaries, dependencies, verification cost, and risk. Specify each stage's goal, main tasks, dependencies, deliverables, acceptance criteria, and required roles. Parallel tasks must be independently verifiable with non-overlapping file ownership.
+- **L3**: refined during execution by owning roles (code, algorithms, data structures, internal interfaces, local library choices, tests, performance). Submit a change proposal with evidence for user approval before any major architectural shift.
+- **Code Graph**: probe read-only with `upstreams.mjs graph probe "<project_dir>"` during pre-planning. Run `graph ensure` only after launch approval or explicit user request. Keep `deferred_greenfield` for new repos with too few source files, re-check before the first independent audit, and hand over file lists/diffs/search evidence if an index is still unavailable.
+- **Plan Audit**: check goal alignment, architecture feasibility, stage dependencies, risks, verifiable acceptance criteria, and omissions. Use an independent Auditor or Manager read-only plan review (stating independence clearly). Fix major defects before coding; leave reasonable L3 details for implementation.
 
-按[预规划与阶段记录](../templates/project.md)整理报告。写清复杂度依据、阶段目标与交付、并行安排、风险、版本管理建议及替代方案、施工中待定事项。交付开工确认表后暂停，等待用户批准当前版本，或提交修改后重新确认。能清楚指向当前方案的「批准，按表开工」可一次确认组成、模型、协作方式和获准范围。仍有待定的角色或模型时先解决这些选择。
+Format the pre-plan per [Project Pre-Plan & Stage Ledger](../templates/project.md). Pause after presenting the Launch Approval Table and wait for explicit approval (or revisions). Resolve any undecided roles or models before dispatching work.
 
-## 仓库与版本管理
+## Repository & Version Control
 
-- 识别现有工具、配置、工作区状态和相关历史。沿用项目的管理方式，保护历史和未提交改动。没有版本管理时，按工程规模、复杂度、协作和可追溯性评估。适用时优先推荐本地 Git，也可建议其他方式或保留无版本管理并说明风险。
-- 将推荐理由、替代方式和对并行协作的影响纳入预规划。初始化仓库、分支、工作树、提交和配置变更按用户批准的范围执行。
-- 使用 Git 时，在重大改动前保留可恢复的基线，按约定在重要阶段建立有意义的本地提交。描述实际改动，避免把密钥、凭证和敏感文件带入提交。根据任务独立性使用分支或工作树，明确文件所有权。Manager 负责集成和冲突处理，并在集成后复核受影响的验收证据。
-- **插件产物目录约束**：Noematic Studio 写入目标项目的自有产物统一收拢于 `.agents/noematic-studio/`（`PITFALLS.md` 入 Git；`handoff.md`、`history/`、`images/` 以及根目录 `.codegraph/` 统一由脚本写入 `.git/info/exclude`，保持 `git status` 零污染）；过程性预规划文档优先写入会话 Artifact，长期文档收拢至 `docs/`，避免项目根目录繁杂。
-- 远程推送、破坏性历史操作、生产部署、不可逆数据库迁移和重要数据删除须有明确授权。
+- Inspect existing VCS tools, config, working tree state, and history. Preserve uncommitted changes and existing conventions. Recommend local Git when none exists, stating rationale and alternatives.
+- Keep a recoverable baseline before major refactors, make meaningful local commits per stage, and never commit secrets or credentials. Use branches or worktrees according to task independence, with clear file ownership. The Manager integrates changes and re-verifies impacted acceptance criteria.
+- **Plugin Artifact Layout**: keep all Noematic Studio artifacts under `.agents/noematic-studio/` (`contract.json` and `PITFALLS.md` tracked in Git; `handoff.md`, `history/`, `images/`, `last-cli-brain.json`, and root `.codegraph/` added to `.git/info/exclude`). Keep process plans in conversation artifacts and long-lived docs in `docs/`.
+- Require explicit user consent for remote pushes, destructive history rewrites, production deployments, irreversible migrations, and major data deletions.
 
-## 团队（仅作推荐参考，不强制套用）
+## Team Sizing (Advisory Reference Only)
 
-| 复杂度 | 推荐起始方案 |
+| Complexity | Suggested Starting Setup |
 | --- | --- |
-| 简单 | Manager + Executor |
-| 中等 | Manager + Executor + Auditor |
-| 较复杂 | Manager + Architect + 2 个 Executor + Auditor |
-| 大型 | Manager + 按领域配置多个 Architect、Executor、Auditor 和 Tester |
+| Light | Manager + Executor |
+| Standard | Manager + Executor + Auditor |
+| Complex | Manager + Architect + 2 Executors + Auditor |
+| Large | Manager + domain Architects, Executors, Auditors, and Testers as needed |
 
-上表仅作为快速起步参考，**不强制按固定模板配齐全部角色**。用户与 Manager 可按任务实际需要自由增减、合并或省略角色（配合 `model-advisor.mjs recommend --roles <逗号分隔角色>` 只为实际参与的角色生成推荐）。Manager 负责总体规划、分工、进度、协调与质量，Architect 提供方案，Executor 负责实现，Auditor 负责独立验收，Tester 提供验证证据。**推荐精简实践**：L1/L2 架构已在预规划定型后，无需常驻独立 Architect（局部难题由 Manager 按需单次只读咨询即可）；默认由 Executor 随业务改动同步补齐模块级单元测试，减少 Tester 冷启动重读全部接口的上下文损耗，仅在需跨模型/跨视角集成对抗或复杂故障注入时单设 Tester。**不可合并底线**：若本次规划启用了独立只读 Auditor，严禁将其与业务代码或测试代码作者合并，避免按偏差实现写出的测试反向掩盖真实缺陷。多个 Executor 按独立模块分工，多个 Auditor 可按架构、代码质量或防御性安全审查分工。简单工程可由未参与创作的 Manager 审计或由用户决定跳过独立审计。
+This table is a starting reference only—**never force all roles when a lighter team suffices**. Add, merge, or omit roles freely (pass `--roles manager,executor,...` to `model-advisor.mjs recommend`). Once L1/L2 architecture is settled, a dedicated Architect is rarely needed continuously. By default, Executors add module-level unit tests alongside implementation to avoid cold-start context overhead; add a dedicated Tester when cross-model adversarial testing or complex fault injection is needed. **Non-negotiable boundary**: when independent read-only auditing is enabled, NEVER merge the Auditor with business-code or test-code authors.
 
-## 开工确认
+## Launch Approval
 
-- 将当前预规划的协作方式、选用理由、预计并行方式、备用路径和审批范围列给用户。由 Manager 给出选择，用户可调整。
-- 按角色或实际任务组列人数、职责、负责范围、拟用模型或宿主档位、选择理由。同一角色有不同模型时分行。明确继承哪一会话的模型。宿主需要的 Swarm 支持角色也列进去。
-- 以会话可见的选择器、已暴露的查询工具和真实派发参数为依据。宿主只允许继承或按档位选择时，在表里写清实际粒度。未确认的具体模型标为待确定。用户可选择批准继承或指定宿主支持的模型。若需从 UI 更换 Manager 的模型，切换后核对再派发。
-- 当前会话提供 `ask_question` 时，优先让用户点选批准当前确认表、修改选择或暂缓。需要单独选择时，可就协作方式、模型档位和版本操作范围给出选项。保留确认表和用户实际选择，再判断获准范围。工具不可用时接受明确的文字批准。
-- 先记录用户对当前方案的明确批准，再创建 Worker 或派发施工。批准须覆盖表中的团队、模型、协作方式及获准的项目操作。**批准生效时，立即将锁定的角色模型（含外部 CLI）、三档通道阈值与受保护路径（`greenMaxFiles` / `protectedPaths`）、只读禁写目录（`forbiddenWriteRoots`）以及 Git 策略写入项目 `.agents/noematic-studio/contract.json`**（新项目也可先用 `/noematic-studio-init` 或 `node "<插件路径>/scripts/init-project.mjs" "<项目目录>"` 初始化脚手架，更新契约后执行 `node "<插件路径>/scripts/contract.mjs" validate "<项目目录>"` 校验；无契约时才显式调用 `contract.mjs init`），后续由 `noematic-studio-contract-guard` 与 `noematic-studio-auto-accelerate` Hook 机械守卫执行，跨 `/compact` 与新会话持续生效。用户可随时修改方案；团队、模型或硬边界变化时同步更新 `contract.json` 并再次确认。
+- Present collaboration mode, rationale, parallelism, fallback path, and approval scope.
+- List each role or task group with headcount, responsibilities, file ownership, proposed model/tier, and rationale based on actually available host selectors and dispatch parameters.
+- When `ask_question` is available, offer crisp approval/edit/hold options; otherwise accept explicit text approval.
+- Record explicit user approval before spawning workers or editing code. **Upon approval, persist locked role models (including external CLIs), lane thresholds & `protectedPaths`, `forbiddenWriteRoots`, and Git policy into `.agents/noematic-studio/contract.json`** (validate with `contract.mjs validate "<project_dir>"`). Re-confirm and update `contract.json` whenever team, models, or hard boundaries change.
 
-## Antigravity 原生派发
+## Antigravity Native Dispatch
 
-- **三档快慢车道（存在项目契约或显式 `/noematic-studio` 工程任务时生效，由 `noematic-studio-contract-guard` 机械护航）。** 阶段验收后或日常迭代遇到局部小改动时，不强套完整多智能体流程：
-  - **绿道（Manager 直修）**：Manager 评估为边界清晰、风险可控的局部小改（参考 `<= greenMaxFiles` 文件且不碰 `protectedPaths`）时，可直接修改、跑对应构建测试并验证；完成后按需同步图谱索引，确保后续新启 Subagent 无断层。
-  - **黄道（单 Executor 专项）**：Manager 评估为多文件联动、复杂改动或触碰核心安全边界时，主动派发 1 个 `noematic-studio-executor`（由 `auto-accelerate` 自动注入契约锁定模型与命令）实现并补单测，高危红线改动须追加独立只读 Auditor 核验（`protectedPaths` 由 Hook 对主会话保留通道守卫，Executor 侧重独立核验；`forbiddenWriteRoots` 对已注册编辑工具生效，Shell 与外部 CLI 由宿主或系统权限约束）。
-  - **红道（完整阶段闭环）**：大型里程碑交付按获批团队执行多任务并行、全量回归与独立只读 Auditor 裁决。
-- **Manager 自动选择。** 目录边界清晰、仅需「Manager 派发 → 独立完成 → 回传汇总」的星型任务（无论单模块还是多模块并行），**默认优先用轻量常规 Subagent**（上下文干净、无全板历史通胀、工具继承更佳）。多模块批量并行且需结构化汇总时，可选宿主提供的 `run_workflow`。仅当存在持续的多角色横向交接、共享实时证据或用户明确需要可视化看板监督时，才权衡 Token 开销、无自动 MCP 继承等成本选择原生 Swarm。把理由和备用路径列入同一份开工确认。
-- **Swarm 异步防重派守卫。** Swarm Worker 后台运行耗时命令并暂停等通知时，看板状态可能短暂显示 `waiting`。Manager 向同一文件边界改派或重派任务前，必须先核对原 Worker 的后台进程与工作区改动状态，严禁两路并行写入同一独占文件。
-- **外部 CLI 混合外壳模式。** 在确认表列出宿主调度档位、外部 CLI、请求模型和角色权限。先用 `cli-brain probe` 检查可用性，再从提供方元数据核实实际路由。无法核实时如实标注，由用户确认是否接受。外部 CLI 不可用或配额耗尽时暂停报备。
-- 常规角色委托使用 `invoke_subagent`。调用前核对当前工具参数、可选模型和工作区模式。使用插件内角色 `noematic-studio-architect`、`noematic-studio-executor`、`noematic-studio-auditor`、`noematic-studio-tester`，或在支持时用 `define_subagent` 增设领域角色（定义时必须设置 `EnableMCPTools: true`，确保继承 `agy-fast_fast` 与 `noematic-studio_codegraph`）。同一角色可多次调用，各用独立任务身份。
-- 自定义 Subagent 配置的 `model` 档位是 `inherit`、`flash_lite`、`flash`、`pro`，派发时以当前 `invoke_subagent` 的签名和实际角色配置为准。Swarm 可通过 `swarm(action="models")` 查询并指定宿主列出的具体模型。工作流的模型约束也以实际签名为准。确认表记录能够兑现的档位或型号。
-- `run_workflow` 的每批任务只覆盖获批的工作和文件边界。把结构化结果汇总后再做阶段验收。阶段之间有独立验收门禁时，分次执行工作流，前一阶段通过后再派发依赖任务。
-- 每份委托包含 L1/L2 摘要、批准边界、依赖与产物、独占修改范围、验收证据要求、插件根路径，以及方法论、图谱和错题本的位置。子任务从独立上下文开始。按已批准的版本管理方案选共享工作区或工作树。
-- **原生 Swarm。** 获批后检查本会话有无原生 `swarm` 工具和对应看板工具。可调用时由 Manager 按宿主提供的签名分派，优先复用已有看板，通过宿主返回的方式展示看板。任务简报写明前置依赖、角色与获批模型、文件所有权、验收项、批准边界，以及 `agy-fast` CLI 兜底命令（`agy-fast-mcp --cli <search|outline|slice|edit|check>`（或 `node "$env:USERPROFILE/.gemini/config/plugins/agy-fast/dist/mcp-server.mjs" --cli <search|outline|slice|edit|check>`，macOS/Linux 用 `~/.gemini/config/plugins/agy-fast/dist/mcp-server.mjs`），因 Swarm Worker 不自动挂载 MCP）。将看板验证结果纳入独立验收。
-- **宿主要求启用时。** 内置 Swarm 在一些版本中需要从聊天输入框触发。若当前会话未提供工具，Manager 生成已获批的 `/swarm` 委托，让用户在同一聊天提交。已有获批的常规 Subagent 或串行路径时，可按该路径继续并说明原因。用户可以选择保留 Swarm 看板路径。工具检查以当前会话实际可用性为准。
-- **派活异常兜底与必报（`manager.delegationFallback`）**：若已派出的 Subagent 或外部 CLI 执行器因超时、沙箱环境异常、进程中断或配额耗尽未能执行完，Manager 须先只读核对工作区已完成改动，再**自主判断决策变动**（接管补齐收尾、切换备用角色/通道重派或缩减单批范围重试），并**必须向用户如实说明**中断原因、已完成进度与变动决定；不得静默吞掉异常，也不得因此跳过独立只读验收。
-- 派发使用获批且当前可选的模型。模型在执行时不可用，或宿主要求增加未获批的工作人员时，给出新的可选方案并等待用户确认。交付与审计继续按真实身份记录。
-- 使用项目现有方式保存阶段结论、证据、批准记录和受审版本。恢复时核对授权与已有成果，保护用户修改，并跳过已验收且证据仍有效的阶段。
-- Manager 按获批的依赖顺序推进阶段，记录并处理阻塞。阶段验收通过后才开始依赖其交付的工作。团队结构、模型、关键接口、核心架构、范围或约束要调整时，携带影响、备选方案及理由交用户批准。
+- **Three-Lane Routing (active when a project contract exists or `/noematic-studio` is invoked, guarded by `noematic-studio-contract-guard`)**:
+  - **Green Lane (Manager direct fix)**: bounded, low-risk local edits (reference `<= greenMaxFiles` files, outside `protectedPaths`) edited and verified directly; sync code graph afterward if enabled.
+  - **Yellow Lane (single Executor)**: multi-file or core changes delegated to `noematic-studio-executor` (auto-injected with locked contract details) with unit tests; add an independent read-only Auditor for high-risk boundaries.
+  - **Red Lane (full staged loop)**: large milestones executed with approved parallel ownership, full regression suite, and independent read-only Auditor verdict.
+- **Manager Mode Selection**: default to lightweight standard subagents for star-shaped "dispatch -> complete -> report" work (clean context, inherited MCP tools). Use `run_workflow` for structured multi-module fan-out. Choose native Swarm only when sustained peer-to-peer coordination or a live board is genuinely needed (accounting for higher token cost and lack of automatic MCP mounting).
+- **Swarm Anti-Double-Dispatch Guard**: verify background process and workspace diff before reassigning any `waiting` Swarm worker so two workers never edit the same exclusive file simultaneously.
+- **External CLI Hybrid Shell**: probe external CLIs with `cli-brain probe` first, inspect provider metadata for routing verification, clearly mark unverified routing, and pause to report if unavailable or out of quota.
+- Use built-in subagents (`noematic-studio-architect`, `noematic-studio-executor`, `noematic-studio-auditor`, `noematic-studio-tester`), or `define_subagent` with `EnableMCPTools: true` for specialized roles. Pass L1/L2 summary, approved boundaries, dependencies, exclusive ownership, verification criteria, plugin root path, and pitfall/graph pointers in every brief.
+- **Native Swarm Briefs**: because Swarm workers do not inherit MCP/rules, include `agy-fast` CLI commands (`agy-fast-mcp --cli <search|outline|slice|edit|check>` or `node "<plugin>/dist/mcp-server.mjs" --cli ...`) in every worker brief.
+- **Autonomous Delegation Fallback & Mandatory Reporting (`manager.delegationFallback`)**: if a delegated subagent or external CLI fails to complete due to timeout, sandbox error, crash, or quota exhaustion, inspect partial workspace edits read-only first, then **autonomously decide the next move** (finish remaining edits directly, switch backup channel/role, or shrink batch and retry), and **MUST report transparently to the user** the failure cause, completed progress, and fallback action. Never swallow failures silently and never skip independent read-only audit.
+- Advance stages strictly in dependency order; gate dependent stages on passing audit verdicts. Write plans, reports, and handoffs in the user's conversation language.

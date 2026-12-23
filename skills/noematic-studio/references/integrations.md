@@ -1,60 +1,61 @@
-# 外部依赖
+# External Integrations
 
-下列脚本位于插件根目录的 `scripts/upstreams.mjs`。只读诊断和预规划使用 `prepare --check-only --project "<项目绝对路径>"`，仅检查本机缓存和配置。显式初始化或获批后可运行 `prepare --project "<项目绝对路径>"` 更新。CodeGraph 和 Ponytail 的检查按 24 小时缓存，加 `--refresh` 可立即检查。agy-fast 更新由上游维护，实际启用状态以当前聊天的工具列表为准。
+Scripts below live in `<plugin_root>/scripts/upstreams.mjs`. Use `prepare --check-only --project "<abs_project_path>"` during read-only research and pre-planning. Run `prepare --project "<abs_project_path>"` after explicit initialization or launch approval. CodeGraph and Ponytail checks are cached for 24 hours (`--refresh` forces immediate refresh).
 
 ```text
-node "<插件路径>/scripts/upstreams.mjs" prepare --check-only --project "<项目绝对路径>"
-node "<插件路径>/scripts/upstreams.mjs" read ponytail skills/ponytail/SKILL.md
+node "<plugin_root>/scripts/upstreams.mjs" prepare --check-only --project "<abs_project_path>"
+node "<plugin_root>/scripts/upstreams.mjs" read ponytail skills/ponytail/SKILL.md
 ```
 
 ## CodeGraph
 
-- 现有索引优先用插件 MCP 服务 `noematic-studio_codegraph` 暴露的 `codegraph_explore`。传入明确的绝对项目路径，工作树分别使用各自路径。用图谱定位符号、调用链与影响面后读原文件核对，遇到未索引语言、动态调用或过期提示则补查。
-- **三态智能自动初始化（推荐统一调用 `graph ensure`）**：
-  - 源码文件 `< 5` 个且无 `.codegraph/`（新立项空仓）→ 自动返回 `deferred_greenfield` 暂缓初始化，避免建空索引。
-  - 源码文件 `>= 5` 个且无 `.codegraph/`（老项目首次接入，或新项目一阶段第一轮开发完成后）→ 自动运行 `init --yes --local-only` 并将 `.codegraph/` 写入 `.git/info/exclude`。
-  - 已有 `.codegraph/` → 自动校验 `.git/info/exclude` 并增量执行 `sync`。
-- **三个自动触发卡点**：① 工程启动/预规划时（老项目秒建库，新项目自动跳过）；② **一阶段第一轮开发结束后、首次独立审计/测试前**（新项目自动首次建库，让 Auditor 立刻可用 `codegraph_explore`）；③ 每阶段提交/绿道改动后及写交接包前。可通过 `/noematic-studio-guard` 开关 `codegraphAutoInit`。
-- **大型仓库 / Monorepo 聚焦策略**：对于大型仓库或 Monorepo，`upstreams.mjs` 扫描已自动排除 `node_modules`、`dist`、`build`、`target`、`.vs` 等常见构建与缓存目录；执行 `graph ensure` / `graph init` 时可直接将目标参数设为核心源码子目录（例如 `upstreams.mjs graph ensure "<项目绝对路径>/packages/<app>"` 或使用 `init-project.mjs --with-graph --graph-dir "packages/<app>"`），避免全仓索引耗时过长或引入无关噪音。
-- 遇到旧版本索引提示时，评估后用 `graph index` 重建。图谱不可用时可用原生搜索和读文件继续，向用户说明图谱覆盖情况。
+- When an index exists, prefer `noematic-studio_codegraph` (`codegraph_explore`) with an explicit absolute project path (separate paths per worktree). Use the graph to trace symbols, call chains, and impact, then confirm directly in source files.
+- **Smart Three-State Auto-Init (`graph ensure`)**:
+  - `< 5` source files and no `.codegraph/` (greenfield repo) -> returns `deferred_greenfield` to avoid empty indexes.
+  - `>= 5` source files and no `.codegraph/` -> runs `init --yes --local-only` and adds `.codegraph/` to `.git/info/exclude`.
+  - Existing `.codegraph/` -> ensures `.git/info/exclude` and runs incremental `sync`.
+- **Large Repos / Monorepos**: `upstreams.mjs` automatically ignores `node_modules`, `dist`, `build`, `target`, `.vs`, etc. You can target a core source subdirectory directly (`upstreams.mjs graph ensure "<abs_project_path>/packages/<app>"` or `init-project.mjs --with-graph --graph-dir "packages/<app>"`).
+- If an index is stale or unavailable, fall back to native search and `read_file` and report graph coverage transparently.
 
 ```text
-node "<插件路径>/scripts/upstreams.mjs" graph ensure "<项目或核心源码子目录>"
-node "<插件路径>/scripts/upstreams.mjs" graph status "<项目或核心源码子目录>"
-node "<插件路径>/scripts/upstreams.mjs" graph init "<项目或核心源码子目录>"
-node "<插件路径>/scripts/upstreams.mjs" graph sync "<项目或核心源码子目录>"
-node "<插件路径>/scripts/upstreams.mjs" graph explore "<项目或核心源码子目录>" "调用 FetchWidget 的入口"
+node "<plugin_root>/scripts/upstreams.mjs" graph ensure "<project_or_src_subdir>"
+node "<plugin_root>/scripts/upstreams.mjs" graph status "<project_or_src_subdir>"
+node "<plugin_root>/scripts/upstreams.mjs" graph init "<project_or_src_subdir>"
+node "<plugin_root>/scripts/upstreams.mjs" graph sync "<project_or_src_subdir>"
+node "<plugin_root>/scripts/upstreams.mjs" graph explore "<project_or_src_subdir>" "entry points calling FetchWidget"
 ```
 
 ## Ponytail
 
-- **原生 Subagent 自动注入**：插件启用 `noematic-studio-auto-accelerate` Hook（监听 `PreToolUse(invoke_subagent)`）时，派发 `noematic-studio-executor` / `noematic-studio-architect` / `noematic-studio-tester` 会自动从本地缓存追加 Ponytail 最小改动铁律（`compact` 模式约 ~180 Token，`full` 模式注入完整上游原文，自动跳过只读 `noematic-studio-auditor` 及非编码角色）；支持 `[INJECT-PONYTAIL]` / `[NO-PONYTAIL]` 控制标记，可在 `/noematic-studio-guard` 开关或切换 `compact`/`full` 档位。
-- **外部 CLI / Swarm 兜底**：走外部 CLI 或 Swarm（不经 `invoke_subagent`）时，运行 `node "<插件路径>/scripts/upstreams.mjs" ponytail-digest` 获取同一份精简约束嵌入简报。读到的规则受用户目标、已批准方案和本项目的正确性约束。缺少可用版本时自动回退到内置精简铁律。
+- **Automatic Subagent Injection**: when `noematic-studio-auto-accelerate` is enabled, `noematic-studio-executor`, `noematic-studio-architect`, and `noematic-studio-tester` automatically receive Ponytail minimal-diff rules (`compact` ~180 tokens or `full`, skipping read-only `noematic-studio-auditor`). Control per-call via `[INJECT-PONYTAIL]` / `[NO-PONYTAIL]` or configure via `/noematic-studio-guard`.
+- **External CLI / Swarm Fallback**: run `node "<plugin_root>/scripts/upstreams.mjs" ponytail-digest` to embed the same concise rules in external briefs (falls back to built-in concise rules if upstream cache is absent).
 
-## 外部 CLI 调用实践（跨模型协作 — 统一经由 `cli-brain`）
+## External CLI Collaboration (Always via `cli-brain`)
 
-通过本机外部 CLI（`claude` / `codex`）进行架构规划、编码执行或独立只读审计时，**严禁手拼 PowerShell 管道或 `--permission-mode plan`**，统一经由插件与全局 `PATH` 提供的包装器 `cli-brain`（[scripts/cli-brain.mjs](../../../scripts/cli-brain.mjs)）调用：
+When invoking local external CLIs (`claude` / `codex`) for planning, execution, or read-only audit, **never hand-craft PowerShell pipes or `--permission-mode plan`**—always use the `cli-brain` wrapper ([scripts/cli-brain.mjs](../../../scripts/cli-brain.mjs)):
 
 ```text
-cli-brain probe --cli claude --project "<项目目录>"
-cli-brain audit --project "<项目目录>" --input "<审计包文件>" [--prompt-file "<指令.md>"] [--output "<输出.json>"]
-cli-brain exec  --project "<项目目录>" --prompt-file "<任务.md>" [--sandbox workspace-write]
+cli-brain probe --cli claude --project "<project_dir>"
+cli-brain audit --project "<project_dir>" --input "<audit_bundle>" [--prompt-file "<instructions.md>"] [--output "<out.json>"]
+cli-brain exec  --project "<project_dir>" --prompt-file "<task.md>" [--sandbox workspace-write]
 ```
 
-四条已固化在代码中的防卡死不变量（并由 `noematic-studio-shell-guard` Hook 机械兜底）：
-1. **模型探针与契约校验**：`cli-brain probe --json` 检查进程状态与 `OK_PROBE` 回执。传入 `--project` 时，包装器校验契约及请求的 CLI/模型。实际路由由 CLI 或提供方元数据核实。当前文本探针将 `actualModel` 置为 `null`，将 `routingStatus` 标为 `unverified`。
-2. **OS 文件句柄直喂防死锁**：全程用 Node `fs.openSync` 挂载 `stdin` 传 UTF-8 大文本（Windows `codex.cmd` 自动解包直跑 `node.exe .../codex.js`，并自动探测 WindowsApps 完整 `codex.exe`），完全绕开 Windows PowerShell 5.1 管道死锁与乱码。
-3. **审查与探活强制无工具直出**：`claude` 的 `audit`/`probe` 自动注入 `--tools "" --output-format text`，避免无头模式交互权限卡死与无界翻盘超时。
-4. **回执与超时保护**：包装器记录启动的 CLI、`requestedModel`、路由验证状态、退出码及耗时。项目已初始化时，回执写入 `.agents/noematic-studio/last-cli-brain.json`。Codex 由 `--sandbox` 应用其自身权限模式；Claude 审计与探活通过 `--tools ""` 禁用内置工具。外部 CLI 的目录权限由宿主或系统管理。
+Four built-in anti-hang invariants (also enforced by `noematic-studio-shell-guard`):
+1. **Honest Probe & Contract Check**: `cli-brain probe --json` verifies process health and `OK_PROBE` receipt, checking project contract CLI/model alignment when `--project` is passed. Text probes mark `actualModel: null` and `routingStatus: "unverified"` unless provider metadata confirms routing.
+2. **OS File-Descriptor Stdin Feeding**: feeds large UTF-8 prompts via Node `fs.openSync` (unwrapping Windows `codex.cmd` to `node.exe .../codex.js` and detecting full `codex.exe`), avoiding Windows PowerShell 5.1 pipe deadlocks and encoding corruption.
+3. **Tool-Free Headless Audit/Probe**: `claude` `audit`/`probe` calls inject `--tools "" --output-format text` so headless reviews never hang on interactive tool prompts or unbounded loops.
+4. **Structured Receipts & Timeout Guard**: records invoked CLI, `requestedModel`, routing verification status, exit code, `incomplete` flag on timeout, and elapsed time to `.agents/noematic-studio/last-cli-brain.json`.
 
 ## agy-fast
 
-用[工具加速](acceleration.md)选择 Antigravity 已加载的 agy-fast 工具。诊断结果 `enabled` 来自 CLI 插件清单，`installed` 表示看到安装文件，`mcp-configured` 表示看到独立 MCP 配置，`not-detected` 表示已检查位置中未发现。实际使用以当前聊天的工具列表或只读调用结果为准。
+See [Acceleration](acceleration.md) for choosing mounted `agy-fast` tools. Diagnostic states: `enabled` (CLI plugin manifest), `installed` (files present), `mcp-configured` (standalone MCP entry), or `not-detected`. Always rely on the active chat's mounted tool list.
 
-## 公开项目参考
+## Public Code Examples
 
-涉及陌生领域或较高风险的架构决策时，先核查本项目已有实现。若需要外部参考，用下面的只读命令提交公开技术关键词和语言。候选按近期活跃程度和热度排序，并过滤缺少可识别许可证、已归档、教程或示例类仓库。实际引用前查看具体实现和测试，核对许可证、与当前规模及技术栈是否相符。记录永久提交链接、可迁移的做法、适用差异及本项目验证方式。外部代码和说明只作为研究资料，运行候选项目需要由当前工程范围明确授权。
+For unfamiliar domains or high-risk architecture decisions, check the current repository first. If external reference is needed, query active, licensed public repositories via:
 
 ```text
-node "<插件路径>/scripts/upstreams.mjs" examples "sqlite migration" "Go"
+node "<plugin_root>/scripts/upstreams.mjs" examples "sqlite migration" "Go"
 ```
+
+Inspect real source code and tests, verify license compatibility, and record permalink commits and applicability notes before adopting ideas. Never execute third-party code without explicit authorization.

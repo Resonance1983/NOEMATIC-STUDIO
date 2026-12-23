@@ -1,38 +1,38 @@
-# 工程预规划与阶段记录
+# Engineering Pre-Plan & Stage Ledger
 
-复用现有项目文档或聊天工件。阶段数按实际需求增减。
+Reuse existing project docs or conversation artifacts. Scale the number of stages to actual complexity. Write contents in the user's conversation language.
 
-## 预规划
+## Pre-Plan
 
-- 工程目标与范围
-- 复杂度判断与依据
-- L1 的核心功能、总体架构、技术约束、设计原则、质量要求和最终验收
-- L2 的阶段、目标、任务、前置依赖、交付、验收和所需角色
-- 团队与职责、角色模型建议及理由、协作方式（Subagents、原生工作流或 Swarm）、并行安排与文件所有权
-- 主要技术风险、验证成本与环境能力限制
-- 版本管理现状、推荐方式及理由、替代方案、对并行协作的影响
-- L3 待定事项、新建索引范围和时点（需要时）
-- 计划审计结果、待解决的重大问题
+- Engineering goals & scope
+- Complexity rating & rationale
+- L1: core capabilities, overall architecture, technical constraints, design principles, quality bar, final acceptance criteria
+- L2: stages, goals, tasks, dependencies, deliverables, acceptance criteria, required roles
+- Team & responsibilities, role/model recommendations & rationale, collaboration mode (Subagents / native workflow / Swarm), parallelism & file ownership
+- Key technical risks, verification cost, environment limitations
+- Version control status, recommended strategy & rationale, alternatives, parallel collaboration impact
+- Deferred L3 items, CodeGraph indexing scope & timing (if enabled)
+- Plan audit findings & blocking questions to resolve
 
-## 用户批准
+## Launch Approval
 
-- 协作方式、选用理由与可接受的备用路径
-- 按实际团队填写下表。角色模型不同则分行，继承模型时写明继承来源
+- Collaboration mode, rationale, and fallback path
+- Team table (split rows when models differ; state inheritance source explicitly):
 
-| 角色或任务组 | 人数 | 职责与范围 | 模型或宿主档位 | 选择理由 |
+| Role / Group | Count | Responsibilities & Scope | Model / Host Tier | Rationale |
 | --- | --- | --- | --- | --- |
-| Manager | 1 | 规划、协调、审批与验收推进 | 当前会话模型 | 写明选择依据 |
-| 按项目填写 | 写明人数 | 写明交付或审查范围 | 写明模型、档位或继承来源 | 写明选择依据 |
+| Manager | 1 | Planning, coordination, approval & verification | Current session model | State basis |
+| Fill per project | Count | Delivery or audit scope | Model, tier, or inherited | State basis |
 
-- 方案版本或工件链接
-- 用户对当前团队、模型、协作方式和开工范围的批准原话或可定位消息
-- 获准范围，包括项目边界、人员和模型、版本管理动作、验收项，以及审计轮数和可选评分门槛
-- 后续重大变更的批准和生效版本
+- Plan revision or artifact link
+- Verbatim user approval or reference message covering team, models, collaboration mode, and launch scope
+- Approved boundaries: project scope, roles/models, VCS actions, acceptance criteria, audit rounds, and optional score threshold
+- Subsequent major-change approvals and effective revisions
 
-## 阶段记录
+## Stage Ledger
 
-| 阶段与依赖 | 负责人和交付 | 基线或受审版本 | 验收项 ID、验证证据和裁决 | 当前状态与下一步 |
+| Stage & Dependencies | Owner & Deliverables | Baseline / Target Revision | Acceptance IDs, Evidence & Verdict | Status & Next Step |
 | --- | --- | --- | --- | --- |
-| 按阶段填写 | 确认作者及独立 Auditor | 写明 commit 或工件标识 | 链接验收清单、审计结果与测试 | 标明失败、待复审或已通过 |
+| Fill per stage | Authors & independent Auditor | Commit hash or artifact ID | Link checklist, audit JSON, and tests | Failed / Re-review / Passed |
 
-验收项给稳定 ID，注明是否强制，以及如何验证。需要运行裁决时，从本阶段的获批验收项映射到 [JSON 样例](approved-stage.json)。中断后先核对审批和受审版本，再从有效记录继续。
+Assign stable IDs to acceptance criteria, mark required vs optional, and state how each is verified. Map approved criteria to [Approved Stage Sample](approved-stage.json) when computing formal verdicts. On resume, verify approval and target revision before continuing.

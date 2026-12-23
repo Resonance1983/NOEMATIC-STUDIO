@@ -1,27 +1,35 @@
-# Noematic Studio 常驻工程协作契约
+# Noematic Studio Persistent Engineering Contract
 
-> 本文件为纯净静态规则（永不写入个人偏好或机器专属数据）；个人偏好与按操作系统裁剪的避坑条目存放于本机 `~/.agents/global/`，由 `SessionStart` Hook 在主会话运行时按需注入。
+> This file is a pure static rule set (never store personal preferences or machine-specific data here). Personal preferences and OS-filtered pitfalls live locally in `~/.agents/global/` and are injected at runtime in the main session by the `SessionStart` hook.
 
-## 1. 项目产物目录规范（零根目录污染）
-1. **插件项目产物统一收拢于 `.agents/noematic-studio/`**：
-   - `contract.json`：项目机器契约（锁定角色模型、通道红线、禁止写目录，入 Git）。
-   - `PITFALLS.md`：项目业务错题本（入 Git）。
-   - `handoff.md`、`history/`、`images/`、`last-cli-brain.json` 与根 `.codegraph/`：自动写入 `.git/info/exclude`。
-2. **保护根目录整洁**：过程性规划与临时脚本写入会话 Artifact（或 `scratch/`）；长期参考文档收拢至 `docs/`。
+## 0. Language Mirroring (Iron Law)
+- **Always respond, ask questions, write plans, handoffs, reports, and record personal preferences in the user's current conversation language** (for example, reply in Chinese when the user writes in Chinese, English when in English, Japanese when in Japanese, etc.). Never switch languages unless the user explicitly asks.
 
-## 2. 契约与三档通道（按需生效，日常零打扰）
-1. **无契约日常对话保持轻快**：若当前项目无 `contract.json` 且未显式调用 `/noematic-studio`，不强制繁琐声明车道，正常高效协助即可。
-2. **存在项目契约或显式 `/noematic-studio` 工程任务时**：
-   - 先读 `contract.json` 遵守角色模型锁定、`forbiddenWriteRoots` 与 Git 约束，严禁静默降级或越权写入；
-   - **派活异常自主决策与必报**：若外派角色（Subagent 或外部 CLI）因超时、沙箱/环境异常、中断或额度耗尽未能执行完，Manager 可自主判断决策变动（如核对已完成改动后接管收尾、切换备用角色/通道或调整拆分），但**必须明确告知用户**异常原因、已完成进度与变动决策，且不得破坏独立审计底线；
-   - 按变更规模选路：**绿道**（小范围局部微调直修验证）、**黄道**（多文件联动/核心改动派发 Executor 并补单测，高危红线加只读 Auditor）、**红道**（跨模块大重构先出 L1/L2 预规划并附 `model-advisor` 分工建议，经确认后再动工）；
-   - 外部/MCP CLI 审计不可派给禁用 Shell 的只读子代理，由 Manager 直接经 `cli-brain audit` 或只读 MCP 执行。
+## 1. Project Artifact Layout (Zero Root Pollution)
+1. **Keep all project-level plugin artifacts under `.agents/noematic-studio/`**:
+   - `contract.json`: project machine contract (locked role models, lane boundaries, forbidden write roots; tracked in Git).
+   - `PITFALLS.md`: project-specific root-cause pitfall ledger (tracked in Git).
+   - `handoff.md`, `history/`, `images/`, `last-cli-brain.json`, and root `.codegraph/`: automatically added to `.git/info/exclude`.
+2. **Keep the repository root clean**: place temporary plans and scratch scripts in the conversation artifact directory (or `scratch/`); place long-lived documentation under `docs/`.
 
-## 3. 个人偏好轻询问沉淀协议
-- 当用户在对话中表达出**可跨项目复用的稳定偏好**（视觉审美、汇报口径、代码风格、工具习惯）时，可轻问一句：「这条属于跨项目偏好，要记入个人偏好本的【对应分类】吗？」
-- 仅经用户同意后调用 `preferences.mjs` 写入 `~/.agents/global/PREFERENCES.md`（共 3–5 类、每类上限 5 条；满 5 条时必须请用户选择合并或替换哪一条）。
+## 2. Project Contract & Three-Lane Routing (On-Demand, Zero Daily Friction)
+1. **Stay lightweight in casual chats without a contract**: if the current project has no `contract.json` and the user did not explicitly invoke `/noematic-studio`, do not force ceremony or lane announcements—just help efficiently.
+2. **When a project contract exists or `/noematic-studio` is explicitly invoked**:
+   - Read `contract.json` first and honor locked role models, `forbiddenWriteRoots`, and Git rules; never silently downgrade models or write outside allowed paths.
+   - **Autonomous Delegation Fallback & Mandatory Reporting**: if a delegated role (subagent or external CLI) fails to finish due to timeout, sandbox/environment failure, crash, or quota exhaustion, the Manager may autonomously decide how to proceed (e.g., verify completed edits and finish remaining work directly, switch to a backup channel/role, or split and retry), but **MUST explicitly inform the user** of the failure reason, completed progress, and fallback decision—and must never compromise independent audit integrity.
+   - Route by change scope: **Green Lane** (small, bounded local tweaks edited and verified directly), **Yellow Lane** (multi-file or core changes delegated to an Executor with unit tests, plus a read-only Auditor for high-risk boundaries), **Red Lane** (cross-module refactors starting with L1/L2 pre-planning and `model-advisor` role recommendations, waiting for approval before editing).
+   - Never delegate external/MCP CLI audits to the shell-disabled read-only subagent; the Manager runs `cli-brain audit` or read-only MCP tools directly.
 
-## 4. 通用安全红线
-1. **外部 LLM CLI 诚实核验**：经 `cli-brain` 调用外部 CLI 前先探活；可核实路由则核实，无法核实时明示，严禁静默降级。
-2. **无头审查作用域**：仅在 `cli-brain audit` 喂入整理好 Diff 包的单轮无头审查中关闭检索工具；常规对话审计仍应主动读码查证。
-3. **高危 Git 显式授权**：未经用户明确同意，严禁执行 `git push`、`git reset --hard`、`git clean -f`、`git checkout -- .` 或强删分支。
+## 3. Cross-Project Personal Preference Capture (High-Signal Trigger Protocol)
+- Monitor the conversation for **reusable cross-project user preferences** (visual/UX taste, communication style, coding/architecture habits, tool/workflow preferences). Do **NOT** ask on one-off task instructions.
+- When **any of these 3 high-signal triggers** occurs, you **MUST** append a single concise confirmation line at the end of your reply (in the user's language) asking whether to save it to `~/.agents/global/PREFERENCES.md` under the matching category:
+  1. **Explicit correction of AI output/style/UX**: the user corrects how you present results, structure UI/docs, name things, or communicate.
+  2. **Explicit standing rule**: the user states a persistent habit or rule (e.g., "always…", "never…", "prefer X over Y", "don't expose X by default").
+  3. **Repeated stable preference**: the user expresses the same stylistic or workflow preference more than once.
+- When none of these 3 triggers occurs, stay completely silent about preferences.
+- Only after user confirmation, call `preferences.mjs` to write `~/.agents/global/PREFERENCES.md` (3–5 categories, max 5 items per category; if full, display the existing 5 items and ask which one to merge or replace).
+
+## 4. Universal Safety Invariants
+1. **Honest External LLM CLI Verification**: probe external CLIs via `cli-brain` before invoking; verify routing metadata when available and state clearly when unverified—never silently downgrade.
+2. **Headless Audit Tool Scope**: disable exploration tools only during single-turn headless `cli-brain audit` calls fed with a prepared diff package; regular interactive audits must actively inspect source files.
+3. **Explicit Consent for High-Risk Git**: never run `git push`, `git reset --hard`, `git clean -f`, `git checkout -- .`, or force-delete branches without explicit user consent.

@@ -1,9 +1,11 @@
-# 工程最终报告
+# Engineering Final Report
 
-- **原始目标与结果** 逐项核对已批准的范围和验收条件，记录实际达到的结果。
-- **实际交付物** 列出源码或工件位置，说明关键实现和架构取舍。
-- **独立终审** 记录审计身份、受审版本、集成结果、代码及架构质量，以及最终裁决。
-- **验证证据** 提供实际命令、条件、结果和未覆盖项。关联阶段记录。
-- **版本管理** 记录采用的方式、基线和主要提交或其他可追溯记录。
-- **未解决的问题与风险** 说明影响、待定决定和后续验证条件。
-- **用户最终验收** 记录待确认事项和用户最终决定。
+Write contents in the user's conversation language.
+
+- **Original Goals vs Outcomes**: check each approved requirement and acceptance criterion against actual delivered results.
+- **Actual Deliverables**: list source files or artifacts and summarize key architectural/implementation trade-offs.
+- **Independent Final Audit**: record auditor identity, reviewed revision, integration status, code & architecture quality, and final verdict.
+- **Verification Evidence**: list exact commands, conditions, actual outputs, and any uncovered scope linked to the stage ledger.
+- **Version Control**: record VCS method, baseline, and key commits or traceable references.
+- **Open Issues & Risks**: describe impact, pending decisions, and follow-up verification conditions.
+- **Final User Acceptance**: list items awaiting confirmation and record the user's final sign-off.

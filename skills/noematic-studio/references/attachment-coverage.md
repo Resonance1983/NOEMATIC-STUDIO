@@ -1,19 +1,19 @@
-# 附件 1 条款对应表
+# Attachment 1 Specification Coverage Map
 
-随包的[附件 1 原文](../../../docs/adaptive-multi-agent-engineering.txt)保留源文件内容，供历史查阅。实际执行依据入口 Skill、角色和下列工作流参考。
+The bundled [Attachment 1 source](../../../docs/adaptive-multi-agent-engineering.txt) preserves the original specification for reference. Active execution follows the entry Skill, subagent definitions, and workflow references below.
 
-| 附件章节 | 插件中落实的位置 |
+| Spec Section | Where Implemented in Plugin |
 | --- | --- |
-| 一、核心定位 | [入口 Skill](../SKILL.md)规定动态阶段与团队、用户选择模型、审批边界和最终决策权 |
-| 二、Harness 环境适配 | [规划与派发](planning.md)检查 Skills、角色、并行、模型选择和替代路径 |
-| 三、动态 Agent 管理 | [团队和派发](planning.md#团队)规定默认配置、同类实例、兼容角色和独立审计。原生角色定义在插件根目录的 agents 文件夹 |
-| 四、工程预规划与动态拆分 | [预规划](planning.md#预规划)定义阶段依据、依赖、交付、验收和分工 |
-| 五、渐进式工程规划 | [预规划](planning.md#预规划)定义 L1、L2、L3 及重大调整的审批边界 |
-| 六、工程计划审计 | [预规划](planning.md#预规划)定义计划审计内容、重大缺陷及可后置的实现细节 |
-| 七、仓库与版本管理 | [版本管理](planning.md#仓库与版本管理)支持沿用已有工具、可恢复基线、阶段提交、冲突整合和用户授权 |
-| 八、工程预规划报告与用户审批 | [工程预规划与阶段记录](../templates/project.md)给出报告和批准记录。当前方案获批后派发施工 |
-| 九、工程执行与动态协作 | [原生派发](planning.md#antigravity-原生派发)描述任务划界、依赖推进、变更审批与自动化能力边界 |
-| 十、独立审计和质量保障 | [审核、裁决与错题本](review.md)规定独立证据审核、三档裁决、返工与复审 |
-| 十一、工程记录与安全 | [规划与派发](planning.md)和[阶段记录](../templates/project.md)覆盖简洁记录、恢复、受审版本和高风险操作授权 |
-| 十二、最终验收 | [最终报告](../templates/final-report.md)保留终审项目和用户最终决定 |
-| 十三、Skill 创建与验证 | [入口 Skill](../SKILL.md)和插件清单提供调用入口。安装、诊断和本地验证说明见插件 README |
+| 1. Core Positioning | [Entry Skill](../SKILL.md): dynamic stages & team sizing, user model control, approval boundaries, final decision authority |
+| 2. Harness Adaptation | [Planning & Dispatch](planning.md): checks Skills, roles, parallelism, model selectors, and fallback paths |
+| 3. Dynamic Agent Management | [Team Sizing & Dispatch](planning.md#team-sizing-advisory-reference-only): flexible roles, compatible subagents, independent audit; native roles live in `agents/` |
+| 4. Pre-Planning & Stage Splitting | [Pre-Planning](planning.md#pre-planning): stage sizing, dependencies, deliverables, acceptance criteria, and ownership |
+| 5. Progressive Engineering Planning | [Pre-Planning](planning.md#pre-planning): L1/L2/L3 granularity and approval gates for major changes |
+| 6. Engineering Plan Audit | [Pre-Planning](planning.md#pre-planning): plan audit criteria, blocking defects, and deferred L3 details |
+| 7. Repository & Version Control | [Repository & Version Control](planning.md#repository--version-control): baseline preservation, stage commits, integration, and explicit consent |
+| 8. Pre-Plan Report & User Approval | [Project Pre-Plan & Stage Ledger](../templates/project.md): approval table and recorded consent prior to execution |
+| 9. Execution & Dynamic Collaboration | [Antigravity Native Dispatch](planning.md#antigravity-native-dispatch): task boundaries, dependency gating, change approval, and delegation fallback |
+| 10. Independent Audit & Quality Gate | [Review, Verdict & Pitfalls](review.md): independent evidence review, 3-tier verdicts, rework convergence, and re-review |
+| 11. Engineering Records & Safety | [Planning & Dispatch](planning.md) and [Stage Ledger](../templates/project.md): concise records, resume checks, reviewed revisions, and high-risk consent |
+| 12. Final Acceptance | [Final Report](../templates/final-report.md): final audit summary and user sign-off |
+| 13. Skill Packaging & Verification | [Entry Skill](../SKILL.md), `plugin.json`, `README.md`, and `docs/CLI.md` |
