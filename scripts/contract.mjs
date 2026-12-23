@@ -47,6 +47,11 @@ export const DEFAULT_CONTRACT = {
       onExceedMaxReworkRounds: 'stop_and_report_user',
       p2Policy: 'record_in_handoff_and_defer',
     },
+    delegationFallback: {
+      allowManagerDecision: true,
+      mustNotifyUser: true,
+      preserveAuditIndependence: true,
+    },
   },
   roles: {},
 };
@@ -167,6 +172,7 @@ export function mergeContract(raw, projectRoot, contractPath = '') {
   const git = raw.git || {};
   const manager = raw.manager || {};
   const adversarialReview = manager.adversarialReview || {};
+  const delegationFallback = manager.delegationFallback || {};
   const resolvedContractPath = contractPath || resolveContractPath(projectRoot);
   return {
     schemaVersion: raw.schemaVersion ?? 1,
@@ -200,6 +206,20 @@ export function mergeContract(raw, projectRoot, contractPath = '') {
           adversarialReview.maxReworkRounds >= 0
             ? adversarialReview.maxReworkRounds
             : DEFAULT_CONTRACT.manager.adversarialReview.maxReworkRounds,
+      },
+      delegationFallback: {
+        allowManagerDecision:
+          typeof delegationFallback.allowManagerDecision === 'boolean'
+            ? delegationFallback.allowManagerDecision
+            : DEFAULT_CONTRACT.manager.delegationFallback.allowManagerDecision,
+        mustNotifyUser:
+          typeof delegationFallback.mustNotifyUser === 'boolean'
+            ? delegationFallback.mustNotifyUser
+            : DEFAULT_CONTRACT.manager.delegationFallback.mustNotifyUser,
+        preserveAuditIndependence:
+          typeof delegationFallback.preserveAuditIndependence === 'boolean'
+            ? delegationFallback.preserveAuditIndependence
+            : DEFAULT_CONTRACT.manager.delegationFallback.preserveAuditIndependence,
       },
     },
     roles: raw.roles && typeof raw.roles === 'object' ? raw.roles : {},
@@ -478,31 +498,45 @@ export function validateContractObject(raw) {
   }
   if (raw.manager !== undefined && !isObject(raw.manager)) {
     errors.push('manager 必须是对象');
-  } else if (raw.manager?.adversarialReview !== undefined) {
-    const ar = raw.manager.adversarialReview;
-    if (!isObject(ar)) {
-      errors.push('manager.adversarialReview 必须是对象');
-    } else {
-      if (
-        ar.maxReworkRounds !== undefined &&
-        (typeof ar.maxReworkRounds !== 'number' || !Number.isInteger(ar.maxReworkRounds) || ar.maxReworkRounds < 0)
-      ) {
-        errors.push('manager.adversarialReview.maxReworkRounds 必须是 >= 0 的整数');
+  } else if (raw.manager) {
+    if (raw.manager.adversarialReview !== undefined) {
+      const ar = raw.manager.adversarialReview;
+      if (!isObject(ar)) {
+        errors.push('manager.adversarialReview 必须是对象');
+      } else {
+        if (
+          ar.maxReworkRounds !== undefined &&
+          (typeof ar.maxReworkRounds !== 'number' || !Number.isInteger(ar.maxReworkRounds) || ar.maxReworkRounds < 0)
+        ) {
+          errors.push('manager.adversarialReview.maxReworkRounds 必须是 >= 0 的整数');
+        }
+        if (
+          ar.passCriteria !== undefined &&
+          !['no_p1_blockers', 'no_p0_blockers', 'zero_findings'].includes(ar.passCriteria)
+        ) {
+          errors.push('manager.adversarialReview.passCriteria 只能是 no_p1_blockers | no_p0_blockers | zero_findings');
+        }
+        if (ar.onExceedMaxReworkRounds !== undefined && !['stop_and_report_user'].includes(ar.onExceedMaxReworkRounds)) {
+          errors.push('manager.adversarialReview.onExceedMaxReworkRounds 只能是 stop_and_report_user');
+        }
+        if (
+          ar.p2Policy !== undefined &&
+          !['record_in_handoff_and_defer', 'fix_in_round', 'ignore'].includes(ar.p2Policy)
+        ) {
+          errors.push('manager.adversarialReview.p2Policy 只能是 record_in_handoff_and_defer | fix_in_round | ignore');
+        }
       }
-      if (
-        ar.passCriteria !== undefined &&
-        !['no_p1_blockers', 'no_p0_blockers', 'zero_findings'].includes(ar.passCriteria)
-      ) {
-        errors.push('manager.adversarialReview.passCriteria 只能是 no_p1_blockers | no_p0_blockers | zero_findings');
-      }
-      if (ar.onExceedMaxReworkRounds !== undefined && !['stop_and_report_user'].includes(ar.onExceedMaxReworkRounds)) {
-        errors.push('manager.adversarialReview.onExceedMaxReworkRounds 只能是 stop_and_report_user');
-      }
-      if (
-        ar.p2Policy !== undefined &&
-        !['record_in_handoff_and_defer', 'fix_in_round', 'ignore'].includes(ar.p2Policy)
-      ) {
-        errors.push('manager.adversarialReview.p2Policy 只能是 record_in_handoff_and_defer | fix_in_round | ignore');
+    }
+    if (raw.manager.delegationFallback !== undefined) {
+      const df = raw.manager.delegationFallback;
+      if (!isObject(df)) {
+        errors.push('manager.delegationFallback 必须是对象');
+      } else {
+        for (const key of ['allowManagerDecision', 'mustNotifyUser', 'preserveAuditIndependence']) {
+          if (df[key] !== undefined && typeof df[key] !== 'boolean') {
+            errors.push(`manager.delegationFallback.${key} 必须是布尔值`);
+          }
+        }
       }
     }
   }

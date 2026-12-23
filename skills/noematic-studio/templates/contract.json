@@ -30,6 +30,11 @@
       "passCriteria": "no_p1_blockers",
       "onExceedMaxReworkRounds": "stop_and_report_user",
       "p2Policy": "record_in_handoff_and_defer"
+    },
+    "delegationFallback": {
+      "allowManagerDecision": true,
+      "mustNotifyUser": true,
+      "preserveAuditIndependence": true
     }
   },
   "roles": {

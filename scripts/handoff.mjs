@@ -357,8 +357,12 @@ function handleSessionStartHook() {
         const reviewSummary = ar
           ? `、Manager对抗审查(返工上限=${ar.maxReworkRounds}轮,标准=${sanitizeInline(ar.passCriteria, 32)},超限=${sanitizeInline(ar.onExceedMaxReworkRounds, 32)},P2=${sanitizeInline(ar.p2Policy, 40)})`
           : '';
+        const df = contract.manager?.delegationFallback;
+        const fallbackSummary = df
+          ? `、派活异常兜底(Manager自主决策=${Boolean(df.allowManagerDecision)},必须告知用户=${Boolean(df.mustNotifyUser)},保持独立审计=${Boolean(df.preserveAuditIndependence)})`
+          : '';
         modelNotices.push(
-          `[Noematic Studio L3 项目契约生效] ${sanitizeInline(contract.project, 80)}（${contract.contractPath}）：${greenLabel}、受保护路径 ${protectedCnt} 条、禁写目录 ${forbidden} 个、允许 push=${Boolean(contract.git?.allowPush)}${roleSummary ? `、锁定角色(${roleSummary})` : ''}${reviewSummary}。`,
+          `[Noematic Studio L3 项目契约生效] ${sanitizeInline(contract.project, 80)}（${contract.contractPath}）：${greenLabel}、受保护路径 ${protectedCnt} 条、禁写目录 ${forbidden} 个、允许 push=${Boolean(contract.git?.allowPush)}${roleSummary ? `、锁定角色(${roleSummary})` : ''}${reviewSummary}${fallbackSummary}。`,
         );
       } else {
         const studioInfo = resolveProjectStudioDir(root);

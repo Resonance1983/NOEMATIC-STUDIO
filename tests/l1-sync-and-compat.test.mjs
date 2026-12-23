@@ -214,6 +214,18 @@ test('manager.adversarialReview contract defaults, validation, SessionStart surf
  // P1-5: inherited plugin rules/AGENTS.md must NEVER expose adversarialReview details to subagents
  const pluginRules=fs.readFileSync(path.join(REPO_ROOT,'rules','AGENTS.md'),'utf8');
  assert.doesNotMatch(pluginRules,/adversarialReview|maxReworkRounds|对抗性审查|返工/);
+ // manager.delegationFallback defaults, validation, and SessionStart surfacing
+ assert.deepEqual(DEFAULT_CONTRACT.manager.delegationFallback,{
+  allowManagerDecision:true,
+  mustNotifyUser:true,
+  preserveAuditIndependence:true,
+ });
+ const badFallback=validateContractObject({manager:{delegationFallback:{allowManagerDecision:'yes',mustNotifyUser:1,preserveAuditIndependence:null}}});
+ assert.equal(badFallback.valid,false);
+ assert.equal(badFallback.errors.length,3);
+ assert.equal(loaded.manager.delegationFallback.allowManagerDecision,true);
+ assert.equal(loaded.manager.delegationFallback.mustNotifyUser,true);
+ assert.match(ss,/派活异常兜底\(Manager自主决策=true,必须告知用户=true,保持独立审计=true\)/);
 });
 test('package-plugin creates clean archive with SHA256SUMS and zero private files',t=>{
  const outDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-dist-'));t.after(()=>fs.rmSync(outDir,{recursive:true,force:true}));

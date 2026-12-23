@@ -340,6 +340,15 @@ async function runInvocation(inv, opts, contract) {
     if (inv.stdinPath) {
       stdinFd = fs.openSync(inv.stdinPath, 'r');
     }
+    const childEnv = { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' };
+    const nodeDir = path.dirname(process.execPath);
+    const pathKey = Object.keys(childEnv).find((k) => k.toLowerCase() === 'path') || 'PATH';
+    const currentPath = String(childEnv[pathKey] || '');
+    const parts = currentPath.split(path.delimiter).filter(Boolean);
+    const hasNodeDir = parts.some((p) => (process.platform === 'win32' ? p.toLowerCase() === nodeDir.toLowerCase() : p === nodeDir));
+    if (!hasNodeDir) {
+      childEnv[pathKey] = currentPath ? `${nodeDir}${path.delimiter}${currentPath}` : nodeDir;
+    }
     const exitCode = await new Promise((resolve, reject) => {
       const child = spawn(inv.command, inv.args, {
         cwd: inv.workDir,
@@ -347,7 +356,7 @@ async function runInvocation(inv, opts, contract) {
         windowsHide: true,
         windowsVerbatimArguments: inv.windowsVerbatimArguments,
         shell: false,
-        env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+        env: childEnv,
       });
 
       const timer = setTimeout(() => {
@@ -360,6 +369,23 @@ async function runInvocation(inv, opts, contract) {
         } catch {
           // ignore
         }
+        writeReceipt(opts.project || contract?.projectRoot, {
+          mode: opts.mode,
+          cli: inv.cli,
+          requestedModel: inv.requestedModel,
+          actualModel: null,
+          routingStatus: 'unverified',
+          resolvedFrom: inv.resolvedFrom,
+          readOnly: inv.readOnly,
+          sandbox: inv.sandbox,
+          contractApplied: inv.contractApplied,
+          project: contract?.project || null,
+          exitCode: 124,
+          incomplete: true,
+          reason: `timeout>${opts.timeout}s`,
+          durationMs: Date.now() - startedAt,
+          finishedAt: new Date().toISOString(),
+        });
         reject(new Error(`cli-brain 执行超时（>${opts.timeout}s）`));
       }, opts.timeout * 1000);
 

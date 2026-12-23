@@ -22,6 +22,7 @@ description: 面向 Google Antigravity 的轻量多智能体工程协作流：�
 
 ## 2. 按批准契约执行与阶段调度
 - 目录边界清晰的星型任务默认使用轻量常规 Subagent（`noematic-studio-executor` / `architect` / `tester`），外部 CLI 锁定角色统一经 `cli-brain exec` 调用（先 `cli-brain probe` 核验）。
+- **派活异常自主决策与必报（`manager.delegationFallback`）**：当外派角色因超时、中断、沙箱/环境故障或额度耗尽未能完整执行完毕时，Manager 可自主判断并调整执行决策（如核对已有改动后直接接管补齐收尾、切换备用通道/角色重派或拆小重试），但**必须明确告知用户**异常原因、已完成部分与变动决定（严禁静默顶替不报）；若 Manager 接管改码，仍须由独立只读 Auditor 验收，绝不作者自审。
 - 每个新工程阶段开工前，若距上次额度探测已超 30 分钟，可顺手运行一次 `model-advisor.mjs recommend` 检查额度预警并动态提醒用户。
 - 局部小修走绿道直修验证；多文件联动或核心改动走黄道派发 Executor 补单测；架构/公共接口变更重新确认。
 
