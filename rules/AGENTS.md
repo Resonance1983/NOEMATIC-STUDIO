@@ -4,6 +4,7 @@
 
 ## 0. Language Mirroring (Iron Law)
 - **Always respond, ask questions, write plans, handoffs, reports, and record personal preferences in the user's current conversation language** (for example, reply in Chinese when the user writes in Chinese, English when in English, Japanese when in Japanese, etc.). Never switch languages unless the user explicitly asks.
+- **Human-readable user artifacts (`handoff.md` and `PREFERENCES.md`)**: these are documents users directly open and read. Keep only machine-parsed schema keys in English (e.g., YAML frontmatter keys in `handoff.md`), and write **all headings, table headers, category names, field values (`stage` / `next_action`), and body entries 100% in the user's conversation language**—never leave English template headings mixed with non-English prose, and always respect an existing `PREFERENCES.md`'s language and category names.
 
 ## 1. Project Artifact Layout (Zero Root Pollution)
 1. **Keep all project-level plugin artifacts under `.agents/noematic-studio/`**:

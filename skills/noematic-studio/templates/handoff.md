@@ -13,7 +13,9 @@ next_action: "<single-sentence first action after resuming>"
 
 # Noematic Studio Cross-Session Handoff
 
-> Designed for instant takeover via a single `read_file` call in a fresh conversation. Keep concise (~2k–4k tokens): record settled decisions, boundaries, and file pointers—never dump raw source code or chat logs. Write contents in the user's conversation language.
+> **Mandatory Language Rule**: Users open and read `handoff.md` directly. Keep ONLY the YAML frontmatter keys (`schema`, `project`, `updated_at`, `workspace_root`, `target_repo`, `branch`, `head`, `stage`, `status`, `next_action`) in English so `handoff.mjs` can parse them. **Write the document title, all section headings (`## 1.`–`## 7.`), all table headers, `stage` / `next_action` values, and all body prose 100% in the user's current conversation language** (for example, write every heading and sentence in Chinese during a Chinese conversation—never leave English headings mixed with non-English prose).
+>
+> Designed for instant takeover via a single `read_file` call in a fresh conversation. Keep concise (~2k–4k tokens): record settled decisions, boundaries, and file pointers—never dump raw source code or chat logs.
 
 ## 1. Project Coordinates & Hard Boundaries
 - **Workspace / Target Repo**: `<path>` (Git branch `<branch>`, `HEAD = <hash>`, working tree `<clean / dirty>`)

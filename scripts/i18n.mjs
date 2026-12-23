@@ -47,8 +47,8 @@ const messages = {
   'preferences.categoryLimit': ['Category count out of bounds', '分类数量超限'],
   'preferences.itemLimit': ['{name} exceeds item limit', '{name} 条目超限'],
   'preferences.help': [
-    'Usage: node scripts/preferences.mjs <init|list|validate|digest|add|replace|remove> [--category "<name>"] [--index <1-5>] [--text "<item>"] [--file "<path>"] [--json]',
-    '用法: node scripts/preferences.mjs <init|list|validate|digest|add|replace|remove> [--category "<分类>"] [--index <1-5>] [--text "<内容>"] [--file "<路径>"] [--json]',
+    'Usage: node scripts/preferences.mjs <init|list|validate|digest|add|replace|remove> [--category "<name>"] [--index <1-5>] [--text "<item>"] [--lang en|zh] [--file "<path>"] [--json]',
+    '用法: node scripts/preferences.mjs <init|list|validate|digest|add|replace|remove> [--category "<分类>"] [--index <1-5>] [--text "<内容>"] [--lang en|zh] [--file "<路径>"] [--json]',
   ],
   'preferences.unknownCommand': ['Unknown command: {cmd}', '未知命令: {cmd}'],
   'advisor.disabled': ['{id}: disabled', '{id}: 已禁用'],

@@ -88,13 +88,14 @@ export function buildPreferencesDigest({maxChars=1600,...options}={}) {
   return result;
 }
 if(direct(import.meta.url)){
-  const options={filePath:arg('--file'),category:arg('--category'),index:arg('--index'),text:arg('--text')};
+  const options={filePath:arg('--file'),category:arg('--category'),index:arg('--index'),text:arg('--text'),lang:arg('--lang')};
   const cmd=process.argv[2];
+  const cliLang=resolveLang({language:options.lang});
   if(!cmd||cmd==='--help'||cmd==='-h'){
-    console.log(t('preferences.help'));
+    console.log(t('preferences.help',{},cliLang));
   }else{
     const handlers={init:()=>ensurePreferencesFile(options),list:()=>parsePreferences(fs.readFileSync(ensurePreferencesFile(options),'utf8')),validate:()=>validatePreferences(parsePreferences(fs.readFileSync(ensurePreferencesFile(options),'utf8')),prefLimits(options)),digest:()=>buildPreferencesDigest(options),add:()=>addPreference(options),replace:()=>replacePreference(options),remove:()=>removePreference(options)};
-    if(!handlers[cmd]){console.error(t('preferences.unknownCommand',{cmd}));process.exitCode=1;}
+    if(!handlers[cmd]){console.error(t('preferences.unknownCommand',{cmd},cliLang));process.exitCode=1;}
     else{const result=handlers[cmd]();console.log(typeof result==='string'&&!process.argv.includes('--json')?result:JSON.stringify(result,null,2));}
   }
 }

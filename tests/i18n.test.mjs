@@ -121,6 +121,16 @@ test('i18n: preferences creates language-appropriate template and preserves exis
     assert.equal(addPreference({ globalDir: zhDir, category: zhCat, text: '保持表格紧凑' }).ok, true);
     assert.match(fs.readFileSync(zhFile, 'utf8'), /# 个人跨项目偏好记录本/);
     assert.match(fs.readFileSync(zhFile, 'utf8'), /<!-- 每类上限 5 条 -->/);
+
+    // CLI --lang zh overrides en runtime when creating a brand-new PREFERENCES.md
+    const cliPrefDir = temp(t);
+    const cliPrefFile = path.join(cliPrefDir, 'PREFERENCES.md');
+    execFileSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'scripts', 'preferences.mjs'), 'init', '--lang', 'zh', '--file', cliPrefFile],
+      { env: { ...process.env, NOEMATIC_LANG: 'en' }, encoding: 'utf8' },
+    );
+    assert.match(fs.readFileSync(cliPrefFile, 'utf8'), /# 个人跨项目偏好记录本/);
   } finally {
     if (prevLang === undefined) delete process.env.NOEMATIC_LANG;
     else process.env.NOEMATIC_LANG = prevLang;
