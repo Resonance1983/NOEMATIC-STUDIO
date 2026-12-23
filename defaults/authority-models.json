@@ -8,13 +8,13 @@
     "baselineBlendedUsd": 8.0
   },
   "sources": {
-    "webdev_arena": { "label": "网页开发与视觉实现", "url": "https://arena.ai/leaderboard/code/webdev" },
-    "swebench": { "label": "真实软件缺陷修复 (SWE-bench Pro / rebench)", "url": "https://www.swebench.com/" },
-    "livecode": { "label": "编程解题与代码生成", "url": "https://livecodebench.github.io/" },
-    "aider": { "label": "多语言代码编辑", "url": "https://aider.chat/docs/leaderboards/" },
-    "gpqa": { "label": "高难度科学推理", "url": "https://artificialanalysis.ai/" },
-    "termbench": { "label": "终端操作与代理执行 (Terminal-Bench 4.1)", "url": "https://www.tbench.ai/" },
-    "arena_overall": { "label": "综合对话与人类偏好", "url": "https://arena.ai/leaderboard/chat/text" }
+    "webdev_arena": { "label": "Web development & visual UI implementation", "url": "https://arena.ai/leaderboard/code/webdev" },
+    "swebench": { "label": "Real-world software bug fixing (SWE-bench Pro / rebench)", "url": "https://www.swebench.com/" },
+    "livecode": { "label": "Algorithmic coding & code generation", "url": "https://livecodebench.github.io/" },
+    "aider": { "label": "Polyglot multi-file code editing", "url": "https://aider.chat/docs/leaderboards/" },
+    "gpqa": { "label": "Graduate-level scientific reasoning", "url": "https://artificialanalysis.ai/" },
+    "termbench": { "label": "Terminal operations & agentic execution (Terminal-Bench 4.1)", "url": "https://www.tbench.ai/" },
+    "arena_overall": { "label": "General chat & human preference", "url": "https://arena.ai/leaderboard/chat/text" }
   },
   "models": [
     {

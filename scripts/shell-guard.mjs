@@ -128,10 +128,53 @@ function stripQuotedAndComments(raw, { posixQuoteEscape = process.platform !== '
   return out;
 }
 
-export function inspectCommand(command, { host = 'antigravity', payload = {}, settings = loadShellGuardSettings() } = {}) {
+function resolveShellLang(env = process.env) {
+  const norm = (raw) => {
+    if (typeof raw !== 'string') return null;
+    const m = raw.trim().toLowerCase().match(/^(zh|en)(?:[-_][a-z0-9]+)*$/);
+    return m?.[1] ?? null;
+  };
+  const fromEnv = norm(env?.NOEMATIC_LANG);
+  if (fromEnv) return fromEnv;
+  const fromCfg = norm(readJsonSafe(path.join(GLOBAL_AGENTS_DIR, 'guard-config.json'), {})?.advisor?.display?.language);
+  if (fromCfg) return fromCfg;
+  const loc = env?.LC_ALL || env?.LC_MESSAGES || env?.LANG;
+  const active = loc && !/^(C|POSIX)$/i.test(loc) ? loc : Intl.DateTimeFormat().resolvedOptions().locale;
+  return /^zh/i.test(active) ? 'zh' : 'en';
+}
+
+const SHELL_MESSAGES = {
+  stdinPipe: {
+    en: '[Noematic Studio Shell Guard] Blocked piping stdin directly into claude/codex (causes buffer deadlocks or UTF-8 corruption in Windows PowerShell 5.1). Use the wrapper instead: cli-brain audit --project "<project_dir>" --input "<file>" or cli-brain exec --project "<project_dir>" --prompt-file "<file>".',
+    zh: '[Noematic Studio Shell 守卫] 已拦截通过管道向 claude/codex 传入 stdin（Windows PowerShell 5.1 传大文本极易缓冲区死锁或乱码）。请改用统一包装器：cli-brain audit --project "<项目目录>" --input "<文件>" 或 cli-brain exec --project "<项目目录>" --prompt-file "<文件>"。',
+  },
+  claudePlanHang: {
+    en: '[Noematic Studio Shell Guard] Blocked headless `claude -p --permission-mode plan` (hangs waiting for interactive approval). For read-only audits, use: cli-brain audit --project "<project_dir>" --input "<file>" (enforces --tools "").',
+    zh: '[Noematic Studio Shell 守卫] 已拦截无头模式 `claude -p --permission-mode plan`（该组合会卡死等待交互权限）。纯只读审计必须改用：cli-brain audit --project "<项目目录>" --input "<文件>"（内部强制 --tools ""）。',
+  },
+  claudeMissingTools: {
+    en: '[Noematic Studio Shell Guard] Detected headless read-only audit via `claude -p` without explicitly disabling tools (may hang on interactive permission prompts). Use: cli-brain audit --project "<project_dir>" --input "<file>" (or pass --tools "").',
+    zh: '[Noematic Studio Shell 守卫] 检测到无头只读审计调用 `claude -p` 但未显式禁用工具（易触发交互权限挂死）。请改用：cli-brain audit --project "<项目目录>" --input "<文件>"（或显式添加 --tools ""）。',
+  },
+  gitPushDenied: {
+    en: (project, contractPath) => `[Noematic Studio Git Guard] Project contract (${project}) forbids git push (git.allowPush=false). Obtain explicit user consent or update ${contractPath} first.`,
+    zh: (project, contractPath) => `[Noematic Studio Git 守卫] 项目契约 (${project}) 明确禁止 git push（git.allowPush=false）。如需推送必须由用户显式授权或修改 ${contractPath}。`,
+  },
+  gitPushAsk: {
+    en: '[Noematic Studio Git Guard] Detected remote `git push`. Confirm that the user explicitly authorized pushing.',
+    zh: '[Noematic Studio Git 守卫] 检测到远程推送 `git push`，请确认是否已获得用户明确授权。',
+  },
+  gitDestructiveAsk: {
+    en: '[Noematic Studio Git Guard] Detected a destructive Git operation that may permanently discard uncommitted changes or branch history. Confirm user authorization.',
+    zh: '[Noematic Studio Git 守卫] 检测到破坏性 Git 操作（可能永久丢失未提交改动或分支历史），请用户确认授权。',
+  },
+};
+
+export function inspectCommand(command, { host = 'antigravity', payload = {}, settings = loadShellGuardSettings(), lang = resolveShellLang() } = {}) {
   if (!settings.enabled || !command || !command.trim()) {
     return { decision: 'allow', reason: '' };
   }
+  const activeLang = lang === 'zh' ? 'zh' : 'en';
   const cmd = command.trim();
   const posixQuoteEscape = host === 'claude' || process.platform !== 'win32';
   const sanitizedCmd = stripQuotedAndComments(cmd, { posixQuoteEscape });
@@ -144,8 +187,7 @@ export function inspectCommand(command, { host = 'antigravity', payload = {}, se
   ) {
     return {
       decision: 'deny',
-      reason:
-        '[Noematic Studio Shell 守卫] 已拦截通过管道向 claude/codex 传入 stdin（Windows PowerShell 5.1 传大文本极易缓冲区死锁或乱码）。请改用统一包装器：cli-brain audit --project "<项目目录>" --input "<文件>" 或 cli-brain exec --project "<项目目录>" --prompt-file "<文件>"。',
+      reason: SHELL_MESSAGES.stdinPipe[activeLang],
     };
   }
 
@@ -160,15 +202,13 @@ export function inspectCommand(command, { host = 'antigravity', payload = {}, se
       if (/--permission-mode(?:\s+|=)plan(?:\s|$)/i.test(seg)) {
         return {
           decision: 'deny',
-          reason:
-            '[Noematic Studio Shell 守卫] 已拦截无头模式 `claude -p --permission-mode plan`（该组合会卡死等待交互权限）。纯只读审计必须改用：cli-brain audit --project "<项目目录>" --input "<文件>"（内部强制 --tools ""）。',
+          reason: SHELL_MESSAGES.claudePlanHang[activeLang],
         };
       }
       if (!/(?:^|\s)--tools(?:\s|=)/i.test(seg) && /(?:审计|审核|只读|audit|review)/i.test(cmd)) {
         return {
           decision: 'deny',
-          reason:
-            '[Noematic Studio Shell 守卫] 检测到无头只读审计调用 `claude -p` 但未显式禁用工具（易触发交互权限挂死）。请改用：cli-brain audit --project "<项目目录>" --input "<文件>"（或显式添加 --tools ""）。',
+          reason: SHELL_MESSAGES.claudeMissingTools[activeLang],
         };
       }
     }
@@ -186,13 +226,13 @@ export function inspectCommand(command, { host = 'antigravity', payload = {}, se
     if (disallowing) {
       return {
         decision: 'deny',
-        reason: `[Noematic Studio Git 守卫] 项目契约 (${disallowing.project}) 明确禁止 git push（git.allowPush=false）。如需推送必须由用户显式授权或修改 ${disallowing.contractPath}。`,
+        reason: SHELL_MESSAGES.gitPushDenied[activeLang](disallowing.project, disallowing.contractPath),
       };
     }
     if (globalPolicy.requireAskOnGitPush) {
       return {
         decision: 'force_ask',
-        reason: '[Noematic Studio Git 守卫] 检测到远程推送 `git push`，请确认是否已获得用户明确授权。',
+        reason: SHELL_MESSAGES.gitPushAsk[activeLang],
       };
     }
   }
@@ -213,7 +253,7 @@ export function inspectCommand(command, { host = 'antigravity', payload = {}, se
     }
     return {
       decision: 'force_ask',
-      reason: '[Noematic Studio Git 守卫] 检测到破坏性 Git 操作（可能永久丢失未提交改动或分支历史），请用户确认授权。',
+      reason: SHELL_MESSAGES.gitDestructiveAsk[activeLang],
     };
   }
 

@@ -1,0 +1,37 @@
+name: CI Dual-Locale & Cross-Platform Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run unit tests (English locale)
+        shell: bash
+        env:
+          NOEMATIC_LANG: en
+          NOEMATIC_OFFLINE: '1'
+        run: node --test tests/*.test.mjs
+
+      - name: Run unit tests (Chinese locale)
+        shell: bash
+        env:
+          NOEMATIC_LANG: zh
+          NOEMATIC_OFFLINE: '1'
+        run: node --test tests/*.test.mjs

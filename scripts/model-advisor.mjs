@@ -3,6 +3,7 @@ import {readJsonSafe,writeJsonAtomic,loadProjectContract} from './contract.mjs';
 import {root,globalPath,loadGuardConfig,direct,arg} from './runtime-config.mjs';
 import {
   DEFAULT_AUTHORITY_TTL_HOURS,
+  DEFAULT_AUTHORITY_FEED_URL,
   DEFAULT_FX_TTL_HOURS,
   DEFAULT_FX_FEED_URL,
   loadAuthorityMatrix,
@@ -431,7 +432,7 @@ export async function recommendPlan({
     lowQuotaWarnPercent:20,
     networkTimeoutMs:5000,
     quotaTimeoutMs:12000,
-    authorityFeedUrl:'',
+    authorityFeedUrl:DEFAULT_AUTHORITY_FEED_URL,
     fxFeedUrl:DEFAULT_FX_FEED_URL,
     budgetMode:'balanced',
     display:{language:'auto',currency:'auto',fxRate:null},

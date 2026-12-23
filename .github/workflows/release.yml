@@ -30,8 +30,10 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Run deterministic unit tests
-        run: node --test tests/*.test.mjs
+      - name: Run deterministic unit tests (English & Chinese locales)
+        run: |
+          NOEMATIC_LANG=en NOEMATIC_OFFLINE=1 node --test tests/*.test.mjs
+          NOEMATIC_LANG=zh NOEMATIC_OFFLINE=1 node --test tests/*.test.mjs
 
       - name: Package clean plugin archive
         id: pkg

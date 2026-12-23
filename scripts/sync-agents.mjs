@@ -137,11 +137,11 @@ function installGlobalRuntime(dryRun, refreshDefaultPitfalls, {globalDir,homeDir
   return results;
 }
 
-function syncClaudeSettingsHook(dryRun, {globalDir:GLOBAL_AGENTS_DIR,homeDir}) {
+function syncClaudeSettingsHook(dryRun, {globalDir:GLOBAL_AGENTS_DIR,homeDir,lang=resolveLang({globalDir:GLOBAL_AGENTS_DIR})}) {
   const claudeDir = path.join(homeDir, '.claude');
   const settingsPath = path.join(claudeDir, 'settings.json');
   if (!fs.existsSync(claudeDir)) {
-    return { path: settingsPath, skipped: true, reason: '~/.claude 不存在' };
+    return { path: settingsPath, skipped: true, reason: t('sync.dirMissing', { dir: '~/.claude' }, lang) };
   }
   let current = {};
   if (fs.existsSync(settingsPath)) {
@@ -149,16 +149,16 @@ function syncClaudeSettingsHook(dryRun, {globalDir:GLOBAL_AGENTS_DIR,homeDir}) {
     try {
       parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8').replace(/^\uFEFF/, ''));
     } catch (err) {
-      return { path: settingsPath, skipped: true, error: `~/.claude/settings.json 解析失败，已保留原文件：${err.message}` };
+      return { path: settingsPath, skipped: true, error: t('sync.claudeParseError', { error: err.message }, lang) };
     }
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { path: settingsPath, skipped: true, error: '~/.claude/settings.json 根节点不是 JSON 对象，已中止写入' };
+      return { path: settingsPath, skipped: true, error: t('sync.claudeRootInvalid', {}, lang) };
     }
     if (parsed.hooks !== undefined && (!parsed.hooks || typeof parsed.hooks !== 'object' || Array.isArray(parsed.hooks))) {
-      return { path: settingsPath, skipped: true, error: '~/.claude/settings.json 的 hooks 字段不是对象，已中止写入' };
+      return { path: settingsPath, skipped: true, error: t('sync.claudeHooksInvalid', {}, lang) };
     }
     if (parsed.hooks?.PreToolUse !== undefined && !Array.isArray(parsed.hooks.PreToolUse)) {
-      return { path: settingsPath, skipped: true, error: '~/.claude/settings.json 的 hooks.PreToolUse 不是数组，已中止写入' };
+      return { path: settingsPath, skipped: true, error: t('sync.claudePreToolInvalid', {}, lang) };
     }
     current = parsed;
   }
@@ -270,24 +270,25 @@ export function runSync({dryRun=false,includeGemini=false,targets=null,refreshDe
   const runtime = installGlobalRuntime(dryRun, refreshDefaultPitfalls,options);
   const block = DEFAULT_GLOBAL_PITFALLS;
 
+  const lang = resolveLang({ globalDir });
   const markdownSync = [];
-  for (const t of getTargets(includeGemini,homeDir)) {
-    if (selected && !selected.has(t.agent)) continue;
-    if (!t.always && !fs.existsSync(t.dir) && !(includeGemini && t.agent === 'gemini-cli')) {
-      markdownSync.push({ agent: t.agent, path: t.file, skipped: true, reason: `${t.dir} 不存在` });
+  for (const tTarget of getTargets(includeGemini,homeDir)) {
+    if (selected && !selected.has(tTarget.agent)) continue;
+    if (!tTarget.always && !fs.existsSync(tTarget.dir) && !(includeGemini && tTarget.agent === 'gemini-cli')) {
+      markdownSync.push({ agent: tTarget.agent, path: tTarget.file, skipped: true, reason: t('sync.dirMissing', { dir: tTarget.dir }, lang) });
       continue;
     }
-    const pitRes = syncMarkdownFile(t.file, block, dryRun);
+    const pitRes = syncMarkdownFile(tTarget.file, block, dryRun);
     let prefChanged = false;
-    if (digest || (fs.existsSync(t.file) && fs.readFileSync(t.file, 'utf8').includes('NOEMATIC-GLOBAL-PREFERENCES:START'))) {
-      prefChanged = syncMarkdownFile(t.file, preferenceBlock, dryRun).changed;
+    if (digest || (fs.existsSync(tTarget.file) && fs.readFileSync(tTarget.file, 'utf8').includes('NOEMATIC-GLOBAL-PREFERENCES:START'))) {
+      prefChanged = syncMarkdownFile(tTarget.file, preferenceBlock, dryRun).changed;
     }
-    markdownSync.push({ agent: t.agent, ...pitRes, changed: pitRes.changed || prefChanged });
+    markdownSync.push({ agent: tTarget.agent, ...pitRes, changed: pitRes.changed || prefChanged });
   }
 
   const claudeHook = selected && !selected.has('claude-code')
-    ? { skipped: true, reason: '未在 --targets 中选择 claude' }
-    : syncClaudeSettingsHook(dryRun,options);
+    ? { skipped: true, reason: t('sync.claudeNotSelected', {}, lang) }
+    : syncClaudeSettingsHook(dryRun, { ...options, lang });
   return {
     ok: true,
     dryRun,
@@ -362,18 +363,20 @@ export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform
 }
 
 function appendGlobalPitfall(text, { includeGemini = false } = {}) {
-  const GLOBAL_PITFALLS_PATH=path.join(globalPath(),'GLOBAL_PITFALLS.md');
+  const GLOBAL_AGENTS_DIR = globalPath();
+  const lang = resolveLang({ globalDir: GLOBAL_AGENTS_DIR });
+  const GLOBAL_PITFALLS_PATH=path.join(GLOBAL_AGENTS_DIR,'GLOBAL_PITFALLS.md');
   const cleanText = String(text || '').replace(/[\r\n]+/g, ' ').trim();
-  if (!cleanText) throw new Error('请提供要沉淀的通用避坑条目文本');
+  if (!cleanText) throw new Error(t('sync.pitfallRequired', {}, lang));
   if (cleanText.includes(START_MARKER) || cleanText.includes(END_MARKER)) {
-    throw new Error('避坑条目不能包含受管区块起止标记');
+    throw new Error(t('sync.pitfallHasMarker', {}, lang));
   }
   if (!fs.existsSync(GLOBAL_PITFALLS_PATH)) {
     runSync({ includeGemini });
   }
   const raw = fs.readFileSync(GLOBAL_PITFALLS_PATH, 'utf8');
   const idx = raw.lastIndexOf(END_MARKER);
-  if (idx === -1) throw new Error(`${GLOBAL_PITFALLS_PATH} 缺少结束标记 ${END_MARKER}`);
+  if (idx === -1) throw new Error(t('sync.pitfallMissingEnd', { file: GLOBAL_PITFALLS_PATH, marker: END_MARKER }, lang));
   const line = `- ${cleanText}\n`;
   const updated = `${raw.slice(0, idx).trimEnd()}\n${line}${raw.slice(idx)}`;
   fs.writeFileSync(GLOBAL_PITFALLS_PATH, updated, 'utf8');

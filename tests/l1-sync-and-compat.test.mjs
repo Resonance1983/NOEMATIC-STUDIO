@@ -23,7 +23,8 @@ test('Stage 3 selective L1 sync respects explicit targets', t => {
  fs.writeFileSync(claudeMd,'existing rules');
  fs.writeFileSync(claudeSettings,'{}');
  const result=runSync({homeDir,globalDir,targets:['codex']});
- assert.deepEqual(result.claudeHook,{skipped:true,reason:'未在 --targets 中选择 claude'});
+ assert.equal(result.claudeHook.skipped,true);
+ assert.match(result.claudeHook.reason,/未在 --targets 中选择 claude|claude was not selected in --targets/);
  assert.deepEqual(result.markdownSync.map(row=>row.agent),['codex-cli']);
  assert.equal(fs.readFileSync(claudeMd,'utf8'),'existing rules');
  assert.equal(fs.readFileSync(claudeSettings,'utf8'),'{}');

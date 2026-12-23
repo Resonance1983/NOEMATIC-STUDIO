@@ -5,6 +5,7 @@ import {root,globalPath,direct,arg} from './runtime-config.mjs';
 export const DEFAULT_AUTHORITY_TTL_HOURS=72;
 export const DEFAULT_FX_TTL_HOURS=12;
 export const DEFAULT_FX_RATE=7.2;
+export const DEFAULT_AUTHORITY_FEED_URL='https://raw.githubusercontent.com/Resonance1983/NOEMATIC-STUDIO/main/defaults/authority-models.json';
 export const DEFAULT_FX_FEED_URL='https://open.er-api.com/v6/latest/USD';
 
 export function validModels(models){
@@ -42,7 +43,7 @@ export async function loadAuthorityMatrix({globalDir=globalPath(),cachePath=path
   const fallback={data:current,refreshed:false,stale,ageHours,ageDays,ttlHours:effectiveTtlHours,source,fallbackReason:null};
   if (!forceRefresh&&!stale) return fallback;
   try {
-    if (!feedUrl||typeof fetchImpl!=='function'||process.env.NOEMATIC_OFFLINE==='1') throw new Error('未配置权威数据源');
+    if (!feedUrl||typeof fetchImpl!=='function'||(process.env.NOEMATIC_OFFLINE==='1'&&fetchImpl===globalThis.fetch)) throw new Error('未配置权威数据源');
     const response=await fetchImpl(feedUrl,{signal:AbortSignal.timeout(timeoutMs)});
     if (response.ok===false) throw new Error('权威数据请求失败');
     const json=await response.json();
@@ -72,7 +73,7 @@ export async function loadFxRate({globalDir=globalPath(),cachePath=path.join(glo
   if(current.source==='locked')return {...current,refreshed:false,fallbackReason:null};
   if(!forceRefresh&&!current.stale)return {...current,refreshed:false,fallbackReason:null};
   try{
-    if(!feedUrl||typeof fetchImpl!=='function'||process.env.NOEMATIC_OFFLINE==='1')throw new Error('汇率源离线');
+    if(!feedUrl||typeof fetchImpl!=='function'||(process.env.NOEMATIC_OFFLINE==='1'&&fetchImpl===globalThis.fetch))throw new Error('汇率源离线');
     const response=await fetchImpl(feedUrl,{signal:AbortSignal.timeout(timeoutMs)});
     if(response.ok===false)throw new Error('汇率请求失败');
     const json=await response.json();

@@ -50,25 +50,25 @@ async function ensureWorkspaceInbox(workspacePath, cfg) {
 }
 
 
-function parseDurationArg(raw, targetUnit = 'hours') {
+function parseDurationArg(raw, targetUnit = 'hours', lang = resolveLang()) {
   const s = String(raw || '').trim().toLowerCase();
   const m = s.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)?$/);
-  if (!m) throw new Error(`无效的 TTL 时长: ${raw}（示例: 30m / 12h / 1d）`);
+  if (!m) throw new Error(t('config.invalidTtlFormat', { raw }, lang));
   const val = Number(m[1]);
-  if (!Number.isFinite(val) || val <= 0) throw new Error(`TTL 必须大于 0: ${raw}`);
+  if (!Number.isFinite(val) || val <= 0) throw new Error(t('config.ttlPositive', { raw }, lang));
   const unit = m[2] || (targetUnit === 'minutes' ? 'm' : 'h');
   const hours = unit.startsWith('d') ? val * 24 : unit.startsWith('h') ? val : val / 60;
   if (targetUnit === 'minutes') {
     const mins = Math.round(hours * 60 * 100) / 100;
-    if (mins < 1 || mins > 10080) throw new Error(`配额 TTL 需在 1 分钟到 7 天之间: ${raw}`);
+    if (mins < 1 || mins > 10080) throw new Error(t('config.quotaTtlRange', { raw }, lang));
     return mins;
   }
   const roundedHours = Math.round(hours * 100) / 100;
-  if (roundedHours < 0.25 || roundedHours > 720) throw new Error(`TTL 需在 15 分钟到 30 天之间: ${raw}`);
+  if (roundedHours < 0.25 || roundedHours > 720) throw new Error(t('config.ttlRange', { raw }, lang));
   return roundedHours;
 }
 
-function parseTokensArg(raw, { allowZero = false } = {}) {
+function parseTokensArg(raw, { allowZero = false, lang = resolveLang() } = {}) {
   const s = String(raw || '').trim().toLowerCase();
   if (allowZero && /^(?:0+(?:\.0+)?k?)$/.test(s)) return 0;
   if (s.endsWith('k')) {
@@ -77,7 +77,20 @@ function parseTokensArg(raw, { allowZero = false } = {}) {
   }
   const n = Number(s);
   if (Number.isFinite(n) && n > 0) return n < 1000 ? Math.round(n * 1000) : Math.round(n);
-  throw new Error(`无效的 token 数值: ${raw}`);
+  throw new Error(t('config.invalidTokens', { raw }, lang));
+}
+
+function desiredHookStates(cfg) {
+  return {
+    // PreInvocation serves both context budget warnings and image inbox scanning
+    'noematic-studio-context-budget': cfg.contextBudget.enabled === true || cfg.imageGuard.enabled === true,
+    'noematic-studio-image-guard': cfg.imageGuard.enabled === true,
+    // SessionStart is always kept enabled because it also delivers L3 contract, L1 sync, pitfalls, and preferences
+    'noematic-studio-handoff': true,
+    'noematic-studio-auto-accelerate': cfg.autoAccelerate.enabled === true,
+    'noematic-studio-contract-guard': cfg.contractGuard.enabled === true,
+    'noematic-studio-shell-guard': cfg.shellGuard.enabled === true,
+  };
 }
 
 function configSummary(cfg) {
@@ -157,6 +170,7 @@ export async function runConfigCli(args) {
     overrides[section][key] = value;
   };
 
+  const lang = resolveLang({ configLanguage: cfg.advisor?.display?.language });
   let dirty = false;
   let action = 'status';
   let actionArg = '';
@@ -174,100 +188,100 @@ export async function runConfigCli(args) {
       hooksFile = path.resolve(args[++i]);
     } else if (a === '--set-preset') {
       const p = String(args[++i] || '').toUpperCase();
-      if (!['A', 'B', 'C'].includes(p)) throw new Error(`未知档位 ${p}，可选 A / B / C`);
+      if (!['A', 'B', 'C'].includes(p)) throw new Error(t('config.invalidPreset', { preset: p }, lang));
       setOverride('contextBudget', 'preset', p);
       dirty = true;
     } else if (a === '--set-custom') {
-      const soft = parseTokensArg(args[++i]);
-      const hard = parseTokensArg(args[++i]);
-      if (hard < soft) throw new Error('强提醒阈值必须大于等于软提醒阈值');
+      const soft = parseTokensArg(args[++i], { lang });
+      const hard = parseTokensArg(args[++i], { lang });
+      if (hard < soft) throw new Error(t('config.hardLessThanSoft', {}, lang));
       setOverride('contextBudget', 'preset', 'custom');
       setOverride('contextBudget', 'custom', { softWarnTokens: soft, hardWarnTokens: hard });
       dirty = true;
     } else if (a === '--toggle-context') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('contextBudget', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-image') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('imageGuard', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-cleanup') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('imageGuard', 'autoCleanupInbox', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-handoff') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('handoff', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-accelerate') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('autoAccelerate', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-codegraph-auto') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('autoAccelerate', 'codegraphAutoInit', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-ponytail-auto') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('autoAccelerate', 'ponytailAutoInject', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--set-ponytail-mode') {
       const m = String(args[++i] || '').toLowerCase();
-      if (!['compact', 'full'].includes(m)) throw new Error('请传 compact 或 full');
+      if (!['compact', 'full'].includes(m)) throw new Error(t('config.invalidPonytailMode', {}, lang));
       setOverride('autoAccelerate', 'ponytailInjectMode', m);
       dirty = true;
     } else if (a === '--toggle-contract-guard') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('contractGuard', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-lane-guard') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('contractGuard', 'laneGuardEnabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-shell-guard') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('shellGuard', 'enabled', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--toggle-contract-inject') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error('请传 on 或 off');
+      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('autoAccelerate', 'contractAutoInject', v === 'on' || v === 'true');
       dirty = true;
     } else if (a === '--set-inbox') {
       const dir = String(args[++i] || '').trim();
-      if (!dir) throw new Error('收件箱路径不能为空');
+      if (!dir) throw new Error(t('config.emptyInbox', {}, lang));
       setOverride('imageGuard', 'inboxRelativeDir', dir);
       dirty = true;
     } else if (a === '--set-image-threshold') {
-      setOverride('imageGuard', 'blockMainSessionReadAboveTokens', parseTokensArg(args[++i], { allowZero: true }));
+      setOverride('imageGuard', 'blockMainSessionReadAboveTokens', parseTokensArg(args[++i], { allowZero: true, lang }));
       dirty = true;
     } else if (a === '--set-budget') {
       const mode = String(args[++i] || '').trim().toLowerCase();
       if (!['saver', 'balanced', 'quality'].includes(mode)) {
-        throw new Error(`未知预算倾向 ${mode}，可选 saver | balanced | quality`);
+        throw new Error(t('config.invalidBudget', { mode }, lang));
       }
       setOverride('advisor', 'budgetMode', mode);
       dirty = true;
     } else if (a === '--set-language') {
       const language = String(args[++i] || '').trim().toLowerCase();
-      if (!['auto', 'en', 'zh'].includes(language)) throw new Error(t('config.invalidLanguage', { language }));
+      if (!['auto', 'en', 'zh'].includes(language)) throw new Error(t('config.invalidLanguage', { language }, lang));
       const nextDisplay = { ...(cfg.advisor?.display || {}), language };
       setOverride('advisor', 'display', nextDisplay);
       dirty = true;
     } else if (a === '--set-currency') {
       const cur = String(args[++i] || '').trim().toUpperCase();
-      if (!['AUTO', 'CNY', 'USD'].includes(cur)) throw new Error(t('config.invalidCurrency', { currency: cur }));
+      if (!['AUTO', 'CNY', 'USD'].includes(cur)) throw new Error(t('config.invalidCurrency', { currency: cur }, lang));
       const nextDisplay = { ...(cfg.advisor?.display || {}), currency: cur === 'AUTO' ? 'auto' : cur };
       setOverride('advisor', 'display', nextDisplay);
       dirty = true;
@@ -277,7 +291,7 @@ export async function runConfigCli(args) {
       if (!['auto', 'null', 'reset'].includes(raw)) {
         const n = Number(raw);
         if (!Number.isFinite(n) || n < 3 || n > 15) {
-          throw new Error(`无效汇率 ${raw}，请传 3–15 之间的数字或 auto`);
+          throw new Error(t('config.invalidFxRate', { raw }, lang));
         }
         nextRate = Math.round(n * 10000) / 10000;
       }
@@ -296,15 +310,15 @@ export async function runConfigCli(args) {
       }
       kind = kind.toLowerCase();
       if (kind === 'authority' || kind === 'models') {
-        const hours = parseDurationArg(dur, 'hours');
+        const hours = parseDurationArg(dur, 'hours', lang);
         setOverride('advisor', 'authorityTtlHours', hours);
         if (overrides.advisor && 'authorityTtlDays' in overrides.advisor) delete overrides.advisor.authorityTtlDays;
       } else if (kind === 'fx' || kind === 'rate') {
-        setOverride('advisor', 'fxTtlHours', parseDurationArg(dur, 'hours'));
+        setOverride('advisor', 'fxTtlHours', parseDurationArg(dur, 'hours', lang));
       } else if (kind === 'quota' || kind === 'quotas') {
-        setOverride('advisor', 'quotaTtlMinutes', parseDurationArg(dur, 'minutes'));
+        setOverride('advisor', 'quotaTtlMinutes', parseDurationArg(dur, 'minutes', lang));
       } else {
-        throw new Error(`未知 TTL 类型 ${kind || '(空)'}，可选 authority | fx | quota（示例: --set-ttl authority=12h）`);
+        throw new Error(t('config.invalidTtlKind', { kind: kind || '(empty)' }, lang));
       }
       dirty = true;
     } else if (a === '--set-channel') {
@@ -318,10 +332,10 @@ export async function runConfigCli(args) {
         mode = String(args[++i] || '').trim().toLowerCase();
       }
       if (!host || !/^[a-z0-9_-]+$/.test(host)) {
-        throw new Error(`无效渠道名称: ${host || '(空)'}`);
+        throw new Error(t('config.invalidChannel', { host: host || '(empty)' }, lang));
       }
       if (!['subscription', 'payg', 'disabled'].includes(mode)) {
-        throw new Error(`未知渠道计费模式 ${mode}，可选 subscription | payg | disabled`);
+        throw new Error(t('config.invalidChannelMode', { mode }, lang));
       }
       const { resolveProviders } = await import('./model-advisor.mjs');
       const nextProviders = resolveProviders({
@@ -336,16 +350,16 @@ export async function runConfigCli(args) {
       const isFile = a.endsWith('-file');
       const isRelayFlag = a.includes('-relay');
       const src = args[++i];
-      if (!src) throw new Error(`${a} 需要传入供给配置 JSON 或文件路径`);
+      if (!src) throw new Error(t('config.providerArgRequired', { flag: a }, lang));
       const parsed = isFile
         ? JSON.parse(fs.readFileSync(path.resolve(src), 'utf8').replace(/^\uFEFF/, ''))
         : JSON.parse(src);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('供给配置必须是 JSON 对象');
+        throw new Error(t('config.providerMustBeObject', {}, lang));
       }
       const { sanitizeProvider, resolveProviders } = await import('./model-advisor.mjs');
       const clean = sanitizeProvider(isRelayFlag ? { ...parsed, kind: 'relay' } : parsed, isRelayFlag ? 'relay' : 'payg');
-      if (!clean) throw new Error('供给配置必须提供 id 或 name');
+      if (!clean) throw new Error(t('config.providerNeedsId', {}, lang));
       const list = resolveProviders({
         baseProviders: cfg.advisor?.providers,
         legacyChannels: cfg.advisor?.channels,
@@ -358,7 +372,7 @@ export async function runConfigCli(args) {
       dirty = true;
     } else if (a === '--remove-provider' || a === '--remove-relay') {
       const id = String(args[++i] || '').trim().toLowerCase();
-      if (!id) throw new Error(`${a} 需要提供供给 id`);
+      if (!id) throw new Error(t('config.providerIdRequired', { flag: a }, lang));
       const { resolveProviders } = await import('./model-advisor.mjs');
       const list = resolveProviders({
         baseProviders: cfg.advisor?.providers,
@@ -370,7 +384,7 @@ export async function runConfigCli(args) {
     } else if (a === '--toggle-provider' || a === '--toggle-relay') {
       const id = String(args[++i] || '').trim().toLowerCase();
       const v = String(args[++i] || '').trim().toLowerCase();
-      if (!id || !['on', 'off', 'true', 'false'].includes(v)) throw new Error(`用法: ${a} <id> on|off`);
+      if (!id || !['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.toggleProviderUsage', { flag: a }, lang));
       const { resolveProviders } = await import('./model-advisor.mjs');
       const list = resolveProviders({
         baseProviders: cfg.advisor?.providers,
@@ -378,7 +392,7 @@ export async function runConfigCli(args) {
         legacyRelays: cfg.advisor?.relays,
       });
       const target = list.find((p) => p.id.toLowerCase() === id);
-      if (!target) throw new Error(`未找到供给源: ${id}`);
+      if (!target) throw new Error(t('config.providerNotFound', { id }, lang));
       target.enabled = v === 'on' || v === 'true';
       setOverride('advisor', 'providers', list);
       dirty = true;
@@ -387,7 +401,7 @@ export async function runConfigCli(args) {
     } else if (a === '--list-relays') {
       action = 'list-relays';
     } else if (a === '--toggle-auto-inbox') {
-      throw new Error('收件箱改为显式创建，请使用 --init-inbox "<workspace>" 或 /noematic-studio-init');
+      throw new Error(t('config.autoInboxRemoved', {}, lang));
     } else if (a === '--init-inbox') {
       action = 'init-inbox';
       actionArg = args[++i] || '';
@@ -395,7 +409,7 @@ export async function runConfigCli(args) {
       action = 'doctor';
       actionArg = args[i + 1] && !args[i + 1].startsWith('--') ? args[++i] : process.cwd();
     } else {
-      throw new Error(`未知参数: ${a}`);
+      throw new Error(t('config.unknownFlag', { flag: a }, lang));
     }
   }
 
@@ -426,16 +440,7 @@ export async function runConfigCli(args) {
 
   if (action === 'sync-hooks') {
     const hooks = JSON.parse(fs.readFileSync(hooksFile, 'utf8').replace(/^\uFEFF/, ''));
-    const hookStates = {
-      // PreInvocation serves both context budget warnings and image inbox scanning
-      'noematic-studio-context-budget': cfg.contextBudget.enabled === true || cfg.imageGuard.enabled === true,
-      'noematic-studio-image-guard': cfg.imageGuard.enabled === true,
-      // SessionStart is always kept enabled because it also delivers L3 contract, L1 sync, pitfalls, and preferences
-      'noematic-studio-handoff': true,
-      'noematic-studio-auto-accelerate': cfg.autoAccelerate.enabled === true,
-      'noematic-studio-contract-guard': cfg.contractGuard.enabled === true,
-      'noematic-studio-shell-guard': cfg.shellGuard.enabled === true,
-    };
+    const hookStates = desiredHookStates(cfg);
     const enabled = {};
     for (const [id, nextEnabled] of Object.entries(hookStates)) {
       if (!hooks[id] || typeof hooks[id] !== 'object' || Array.isArray(hooks[id])) throw new Error(`Missing hook group: ${id}`);
@@ -463,7 +468,19 @@ export async function runConfigCli(args) {
   }
   if (action === 'doctor') {
     const absProject = path.resolve(actionArg || process.cwd());
-    const hooks = readJsonSafe(HOOKS_PATH, {}) || {};
+    const activeHooksPath = fs.existsSync(hooksFile) ? hooksFile : HOOKS_PATH;
+    const hooks = readJsonSafe(activeHooksPath, {}) || {};
+    const hooksEnabled = Object.fromEntries(Object.entries(hooks).map(([k, v]) => [k, v?.enabled !== false]));
+    const desired = desiredHookStates(cfg);
+    const hooksOutOfSync = Object.entries(desired)
+      .filter(([id, want]) => id in hooks && hooksEnabled[id] !== want)
+      .map(([id]) => id);
+    const hooksSyncHint = hooksOutOfSync.length
+      ? t('config.hooksSyncHint', {
+        groups: hooksOutOfSync.join(', '),
+        script: path.join(PLUGIN_ROOT, 'scripts', 'config-cli.mjs'),
+      }, lang)
+      : null;
     const [{ runStatus: inspectGlobalSyncStatus }, { inspectHandoff }] = await Promise.all([
       import('./sync-agents.mjs'),
       import('./handoff.mjs'),
@@ -478,7 +495,9 @@ export async function runConfigCli(args) {
       projectDir: absProject,
       L1_globalCrossAgent: l1,
       L2_pluginGuards: {
-        hooksEnabled: Object.fromEntries(Object.entries(hooks).map(([k, v]) => [k, v?.enabled !== false])),
+        hooksEnabled,
+        hooksOutOfSync,
+        hooksSyncHint,
         contextBudgetPreset: resolveThresholds(cfg).presetName,
         imageGuardEnabled: cfg.imageGuard.enabled,
         autoAccelerateEnabled: cfg.autoAccelerate.enabled,

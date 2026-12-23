@@ -211,3 +211,93 @@ test('i18n: context-guard & handoff hooks honor NOEMATIC_LANG over guard-config.
     else process.env.NOEMATIC_LANG = prevLang;
   }
 });
+
+test('v1.5.0: bilingual shell-guard (incl. standalone global copy), contract-guard, config-cli errors, doctor hooksOutOfSync, and default authority feed', (t) => {
+  const root = temp(t);
+  const homeDir = path.join(root, 'home');
+  const globalDir = path.join(homeDir, 'global');
+  const proj = path.join(root, 'proj');
+  const lockedDir = path.join(proj, 'locked');
+  fs.mkdirSync(path.join(proj, '.agents', 'noematic-studio'), { recursive: true });
+  fs.mkdirSync(lockedDir, { recursive: true });
+  fs.writeFileSync(path.join(proj, '.agents', 'noematic-studio', 'contract.json'), JSON.stringify({
+    schemaVersion: 1,
+    project: 'V15Proj',
+    boundaries: { forbiddenWriteRoots: [lockedDir] },
+    lanes: { enabled: true, protectedPaths: ['core/*.mjs'], onProtectedPath: 'ask' },
+    git: { allowPush: false, blockDestructiveReset: true },
+  }));
+
+  // 1. Standalone shell-guard in isolated globalDir (without i18n.mjs) renders bilingual reasons cleanly
+  runSync({ homeDir, globalDir, platform: 'linux' });
+  const standaloneShell = path.join(globalDir, 'shell-guard.mjs');
+  const runStandaloneShell = (lang, cmd) => JSON.parse(execFileSync(
+    process.execPath,
+    [standaloneShell, '--hook', 'pre-tool-use'],
+    {
+      env: { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir, NOEMATIC_LANG: lang },
+      input: JSON.stringify({ cwd: proj, toolCall: { name: 'run_command', args: { CommandLine: cmd } } }),
+      encoding: 'utf8',
+    },
+  ));
+  assert.match(runStandaloneShell('en', `git -C "${proj}" push origin main`).reason, /\[Noematic Studio Git Guard\] Project contract \(V15Proj\) forbids git push/);
+  assert.match(runStandaloneShell('zh', `git -C "${proj}" push origin main`).reason, /\[Noematic Studio Git 守卫\] 项目契约 \(V15Proj\) 明确禁止 git push/);
+  assert.match(runStandaloneShell('en', 'cat a.txt | codex exec -').reason, /\[Noematic Studio Shell Guard\] Blocked piping stdin/);
+  assert.match(runStandaloneShell('zh', 'cat a.txt | codex exec -').reason, /\[Noematic Studio Shell 守卫\] 已拦截通过管道/);
+
+  // 2. contract-guard bilingual reasons for forbiddenWriteRoots and protectedPaths
+  const runContractGuard = (lang, target) => JSON.parse(execFileSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'scripts', 'contract-guard.mjs'), '--hook', 'pre-tool-use'],
+    {
+      env: { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir, NOEMATIC_LANG: lang },
+      input: JSON.stringify({ cwd: proj, toolCall: { name: 'write_file', args: { Path: target } } }),
+      encoding: 'utf8',
+    },
+  ));
+  assert.match(runContractGuard('en', path.join(lockedDir, 'x.txt')).reason, /\[Noematic Studio Write Protection\] Blocked write/);
+  assert.match(runContractGuard('zh', path.join(lockedDir, 'x.txt')).reason, /\[Noematic Studio 写保护红线\] 已拦截/);
+  assert.match(runContractGuard('en', path.join(proj, 'core', 'a.mjs')).reason, /\[Noematic Studio Lane Guard\] Main-session Manager cannot directly edit protected file/);
+  assert.match(runContractGuard('zh', path.join(proj, 'core', 'a.mjs')).reason, /\[Noematic Studio 黄道红线拦截\] 主会话 Manager 不得在绿道直接修改受保护文件/);
+
+  // 3. config-cli bilingual validation errors + doctor hooksOutOfSync drift detection
+  const badEn = spawnSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'scripts', 'config-cli.mjs'), '--set-budget', 'invalid'],
+    { env: { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir, NOEMATIC_LANG: 'en' }, encoding: 'utf8' },
+  );
+  assert.equal(badEn.status, 1);
+  assert.match(badEn.stderr, /Unknown budget mode invalid/);
+  const badZh = spawnSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'scripts', 'config-cli.mjs'), '--set-budget', 'invalid'],
+    { env: { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir, NOEMATIC_LANG: 'zh' }, encoding: 'utf8' },
+  );
+  assert.equal(badZh.status, 1);
+  assert.match(badZh.stderr, /未知预算倾向 invalid/);
+
+  const tmpHooks = path.join(root, 'hooks.json');
+  fs.copyFileSync(path.join(REPO_ROOT, 'hooks.json'), tmpHooks);
+  const envEn = { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir, NOEMATIC_LANG: 'en' };
+  execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'config-cli.mjs'), '--toggle-image', 'off'], { env: envEn, encoding: 'utf8' });
+  const docDrift = JSON.parse(execFileSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'scripts', 'config-cli.mjs'), '--hooks-file', tmpHooks, '--doctor', proj],
+    { env: envEn, encoding: 'utf8' },
+  ));
+  assert.deepEqual(docDrift.L2_pluginGuards.hooksOutOfSync, ['noematic-studio-image-guard']);
+  assert.match(docDrift.L2_pluginGuards.hooksSyncHint, /--sync-hooks/);
+
+  execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'config-cli.mjs'), '--hooks-file', tmpHooks, '--sync-hooks'], { env: envEn, encoding: 'utf8' });
+  const docClean = JSON.parse(execFileSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'scripts', 'config-cli.mjs'), '--hooks-file', tmpHooks, '--doctor', proj],
+    { env: envEn, encoding: 'utf8' },
+  ));
+  assert.deepEqual(docClean.L2_pluginGuards.hooksOutOfSync, []);
+  assert.equal(docClean.L2_pluginGuards.hooksSyncHint, null);
+
+  // 4. Default authorityFeedUrl points to GitHub raw defaults/authority-models.json
+  const defaults = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'defaults', 'guard-config.default.json'), 'utf8'));
+  assert.match(defaults.advisor.authorityFeedUrl, /^https:\/\/raw\.githubusercontent\.com\/Resonance1983\/NOEMATIC-STUDIO\/main\/defaults\/authority-models\.json$/);
+});

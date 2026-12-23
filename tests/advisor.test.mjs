@@ -415,6 +415,7 @@ test('Stage 2: agy usage JSON parser skips disabled 5h bucket, penalizes 0% week
  assert.ok(status.authority.seedAgeDays>90);
  const stalePlan=await recommendPlan({
   globalDir,nowMs:staleNow,fxRate:7,task:'light',roles:['manager'],
+  fetchAuthorityImpl:offlineFx,
   probeQuotasImpl:()=>({hosts:{},agyCliInstalled:false,available:false,warnings:[]}),
  });
  assert.ok(stalePlan.authorityMeta.seedAgeDays>90);

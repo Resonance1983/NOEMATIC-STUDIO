@@ -18,6 +18,7 @@ import {
   writeJsonAtomic,
 } from './contract.mjs';
 import { loadGuardConfig } from './runtime-config.mjs';
+import { resolveLang, t } from './i18n.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,8 +26,7 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
 const STRAY_ROOT_FILES = new Set(['handoff.md', 'pitfalls.md']);
 
-function loadGuardSettings() {
-  const raw = loadGuardConfig();
+function loadGuardSettings(raw = loadGuardConfig()) {
   const cg = raw.contractGuard || {};
   return {
     enabled: cg.enabled !== false,
@@ -105,23 +105,25 @@ function extractTargetPaths(toolName, args, fallbackCwd) {
   return [];
 }
 
-function formatExecutorHint(contract) {
+function formatExecutorHint(contract, lang) {
   const execRole = contract?.roles?.executor;
   if (execRole?.mode === 'external_cli') {
-    return `请按黄道标准派发 noematic-studio-executor（契约锁定 ${execRole.cli} / ${execRole.model}，经由 cli-brain exec 执行），交付后再走独立只读审计。`;
+    return t('contractGuard.execExternal', { cli: execRole.cli, model: execRole.model }, lang);
   }
   if (execRole?.mode === 'mcp_cli') {
-    return `请按黄道标准派发 noematic-studio-executor（契约锁定 mcp_cli / ${execRole.model}，命令：${execRole.command}），交付后再走独立只读审计。`;
+    return t('contractGuard.execMcp', { model: execRole.model, command: execRole.command }, lang);
   }
-  return '请按黄道标准派发 noematic-studio-executor 完成实现与自测，再经独立只读审核。';
+  return t('contractGuard.execDefault', {}, lang);
 }
 
 function handlePreToolUse(payload) {
-  const settings = loadGuardSettings();
+  const rawCfg = loadGuardConfig();
+  const settings = loadGuardSettings(rawCfg);
   if (!settings.enabled) {
     emitJson({ decision: 'allow' });
     return;
   }
+  const lang = resolveLang({ configLanguage: rawCfg.advisor?.display?.language });
 
   const toolName = payload?.toolCall?.name || '';
   const args = payload?.toolCall?.args || {};
@@ -156,12 +158,12 @@ function handlePreToolUse(payload) {
   if (settings.forbiddenRootsEnabled) {
     const forbiddenEntries = [];
     for (const root of globalPolicy.forbiddenWriteRoots) {
-      forbiddenEntries.push({ root, source: '全局守卫策略 (~/.agents/global/guard-policy.json)' });
+      forbiddenEntries.push({ root, source: t('contractGuard.globalPolicySource', {}, lang) });
     }
     for (const c of contracts) {
       for (const root of c.boundaries?.forbiddenWriteRoots || []) {
         const resolvedRoot = path.isAbsolute(root) ? root : path.resolve(c.projectRoot, root);
-        forbiddenEntries.push({ root: resolvedRoot, source: `项目契约 (${c.project})` });
+        forbiddenEntries.push({ root: resolvedRoot, source: t('contractGuard.projectContractSource', { project: c.project }, lang) });
       }
     }
     for (const tp of nonArtifactTargets) {
@@ -169,7 +171,7 @@ function handlePreToolUse(payload) {
         if (isSameOrInside(tp, entry.root)) {
           emitJson({
             decision: 'deny',
-            reason: `[Noematic Studio 写保护红线] 已拦截对只读禁止目录的写入：${tp}（命中 ${entry.source} 的 forbiddenWriteRoots: ${entry.root}）。请核对目标路径是否在正确工作仓内。`,
+            reason: t('contractGuard.forbiddenWrite', { target: tp, source: entry.source, root: entry.root }, lang),
           });
           return;
         }
@@ -189,7 +191,7 @@ function handlePreToolUse(payload) {
       if (STRAY_ROOT_FILES.has(baseLower) && fs.existsSync(parentStudio)) {
         emitJson({
           decision: 'deny',
-          reason: `[Noematic Studio 目录规范] 禁止在项目根目录散落 ${path.basename(tp)}，请统一写入 ${path.join(parentStudio, path.basename(tp))}。`,
+          reason: t('contractGuard.strayRoot', { file: path.basename(tp), expected: path.join(parentStudio, path.basename(tp)) }, lang),
         });
         return;
       }
@@ -225,7 +227,7 @@ function handlePreToolUse(payload) {
       const decision = ['deny', 'ask', 'force_ask', 'allow'].includes(rawDecision) ? rawDecision : 'deny';
       emitJson({
         decision,
-        reason: `[Noematic Studio 黄道红线拦截] 主会话 Manager 不得在绿道直接修改受保护文件：${rel}（命中项目契约 protectedPaths: "${hitPattern}"）。${formatExecutorHint(contract)}`,
+        reason: t('contractGuard.protectedPath', { rel, pattern: hitPattern, hint: formatExecutorHint(contract, lang) }, lang),
       });
       return;
     }
@@ -254,7 +256,12 @@ function handlePreToolUse(payload) {
       const decision = ['deny', 'ask', 'force_ask', 'allow'].includes(rawDecision) ? rawDecision : 'deny';
       emitJson({
         decision,
-        reason: `[Noematic Studio 绿道文件数超限拦截] 本轮主会话拟修改 ${merged.size} 个源码文件（已超项目契约绿道上限 greenMaxFiles=${maxFiles}：${[...merged].slice(0, 6).join(', ')}）。${formatExecutorHint(contract)}`,
+        reason: t('contractGuard.exceedGreenMax', {
+          count: merged.size,
+          max: maxFiles,
+          files: [...merged].slice(0, 6).join(', '),
+          hint: formatExecutorHint(contract, lang),
+        }, lang),
       });
       return;
     }
@@ -290,7 +297,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename
     }
   } catch (error) {
     emitJson(error.code === 'INVALID_PROJECT_CONTRACT'
-      ? { decision: 'deny', reason: `${error.message}。请先修复契约并运行 contract.mjs validate。` }
+      ? { decision: 'deny', reason: t('contractGuard.invalidContract', { message: error.message }, resolveLang()) }
       : { decision: 'allow' });
   }
 }

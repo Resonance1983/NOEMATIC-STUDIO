@@ -7,7 +7,7 @@
     "lowQuotaWarnPercent": 20,
     "networkTimeoutMs": 5000,
     "quotaTimeoutMs": 12000,
-    "authorityFeedUrl": "",
+    "authorityFeedUrl": "https://raw.githubusercontent.com/Resonance1983/NOEMATIC-STUDIO/main/defaults/authority-models.json",
     "fxFeedUrl": "https://open.er-api.com/v6/latest/USD",
     "budgetMode": "balanced",
     "display": {

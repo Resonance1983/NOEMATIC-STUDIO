@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { installLocal } from './install-local.mjs';
 import { readJsonSafe } from './contract.mjs';
 import { root, direct, arg } from './runtime-config.mjs';
+import { resolveLang, t } from './i18n.mjs';
 
 export function packagePlugin({ source = root, outDir = path.join(source, 'dist'), filename = '' } = {}) {
   const absSource = path.resolve(source);
@@ -56,7 +57,7 @@ export function packagePlugin({ source = root, outDir = path.join(source, 'dist'
 
 if (direct(import.meta.url)) {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
-    console.log('用法: node scripts/package-plugin.mjs [--out-dir "<dir>"] [--name "<file.zip>"]');
+    console.log(t('package.help', {}, resolveLang()));
   } else {
     try {
       const res = packagePlugin({
