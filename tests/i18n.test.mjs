@@ -106,23 +106,39 @@ test('i18n: preferences creates language-appropriate template and preserves exis
   assert.equal(enCat, 'Visual & UX Aesthetics');
 
   // Editing an English PREFERENCES.md under zh runtime preserves English header/comments
-  assert.equal(addPreference({ globalDir: enDir, category: enCat, text: 'Keep tables compact' }).ok, true);
-  assert.match(fs.readFileSync(enFile, 'utf8'), /# Personal Cross-Project Preferences/);
-  assert.match(fs.readFileSync(enFile, 'utf8'), /<!-- Max 5 items per category -->/);
+  const prevLang = process.env.NOEMATIC_LANG;
+  try {
+    process.env.NOEMATIC_LANG = 'zh';
+    assert.equal(addPreference({ globalDir: enDir, category: enCat, text: 'Keep tables compact' }).ok, true);
+    assert.match(fs.readFileSync(enFile, 'utf8'), /# Personal Cross-Project Preferences/);
+    assert.match(fs.readFileSync(enFile, 'utf8'), /<!-- Max 5 items per category -->/);
 
-  // Creating Chinese PREFERENCES.md and editing under en runtime preserves Chinese header/comments
-  const zhFile = ensurePreferencesFile({ globalDir: zhDir, lang: 'zh' });
-  const zhCat = parsePreferences(fs.readFileSync(zhFile, 'utf8')).categories[0].name;
-  assert.equal(zhCat, '视觉与交互审美');
-  assert.equal(addPreference({ globalDir: zhDir, category: zhCat, text: '保持表格紧凑' }).ok, true);
-  assert.match(fs.readFileSync(zhFile, 'utf8'), /# 个人跨项目偏好记录本/);
-  assert.match(fs.readFileSync(zhFile, 'utf8'), /<!-- 每类上限 5 条 -->/);
+    // Creating Chinese PREFERENCES.md and editing under en runtime preserves Chinese header/comments
+    const zhFile = ensurePreferencesFile({ globalDir: zhDir, lang: 'zh' });
+    const zhCat = parsePreferences(fs.readFileSync(zhFile, 'utf8')).categories[0].name;
+    assert.equal(zhCat, '视觉与交互审美');
+    process.env.NOEMATIC_LANG = 'en';
+    assert.equal(addPreference({ globalDir: zhDir, category: zhCat, text: '保持表格紧凑' }).ok, true);
+    assert.match(fs.readFileSync(zhFile, 'utf8'), /# 个人跨项目偏好记录本/);
+    assert.match(fs.readFileSync(zhFile, 'utf8'), /<!-- 每类上限 5 条 -->/);
+  } finally {
+    if (prevLang === undefined) delete process.env.NOEMATIC_LANG;
+    else process.env.NOEMATIC_LANG = prevLang;
+  }
 });
 
-test('i18n: context-guard bilingual deny reason & sync-agents language switch without duplication', (t) => {
+test('i18n: context-guard & handoff hooks honor NOEMATIC_LANG over guard-config.json; sync-agents language switch has no duplication', (t) => {
   const root = temp(t);
   const homeDir = path.join(root, 'home');
   const globalDir = path.join(homeDir, 'global');
+  const projectDir = path.join(root, 'proj');
+  fs.mkdirSync(globalDir, { recursive: true });
+  fs.mkdirSync(path.join(projectDir, '.agents', 'noematic-studio'), { recursive: true });
+  fs.writeFileSync(path.join(projectDir, '.agents', 'noematic-studio', 'PITFALLS.md'), '# Pitfalls\n');
+  // Persist explicit language='zh' in guard-config.json; NOEMATIC_LANG=en must still override both hooks (Audit P1-1)
+  fs.writeFileSync(path.join(globalDir, 'guard-config.json'), JSON.stringify({
+    advisor: { display: { language: 'zh', currency: 'auto' } },
+  }));
 
   const runDeny = (lang) => {
     const res = spawnSync(
@@ -140,16 +156,35 @@ test('i18n: context-guard bilingual deny reason & sync-agents language switch wi
   assert.match(runDeny('en').reason, /Noematic Studio image guard blocked a direct image read/);
   assert.match(runDeny('zh').reason, /Noematic Studio 图片守卫已拦截主会话直读图片/);
 
-  // sync-agents switching languages with refreshDefaultPitfalls should not duplicate defaults
+  const runSessionStart = (lang) => {
+    const res = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'scripts', 'handoff.mjs'), '--hook', 'session-start'],
+      {
+        env: { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir, NOEMATIC_LANG: lang },
+        input: JSON.stringify({ cwd: projectDir, lastUserInput: 'hi' }),
+        encoding: 'utf8',
+      },
+    );
+    assert.equal(res.status, 0);
+    return JSON.stringify(JSON.parse(res.stdout));
+  };
+  assert.match(runSessionStart('en'), /Noematic Studio L3 contract reminder/);
+  assert.match(runSessionStart('zh'), /Noematic Studio L3 契约提示/);
+
+  // sync-agents switching languages (both default refreshDefaultPitfalls=false and true) should not duplicate defaults
   const prevLang = process.env.NOEMATIC_LANG;
   try {
     process.env.NOEMATIC_LANG = 'zh';
     runSync({ homeDir, globalDir, platform: 'linux' });
     process.env.NOEMATIC_LANG = 'en';
+    runSync({ homeDir, globalDir, platform: 'linux' });
+    const pitKeep = fs.readFileSync(path.join(globalDir, 'GLOBAL_PITFALLS.md'), 'utf8');
+    assert.equal((pitKeep.match(/^## /gm) || []).length, 1);
     runSync({ homeDir, globalDir, platform: 'linux', refreshDefaultPitfalls: true });
-    const pitContent = fs.readFileSync(path.join(globalDir, 'GLOBAL_PITFALLS.md'), 'utf8');
-    assert.match(pitContent, /## Global Environment & CLI Pitfalls/);
-    assert.doesNotMatch(pitContent, /外部 LLM CLI 经由 cli-brain 调用并如实核验/);
+    const pitRefreshed = fs.readFileSync(path.join(globalDir, 'GLOBAL_PITFALLS.md'), 'utf8');
+    assert.match(pitRefreshed, /## Global Environment & CLI Pitfalls/);
+    assert.doesNotMatch(pitRefreshed, /外部 LLM CLI 经由 cli-brain 调用并如实核验/);
   } finally {
     if (prevLang === undefined) delete process.env.NOEMATIC_LANG;
     else process.env.NOEMATIC_LANG = prevLang;

@@ -416,15 +416,7 @@ function main() {
     process.stdout.write(`${JSON.stringify(appendGlobalPitfall(entryParts.join(' '), { includeGemini }), null, 2)}\n`);
     return;
   }
-  process.stdout.write(
-    [
-      '用法: node scripts/sync-agents.mjs <status|sync|dry-run|add-pitfall "条目"> [--targets codex,claude,gemini|all]',
-      '  status       检查全局工具、规则同步与 Claude Code Hook 状态',
-      '  sync         将 ~/.agents/global/ 工具与通用铁律同步到目标 Agent（默认仅同步已检测到的本机目录；可加 --targets / --refresh-defaults）',
-      '  dry-run      仅预览将修改的文件，不落盘',
-      '  add-pitfall  向 GLOBAL_PITFALLS.md 追加一条跨端铁律并立即同步到所有 Agent',
-    ].join('\n') + '\n',
-  );
+  process.stdout.write(`${t('sync.help', {}, resolveLang())}\n`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {

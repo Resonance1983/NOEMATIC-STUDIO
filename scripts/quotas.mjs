@@ -82,7 +82,7 @@ export function readCodexLocalQuota({homeDir=home(),sessionsDir=path.join(homeDi
           left5h,
           reset5h:formatResetEpoch(primary?.resets_at,false,lang),
           leftWeek,
-          resetWeek:formatResetEpoch(secondary?.resets_at,true),
+          resetWeek:formatResetEpoch(secondary?.resets_at,true,lang),
 
           fetchedAt:new Date(ts).toISOString()
         };

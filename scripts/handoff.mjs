@@ -290,7 +290,7 @@ function emitJson(obj) {
 function handleSessionStartHook() {
   const settings = loadHandoffSettings();
   const guardCfg = loadGuardConfig();
-  const lang = resolveLang({ language: guardCfg.advisor?.display?.language });
+  const lang = resolveLang({ configLanguage: guardCfg.advisor?.display?.language });
   let payload = {};
   try {
     const raw = readStdinText().trim();

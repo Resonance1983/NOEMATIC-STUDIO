@@ -467,7 +467,7 @@ async function runCli(args) {
     const { loadGuardConfig } = await import('./runtime-config.mjs');
     const { resolveLang, t } = await import('./i18n.mjs');
     const cfg = loadGuardConfig();
-    const lang = resolveLang({ language: cfg.advisor?.display?.language });
+    const lang = resolveLang({ configLanguage: cfg.advisor?.display?.language });
     if (mode === 'pre-invocation') return handlePreInvocation(payload, cfg, lang, t);
     if (mode === 'pre-tool-use') return handlePreToolUse(payload, cfg, lang, t);
     if (mode === 'post-tool-use') return handlePostToolUse(payload, cfg);

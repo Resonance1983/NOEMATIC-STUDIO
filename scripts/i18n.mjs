@@ -12,10 +12,11 @@ export function detectSystemLang(env = process.env) {
   return /^zh/i.test(active) ? 'zh' : 'en';
 }
 
-export function resolveLang({ language, globalDir, env = process.env } = {}) {
-  return normalizeLang(language) ?? normalizeLang(env?.NOEMATIC_LANG)
-    ?? normalizeLang(loadGuardConfig(globalDir ? { globalDir } : {}).advisor?.display?.language)
-    ?? detectSystemLang(env);
+export function resolveLang({ language, configLanguage, globalDir, env = process.env } = {}) {
+  const configured = configLanguage !== undefined
+    ? normalizeLang(configLanguage)
+    : normalizeLang(loadGuardConfig(globalDir ? { globalDir } : {}).advisor?.display?.language);
+  return normalizeLang(language) ?? normalizeLang(env?.NOEMATIC_LANG) ?? configured ?? detectSystemLang(env);
 }
 
 function normalizeCurrency(value) {
@@ -120,6 +121,22 @@ const messages = {
   'sync.shimMissing': ['~/.local/bin/cli-brain shortcut is missing', '~/.local/bin/cli-brain 快捷入口缺失'],
   'sync.claudePending': ['Claude Code global rules or PreToolUse Hook are pending synchronization', '检测到本机 Claude Code 尚未同步全局铁律或 PreToolUse Hook'],
   'sync.codexPending': ['Codex CLI global rules are pending synchronization', '检测到本机 Codex CLI 尚未同步全局铁律'],
+  'sync.help': [
+    [
+      'Usage: node scripts/sync-agents.mjs <status|sync|dry-run|add-pitfall "entry"> [--targets codex,claude,gemini|all]',
+      '  status       Inspect global runtime scripts, rule sync, and Claude Code hook status',
+      '  sync         Sync ~/.agents/global/ runtime, pitfalls, and preferences to target agents (defaults to detected dirs; optional --targets / --refresh-defaults)',
+      '  dry-run      Preview file changes without writing to disk',
+      '  add-pitfall  Append a universal pitfall to GLOBAL_PITFALLS.md and sync immediately',
+    ].join('\n'),
+    [
+      '用法: node scripts/sync-agents.mjs <status|sync|dry-run|add-pitfall "条目"> [--targets codex,claude,gemini|all]',
+      '  status       检查全局工具、规则同步与 Claude Code Hook 状态',
+      '  sync         将 ~/.agents/global/ 工具与通用铁律同步到目标 Agent（默认仅同步已检测到的本机目录；可加 --targets / --refresh-defaults）',
+      '  dry-run      仅预览将修改的文件，不落盘',
+      '  add-pitfall  向 GLOBAL_PITFALLS.md 追加一条跨端铁律并立即同步到所有 Agent',
+    ].join('\n'),
+  ],
   ctxHardExtraImage: ['; this conversation contains historical pasted images (`/compact` cannot fully remove them). Prefer `/noematic-studio handoff` then start a new text-only conversation with `/noematic-studio resume`', '；且本对话残留历史粘贴图片（`/compact` 无法完全卸图），更推荐先执行 `/noematic-studio 交接` 再新开纯文本对话用 `/noematic-studio 恢复`'],
   ctxHardExtra: ['; when moving between stages or batches, consider `/noematic-studio handoff` then start a new text-only conversation with `/noematic-studio resume`', '；若刚好跨阶段/跨批次，也可执行 `/noematic-studio 交接` 后新开纯文本对话用 `/noematic-studio 恢复`'],
   ctxHard: ['> **⚠️ Noematic Studio context budget warning**: live context is approximately **{live} tokens** ({mult}× the 45k baseline, above preset {preset} hard threshold {hard}). Run `/compact` now{extra}.', '> **⚠️ Noematic Studio 上下文强提醒**：当前实时上下文约 **{live} tokens**（约空载基线 45k 的 {mult}×，已超过档位 {preset} 强阈值 {hard}）。建议立刻执行 `/compact`{extra}。'],

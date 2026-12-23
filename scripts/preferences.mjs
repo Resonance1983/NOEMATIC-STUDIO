@@ -82,7 +82,7 @@ export const removePreference=(o={})=>mutate(o,'remove');
 export function buildPreferencesDigest({maxChars=1600,...options}={}) {
   const file=getPreferencesPath(options);
   if(!fs.existsSync(file))return '';
-  const lines=parsePreferences(fs.readFileSync(file,'utf8')).categories.filter(c=>c.items.length).flatMap(c=>c.items.map(i=>c.name+'：'+i));
+  const lines=parsePreferences(fs.readFileSync(file,'utf8')).categories.filter(c=>c.items.length).flatMap(c=>c.items.map(i=>c.name+(/[\u4e00-\u9fff]/.test(c.name)?'：':': ')+i));
   let result='';
   for(const line of lines){const next=result?result+'\n'+line:line;if(next.length>maxChars)break;result=next;}
   return result;
