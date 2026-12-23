@@ -235,7 +235,29 @@ function getTargets(includeGemini = false, home) {
   return targets;
 }
 
-export function runSync({dryRun=false,includeGemini=false,refreshDefaultPitfalls=false,homeDir=home(),globalDir=globalPath(homeDir),platform=process.platform}={}) {
+function normalizeTargets(targets) {
+  if (targets == null) return null;
+  const aliases = new Map([
+    ['codex', 'codex-cli'], ['codex-cli', 'codex-cli'],
+    ['claude', 'claude-code'], ['claude-code', 'claude-code'],
+    ['gemini', 'gemini-cli'], ['gemini-cli', 'gemini-cli'],
+  ]);
+  const selected = new Set();
+  for (const target of targets) {
+    const name = target.trim().toLowerCase();
+    if (name === 'all') {
+      for (const agent of aliases.values()) selected.add(agent);
+    } else {
+      if (!aliases.has(name)) throw new Error(`Unknown target: ${target}`);
+      selected.add(aliases.get(name));
+    }
+  }
+  return selected;
+}
+
+export function runSync({dryRun=false,includeGemini=false,targets=null,refreshDefaultPitfalls=false,homeDir=home(),globalDir=globalPath(homeDir),platform=process.platform}={}) {
+  const selected = normalizeTargets(targets);
+  includeGemini = includeGemini || Boolean(selected?.has('gemini-cli'));
   const GLOBAL_AGENTS_DIR=globalDir, GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md');
   const options={globalDir,homeDir,platform};
   if(!dryRun)ensurePreferencesFile(options);
@@ -247,6 +269,7 @@ export function runSync({dryRun=false,includeGemini=false,refreshDefaultPitfalls
 
   const markdownSync = [];
   for (const t of getTargets(includeGemini,homeDir)) {
+    if (selected && !selected.has(t.agent)) continue;
     if (!t.always && !fs.existsSync(t.dir) && !(includeGemini && t.agent === 'gemini-cli')) {
       markdownSync.push({ agent: t.agent, path: t.file, skipped: true, reason: `${t.dir} 不存在` });
       continue;
@@ -259,7 +282,9 @@ export function runSync({dryRun=false,includeGemini=false,refreshDefaultPitfalls
     markdownSync.push({ agent: t.agent, ...pitRes, changed: pitRes.changed || prefChanged });
   }
 
-  const claudeHook = syncClaudeSettingsHook(dryRun,options);
+  const claudeHook = selected && !selected.has('claude-code')
+    ? { skipped: true, reason: '未在 --targets 中选择 claude' }
+    : syncClaudeSettingsHook(dryRun,options);
   return {
     ok: true,
     dryRun,
@@ -325,6 +350,7 @@ export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform
     cliBrainCmdShim,
     cliBrainShShim,
     syncedRules,
+    detectedAgents: { claude: claudeDirExists, codex: codexDirExists, gemini: fs.existsSync(path.join(homePath, '.gemini')) },
     claudePreToolUseHookWired: claudeHookWired,
     needsSync: pendingReasons.length > 0,
     pendingReasons,
@@ -355,15 +381,20 @@ function main() {
   const cmd = args[0] || 'status';
   const includeGemini = args.includes('--include-gemini');
   const refreshDefaultPitfalls = args.includes('--refresh-defaults');
+  const targetIndex = args.indexOf('--targets');
+  if (targetIndex !== -1 && (!args[targetIndex + 1] || args[targetIndex + 1].startsWith('--'))) {
+    throw new Error('--targets requires a comma-separated list or all');
+  }
+  const targets = targetIndex === -1 ? null : args[targetIndex + 1].split(',');
   if (cmd === 'sync') {
     process.stdout.write(
-      `${JSON.stringify(runSync({ dryRun: args.includes('--dry-run'), includeGemini, refreshDefaultPitfalls }), null, 2)}\n`,
+      `${JSON.stringify(runSync({ dryRun: args.includes('--dry-run'), includeGemini, targets, refreshDefaultPitfalls }), null, 2)}\n`,
     );
     return;
   }
   if (cmd === 'dry-run') {
     process.stdout.write(
-      `${JSON.stringify(runSync({ dryRun: true, includeGemini, refreshDefaultPitfalls }), null, 2)}\n`,
+      `${JSON.stringify(runSync({ dryRun: true, includeGemini, targets, refreshDefaultPitfalls }), null, 2)}\n`,
     );
     return;
   }

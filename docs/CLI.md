@@ -14,14 +14,15 @@
 # 从源码仓安装 / 热更新到本地插件目录（加 --dry-run 可只读预览）
 node scripts/install-local.mjs --force
 
-# 初始化或同步 L1 跨端层（个人偏好本、本机避坑铁律、Claude Code / Codex 规则）
+# 初始化或同步 L1 跨端层（默认仅同步本机已检测到的 Agent；可用 --targets 精准指定）
 node "<plugin_root>/scripts/sync-agents.mjs" dry-run
-node "<plugin_root>/scripts/sync-agents.mjs" sync
+node "<plugin_root>/scripts/sync-agents.mjs" sync --targets codex,claude
 
-# 初始化单个项目目录与默认契约
+# 初始化单个项目目录与默认契约（--dry-run 预览引导快照，--global-only 仅初始化本机全局层，--with-graph 同步建 CodeGraph）
+node "<plugin_root>/scripts/init-project.mjs" "<项目绝对路径>" --dry-run
 node "<plugin_root>/scripts/init-project.mjs" "<项目绝对路径>"
 
-# L1 / L2 / L3 全链路体检
+# L1 / L2 / L3 全链路体检（含 Core / Extras 分组视图）
 node "<plugin_root>/scripts/config-cli.mjs" --doctor "<项目绝对路径>"
 ```
 
@@ -92,8 +93,9 @@ node "<plugin_root>/scripts/preferences.mjs" add --category "沟通与汇报口�
 node "<plugin_root>/scripts/config-cli.mjs" --set-preset B
 node "<plugin_root>/scripts/config-cli.mjs" --set-custom 140k 200k
 
-# 独立开关各项守卫（on | off）
+# 独立开关各项守卫（on | off），加 --sync-hooks 可将启停状态同步到本机已安装插件的 hooks.json 实现关闭即零进程开销
 node "<plugin_root>/scripts/config-cli.mjs" --toggle-context on --toggle-image on --toggle-cleanup on --toggle-shell-guard on
+node "<plugin_root>/scripts/config-cli.mjs" --toggle-image off --sync-hooks
 
 # 查看全部可用参数
 node "<plugin_root>/scripts/config-cli.mjs" --help

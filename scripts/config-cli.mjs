@@ -79,6 +79,25 @@ function parseTokensArg(raw, { allowZero = false } = {}) {
   throw new Error(`无效的 token 数值: ${raw}`);
 }
 
+function configSummary(cfg) {
+  return {
+    core: {
+      advisor: cfg.advisor,
+      contextBudget: { enabled: cfg.contextBudget.enabled, activePreset: resolveThresholds(cfg).presetName },
+      handoff: { enabled: cfg.handoff.enabled },
+      contractGuard: cfg.contractGuard,
+      shellGuard: cfg.shellGuard,
+      contractAutoInject: cfg.autoAccelerate?.contractAutoInject !== false,
+    },
+    extras: {
+      imageGuard: { enabled: cfg.imageGuard.enabled, autoCleanupInbox: cfg.imageGuard.autoCleanupInbox },
+      codegraphAutoInit: Boolean(cfg.autoAccelerate?.codegraphAutoInit),
+      ponytailAutoInject: Boolean(cfg.autoAccelerate?.ponytailAutoInject),
+      autoAccelerateEnabled: Boolean(cfg.autoAccelerate?.enabled),
+    },
+  };
+}
+
 function printStatus(cfg) {
   const t = resolveThresholds(cfg);
   const out = {
@@ -120,6 +139,7 @@ function printStatus(cfg) {
     contractGuard: cfg.contractGuard,
     shellGuard: cfg.shellGuard,
     advisor: cfg.advisor,
+    ...configSummary(cfg),
   };
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
 }
@@ -438,6 +458,7 @@ export async function runConfigCli(args) {
     const contract = contractStatus.contract;
     const handoff = inspectHandoff(absProject);
     const report = {
+      ...configSummary(cfg),
       pluginVersion: readJsonSafe(path.join(PLUGIN_ROOT, 'plugin.json'), {})?.version || 'unknown',
       projectDir: absProject,
       L1_globalCrossAgent: l1,

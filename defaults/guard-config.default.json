@@ -92,7 +92,7 @@
   },
   "autoAccelerate": {
     "enabled": true,
-    "codegraphAutoInit": true,
+    "codegraphAutoInit": false,
     "codegraphMinSourceFiles": 5,
     "ponytailAutoInject": true,
     "ponytailInjectMode": "compact",

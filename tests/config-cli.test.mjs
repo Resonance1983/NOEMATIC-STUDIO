@@ -34,7 +34,24 @@ test('config CLI direct entry and legacy entry produce equivalent results', (t) 
     return direct.stdout;
   };
 
-  assert.ok(JSON.parse(check('--status')).contextBudget);
+  const status = JSON.parse(check('--status'));
+  assert.deepEqual(Object.keys(status).sort(), ['configPath','hooksPath','contextBudget','imageGuard','handoff','autoAccelerate','contractGuard','shellGuard','advisor','core','extras'].sort());
+  assert.deepEqual(status.core, {
+    advisor: status.advisor,
+    contextBudget: { enabled: status.contextBudget.enabled, activePreset: status.contextBudget.activePreset },
+    handoff: { enabled: status.handoff.enabled },
+    contractGuard: status.contractGuard,
+    shellGuard: status.shellGuard,
+    contractAutoInject: status.autoAccelerate.contractAutoInject !== false,
+  });
+  assert.deepEqual(status.extras, {
+    imageGuard: { enabled: status.imageGuard.enabled, autoCleanupInbox: status.imageGuard.autoCleanupInbox },
+    codegraphAutoInit: false,
+    ponytailAutoInject: Boolean(status.autoAccelerate.ponytailAutoInject),
+    autoAccelerateEnabled: Boolean(status.autoAccelerate.enabled),
+  });
+  const defaults = JSON.parse(fs.readFileSync(path.join(scripts,'..','defaults','guard-config.default.json'),'utf8'));
+  assert.equal(defaults.autoAccelerate.codegraphAutoInit,false);
   assert.match(check('--help'), /^用法: node scripts\/config-cli\.mjs \[选项\]（兼容旧入口 context-guard\.mjs）/);
   assert.match(JSON.parse(check('--set-preset', 'A')).contextBudget.activePreset, /^A /);
   const ttl = JSON.parse(check('--set-ttl', 'authority=12h', '--set-ttl', 'quota', '45m'));
@@ -44,7 +61,12 @@ test('config CLI direct entry and legacy entry produce equivalent results', (t) 
   const upsert = JSON.parse(check('--upsert-provider-file', providerPath));
   assert.ok(upsert.advisor.providers.some((p) => p.id === 'test-provider'));
   assert.ok(JSON.parse(check('--list-relays')).some((p) => p.id === 'test-provider'));
-  assert.equal(JSON.parse(check('--doctor', dir)).projectDir, path.resolve(dir));
+  const doctor = JSON.parse(check('--doctor', dir));
+  assert.equal(doctor.projectDir, path.resolve(dir));
+  assert.deepEqual(Object.keys(doctor).sort(), ['pluginVersion','projectDir','L1_globalCrossAgent','L2_pluginGuards','L3_projectArtifacts','core','extras'].sort());
+  const current = JSON.parse(check('--status'));
+  assert.deepEqual(doctor.core,current.core);
+  assert.deepEqual(doctor.extras,current.extras);
   assert.deepEqual(run('context-guard.mjs', ['--toggle-auto-inbox', 'on']),
     run('config-cli.mjs', ['--toggle-auto-inbox', 'on']));
   assert.equal(run('config-cli.mjs', ['--toggle-auto-inbox', 'on']).status, 1);

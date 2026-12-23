@@ -21,7 +21,8 @@ import { runStatus as inspectGlobalSyncStatus } from './sync-agents.mjs';
 import { hasCodegraphIndex } from './codegraph-index.mjs';
 
 import {ensurePreferencesFile} from './preferences.mjs';
-import {ensurePitfalls} from './runtime-config.mjs';
+import {ensurePitfalls, globalPath, loadGuardConfig} from './runtime-config.mjs';
+import {resolveProviders} from './model-advisor.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
@@ -37,6 +38,7 @@ function printHelp() {
       '  --skip-prepare         跳过 upstreams.mjs prepare 上游依赖与缓存检查',
       '  --skip-contract        跳过默认 .agents/noematic-studio/contract.json 初始化',
       '  --no-global           Skip personal L1 bootstrap',
+      '  --global-only         Initialize personal L1 files only',
       '  --dry-run              仅只读预览初始化计划与现状，不创建目录或修改文件',
       '  --help, -h             显示帮助',
     ].join('\n') + '\n',
@@ -64,6 +66,8 @@ function parseArgs(argv) {
     } else if (a === '--skip-contract') {
       opts.skipContract = true;
     } else if (a === '--no-global') {opts.noGlobal=true;
+    } else if (a === '--global-only') {
+      opts.globalOnly = true;
     } else if (a === '--dry-run') {
       opts.dryRun = true;
     } else if (a === '--graph-dir') {
@@ -110,6 +114,8 @@ function main() {
 
   const pluginVersion = readJsonSafe(path.join(PLUGIN_ROOT, 'plugin.json'), {})?.version || 'unknown';
   const settings = loadHandoffSettings(projectRoot);
+  const globalConfigured = fs.existsSync(path.join(globalPath(), 'guard-config.json')) || fs.existsSync(path.join(globalPath(), 'PREFERENCES.md'));
+  if (opts.globalOnly && opts.noGlobal) throw new Error('--global-only cannot be combined with --no-global');
   if(!opts.dryRun&&!opts.noGlobal){ensurePreferencesFile();ensurePitfalls();}
   const git = inspectGitState(projectRoot);
   const studioDir = resolveProjectStudioDir(projectRoot).dir;
@@ -118,12 +124,14 @@ function main() {
   const imagesDir = resolveScopedPath(projectRoot, settings.imagesRelativeDir);
   const contractPath = resolveContractPath(projectRoot);
   const graphTarget = opts.graphDir ? path.resolve(projectRoot, opts.graphDir) : projectRoot;
-  if (opts.graphDir && (!fs.existsSync(graphTarget) || !fs.statSync(graphTarget).isDirectory())) {
+  if (!opts.globalOnly && opts.graphDir && (!fs.existsSync(graphTarget) || !fs.statSync(graphTarget).isDirectory())) {
     throw new Error(`--graph-dir 指定目录不存在: ${graphTarget}`);
   }
 
   let layoutResult;
-  if (opts.dryRun) {
+  if (opts.globalOnly) {
+    layoutResult = { skipped: true, reason: 'global-only', studioDir };
+  } else if (opts.dryRun) {
     layoutResult = {
       dryRun: true,
       studioDir,
@@ -146,7 +154,7 @@ function main() {
   }
 
   let contractResult;
-  if (opts.skipContract) {
+  if (opts.skipContract || opts.globalOnly) {
     contractResult = {
       skipped: true,
       existed: fs.existsSync(contractPath),
@@ -192,7 +200,9 @@ function main() {
   }
 
   let upstreamsResult;
-  if (opts.skipPrepare || opts.dryRun) {
+  if (opts.globalOnly) {
+    upstreamsResult = { skipped: true, reason: 'global-only' };
+  } else if (opts.skipPrepare || opts.dryRun) {
     upstreamsResult = { skipped: true, reason: opts.dryRun ? 'dry-run' : 'skip-prepare' };
   } else {
     try {
@@ -204,7 +214,9 @@ function main() {
 
   const alreadyIndexed = hasCodegraphIndex(graphTarget);
   let codegraphResult;
-  if (opts.withGraph && !opts.dryRun) {
+  if (opts.globalOnly) {
+    codegraphResult = { skipped: true, reason: 'global-only' };
+  } else if (opts.withGraph && !opts.dryRun) {
     try {
       codegraphResult = runJsonChild('upstreams.mjs', ['graph', 'ensure', graphTarget], 120000);
     } catch (err) {
@@ -226,6 +238,30 @@ function main() {
   }
 
   const nextSteps = [];
+  const cfg = loadGuardConfig();
+  const advisor = cfg.advisor;
+  const activeProviders = resolveProviders({
+    baseProviders: advisor.providers,
+    legacyChannels: advisor.channels,
+    legacyRelays: advisor.relays,
+  }).filter(p => p.enabled);
+  const onboarding = {
+    globalConfigured,
+    recommendedMode: globalConfigured ? 'fast-project-init' : 'full-onboarding',
+    advisorSummary: {
+      currency: advisor.display.currency,
+      budgetMode: advisor.budgetMode,
+      enabledProviders: activeProviders.map(p => ({ id: p.id, name: p.name, kind: p.kind })),
+      relayCount: activeProviders.filter(p => p.kind === 'relay').length,
+      ttl: { authorityHours: advisor.authorityTtlHours, fxHours: advisor.fxTtlHours, quotaMinutes: advisor.quotaTtlMinutes },
+    },
+    extras: {
+      codegraphAutoInit: Boolean(cfg.autoAccelerate?.codegraphAutoInit),
+      ponytailAutoInject: Boolean(cfg.autoAccelerate?.ponytailAutoInject),
+      imageGuardEnabled: Boolean(cfg.imageGuard?.enabled),
+      detectedExternalAgents: l1Sync?.detectedAgents || {},
+    },
+  };
   if (contractResult.created) {
     nextSteps.push('已生成默认契约 '+path.relative(projectRoot,contractPath).replace(/\\/g,'/')+'，可按需补充 roles、protectedPaths 与 forbiddenWriteRoots。');
   } else if (contractResult.existed && contractResult.valid === false) {
@@ -254,6 +290,7 @@ function main() {
         upstreams: upstreamsResult,
         codegraph: codegraphResult,
         l1Sync,
+        onboarding,
         nextSteps,
       },
       null,
