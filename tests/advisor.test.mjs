@@ -236,4 +236,117 @@ test('Round 1 audit P1 regressions: group key multiplier isolation, healthy subs
  assert.equal(JSON.parse(fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8')).advisor.relays.length,0);
  assert.throws(()=>execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--unknown-flag-xyz'],{env,stdio:'pipe'}));
 });
+test('advisor upgrade: leverage stratification, Subscription Plan A, closeCandidates, P1 domestic/glm isolation, seed auto-upgrade, and --roles composition',async t=>{
+ const globalDir=temp(t),projectRoot=temp(t),nowMs=Date.parse('2026-12-23T04:00:00.000Z');
+ const noProbe=()=>({hosts:{},available:false,warnings:[]});
+ const seedModels=JSON.parse(fs.readFileSync(path.join(REPO_ROOT,'defaults','authority-models.json'),'utf8')).models;
+ assert.equal(seedModels.length,25);
+
+ // 1. PAYG balanced/standard: leverage roles (architect/auditor) keep flagship, workhorse roles drop to balanced
+ const paygStd=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'balanced',includeFrontend:true,includeTester:true,
+  channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
+  probeQuotasImpl:noProbe,
+ });
+ assert.equal(paygStd.recommendations.architect.costTier,'flagship');
+ assert.equal(paygStd.recommendations.auditor.costTier,'flagship');
+ assert.equal(paygStd.recommendations.executor.costTier,'balanced');
+ assert.equal(paygStd.recommendations.manager.costTier,'balanced');
+ assert.equal(paygStd.recommendations.frontend.costTier,'balanced');
+ assert.equal(paygStd.recommendations.tester.costTier,'balanced');
+ // closeCandidates triggers for manager (>=3 within <=1.0) and omits roles with <3 close candidates
+ assert.ok(Array.isArray(paygStd.closeCandidates.manager)&&paygStd.closeCandidates.manager.length>=3);
+ assert.equal(paygStd.closeCandidates.architect,undefined);
+ assert.match(paygStd.closeCandidates.manager[0].costHint,/^按量计费 · ¥/);
+ const paygMd=formatPlanMarkdown(paygStd);
+ assert.match(paygMd,/候选实测算分表/);
+
+ // Locked role must NOT emit closeCandidates even if candidates are close
+ fs.mkdirSync(path.join(projectRoot,'.agents','noematic-studio'),{recursive:true});
+ fs.writeFileSync(path.join(projectRoot,'.agents','noematic-studio','contract.json'),JSON.stringify({
+  schemaVersion:1,project:'LockCloseCheck',roles:{manager:{mode:'subagent',model:'gemini-helium'}},
+ }));
+ const lockedMgrPlan=await recommendPlan({
+  globalDir,projectRoot,nowMs,task:'standard',budgetMode:'balanced',
+  channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
+  probeQuotasImpl:noProbe,
+ });
+ assert.equal(lockedMgrPlan.closeCandidates.manager,undefined);
+
+ // 2. Subscription Plan A: >=50% gentle throttle (0.35x) vs 20-50% mid-quota early braking (0.65x + label)
+ const subHealthy=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'balanced',forceRefreshQuotas:true,
+  channels:{antigravity:'disabled',codex:'subscription',claude:'disabled',deepseek:'disabled'},
+  probeQuotasImpl:()=>({hosts:{codex:{left5h:80,leftWeek:90}},available:true,warnings:[]}),
+ });
+ const subMid=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'balanced',forceRefreshQuotas:true,
+  channels:{antigravity:'disabled',codex:'subscription',claude:'disabled',deepseek:'disabled'},
+  probeQuotasImpl:()=>({hosts:{codex:{left5h:35,leftWeek:80}},available:true,warnings:[]}),
+ });
+ assert.equal(subHealthy.recommendations.architect.id,'gpt-6.3-astra');
+ assert.equal(subHealthy.recommendations.architect.quotaLabel,'80/90%');
+ assert.match(subMid.recommendations.architect.quotaLabel,/35\/80%（中水位节流）/);
+ assert.ok(subMid.recommendations.architect.tierPenalty>subHealthy.recommendations.architect.tierPenalty);
+ // Subscription saver/heavy still protects leverage flagship (zero tierPenalty)
+ const subSaverHeavy=await recommendPlan({
+  globalDir,nowMs,task:'heavy',budgetMode:'saver',forceRefreshQuotas:true,
+  channels:{antigravity:'disabled',codex:'subscription',claude:'disabled',deepseek:'disabled'},
+  probeQuotasImpl:()=>({hosts:{codex:{left5h:35,leftWeek:80}},available:true,warnings:[]}),
+ });
+ assert.equal(subSaverHeavy.recommendations.architect.id,'gpt-6.3-astra');
+ assert.equal(subSaverHeavy.recommendations.architect.tierPenalty,0);
+
+ // 3. P1-1: 5 domestic hosts disabled by default (never leak into relay-only setups), visible once enabled
+ const relayOnly=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'balanced',
+  channels:{antigravity:'disabled',codex:'disabled',claude:'disabled',deepseek:'disabled'},
+  relays:[{id:'corp',name:'公司网关',enabled:true,allowModels:['claude-sonnet-5-5'],multipliers:{default:1.4}}],
+  probeQuotasImpl:()=>{throw Error('unexpected probe');},
+ });
+ for(const rec of Object.values(relayOnly.recommendations)){
+  if(!rec)continue;
+  assert.equal(rec.relayId,'corp');
+ }
+ const defaultStatus=getAdvisorCacheStatus({globalDir,nowMs});
+ assert.equal(defaultStatus.channels.kimi,'disabled');
+ assert.doesNotMatch(defaultStatus.quotas.summary,/kimi:/);
+ const kimiEnabledStatus=getAdvisorCacheStatus({globalDir,nowMs,channels:{kimi:'payg'}});
+ assert.match(kimiEnabledStatus.quotas.summary,/kimi: 按量计费/);
+
+ // 4. P1-2: GROUP_KEYS / FAMILY_ALIASES isolate new domestic vendors (glm must not match glm-5.4)
+ for(const groupKey of ['glm','kimi','qwen','minimax','hunyuan','hy']){
+  assert.equal(normalizeModelId(groupKey,seedModels),null,`${groupKey} should not match a single model`);
+ }
+ const glmRelayPlan=await recommendPlan({
+  globalDir,nowMs,task:'standard',budgetMode:'balanced',
+  channels:{antigravity:'disabled',codex:'disabled',claude:'disabled',deepseek:'disabled'},
+  relays:[{id:'r-glm',name:'GLM中转',enabled:true,allowModels:['glm'],multipliers:{glm:0.5,'GLM 5.4':2.0}}],
+  probeQuotasImpl:()=>{throw Error('unexpected probe');},
+ });
+ assert.equal(glmRelayPlan.recommendations.executor.id,'glm-5.4');
+ assert.equal(glmRelayPlan.recommendations.executor.multiplier,2.0);
+
+ // 5. P2-2: newer bundled seed automatically supersedes older cached snapshot, while newer feed cache stays intact
+ const upgradeDir=temp(t);
+ fs.writeFileSync(path.join(upgradeDir,'advisor-cache.json'),JSON.stringify({
+  schemaVersion:1,
+  authority:{schemaVersion:1,updatedAt:'2026-12-21T00:00:00.000Z',models:[{id:'old-only',scores:{code:50}}]},
+ }));
+ const upgraded=await loadAuthorityMatrix({globalDir:upgradeDir,nowMs});
+ assert.equal(upgraded.source,'seed');
+ assert.equal(upgraded.data.models.length,25);
+
+ // 6. Direction A: flexible --roles subset without forcing fixed 4 roles
+ const leanPlan=await recommendPlan({
+  globalDir,nowMs,task:'light',roles:['manager','executor','bogusRole'],
+  channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
+  probeQuotasImpl:noProbe,
+ });
+ assert.deepEqual(Object.keys(leanPlan.recommendations).sort(),['executor','manager']);
+ assert.ok(leanPlan.warnings.some(w=>w.includes('bogusrole')));
+ const cliEnv={...process.env,NOEMATIC_GLOBAL_DIR:globalDir};
+ const cliJson=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','model-advisor.mjs'),'recommend','--task','light','--roles','manager,executor','--json'],{env:cliEnv,encoding:'utf8'}));
+ assert.deepEqual(Object.keys(cliJson.recommendations).sort(),['executor','manager']);
+});
 

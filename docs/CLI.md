@@ -31,14 +31,17 @@ node "<plugin_root>/scripts/context-guard.mjs" --doctor "<项目绝对路径>"
 # 查看权威评分缓存、各渠道计费/额度与中转站摘要
 node "<plugin_root>/scripts/model-advisor.mjs" status
 
-# 生成角色分工建议表
+# 生成角色分工建议表（当某未锁定角色有 ≥3 个候选与第 1 名分差 ≤1.0 分时，自动附带候选实测算分表）
 # --task: light | standard | heavy
 # --budget: saver | balanced | quality
+# --roles: 自由指定逗号分隔的角色子集（如 manager,executor 或 manager,frontend,auditor），不传则默认 4 角色
 # 可选: --frontend --tester --refresh --refresh-quotas --refresh-authority --json
 node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --project "<项目目录>"
+node "<plugin_root>/scripts/model-advisor.mjs" recommend --task light --roles manager,executor
 
 # 分渠道设置计费模式：subscription（订阅）| payg（按量计费）| disabled（未开通过滤）
-node "<plugin_root>/scripts/context-guard.mjs" --set-channel antigravity=payg --set-channel claude=disabled
+# 内置 25 模型矩阵中的 5 个国产渠道（kimi / qwen / glm / minimax / hunyuan）默认 disabled，按需开启或走中转站
+node "<plugin_root>/scripts/context-guard.mjs" --set-channel antigravity=payg --set-channel claude=disabled --set-channel kimi=payg
 
 # 设置预算倾向：saver（省钱优先）| balanced（均衡默认）| quality（效果优先）
 node "<plugin_root>/scripts/context-guard.mjs" --set-budget saver
@@ -58,7 +61,7 @@ node "<plugin_root>/scripts/context-guard.mjs" --set-channel antigravity=disable
 {
   "id": "corp",
   "name": "公司网关",
-  "allowModels": ["claude-sonnet-5-5", "gpt-6.2-sol", "deepseek-v4-pro"],
+  "allowModels": ["claude-sonnet-5-5", "gpt-6.2-sol", "deepseek-v4.1-flash"],
   "multipliers": { "claude": 0.8, "default": 1.0 },
   "aliases": { "claude-sonnet-5-5": "corp/claude-sonnet-5.5" }
 }

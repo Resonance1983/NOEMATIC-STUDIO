@@ -12,7 +12,12 @@
       "antigravity": "subscription",
       "codex": "subscription",
       "claude": "subscription",
-      "deepseek": "payg"
+      "deepseek": "payg",
+      "kimi": "disabled",
+      "qwen": "disabled",
+      "glm": "disabled",
+      "minimax": "disabled",
+      "hunyuan": "disabled"
     },
     "relays": []
   },

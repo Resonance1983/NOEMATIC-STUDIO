@@ -1,16 +1,38 @@
 import path from 'node:path';
 import {readJsonSafe,writeJsonAtomic,loadProjectContract} from './contract.mjs';
 import {root,globalPath,loadGuardConfig,direct,arg} from './runtime-config.mjs';
-import {loadAuthorityMatrix,validModels} from './authority.mjs';
+import {loadAuthorityMatrix,resolveBestAuthority} from './authority.mjs';
 import {probeLocalQuotas} from './quotas.mjs';
 const weights={manager:{arch:.45,chat:.35,agent:.2},architect:{arch:.55,code:.25,fix:.2},frontend:{ui:.6,edit:.25,chat:.15},executor:{code:.4,edit:.3,agent:.3},tester:{fix:.45,code:.35,agent:.2},auditor:{fix:.45,arch:.3,code:.25}};
-const DEFAULT_CHANNELS={antigravity:'subscription',codex:'subscription',claude:'subscription',deepseek:'payg'};
+const CORE_HOSTS=new Set(['antigravity','codex','claude','deepseek']);
+const DEFAULT_CHANNELS={antigravity:'subscription',codex:'subscription',claude:'subscription',deepseek:'payg',kimi:'disabled',qwen:'disabled',glm:'disabled',minimax:'disabled',hunyuan:'disabled'};
 const VALID_CHANNEL_MODES=new Set(['subscription','payg','disabled']);
 const VALID_BUDGET_MODES=new Set(['saver','balanced','quality']);
 const BLEND_BY_BUDGET={
   saver:{light:.35,standard:.55,heavy:.8},
-  balanced:{light:.55,standard:.75,heavy:.9},
+  balanced:{light:.55,standard:.78,heavy:.9},
   quality:{light:.8,standard:.9,heavy:.95},
+};
+const HIGH_LEVERAGE_ROLES=new Set(['architect','auditor']);
+const FLAGSHIP_PENALTY={
+  saver:{light:{workhorse:12,leverage:12},standard:{workhorse:8,leverage:5},heavy:{workhorse:4,leverage:0}},
+  balanced:{light:{workhorse:7,leverage:7},standard:{workhorse:4.5,leverage:.5},heavy:{workhorse:.5,leverage:0}},
+  quality:{light:{workhorse:1,leverage:1},standard:{workhorse:0,leverage:0},heavy:{workhorse:0,leverage:0}},
+};
+const resolveCostScale=m=>{
+  const rc=Number(m?.relativeCost);
+  if(!Number.isFinite(rc)||rc<=0)return 1;
+  return Math.max(0.65,Math.min(1.55,0.45+0.275*rc));
+};
+const resolveTierPenalty=(m,role,task,activeBudget,mult=1)=>{
+  const multScale=Math.min(1.5,mult);
+  const roleBucket=HIGH_LEVERAGE_ROLES.has(role)?'leverage':'workhorse';
+  if(m.costTier==='flagship'){
+    const base=FLAGSHIP_PENALTY[activeBudget]?.[task]?.[roleBucket]??0;
+    return base>0?base*resolveCostScale(m)*multScale:0;
+  }
+  if(activeBudget==='saver'&&m.costTier==='balanced'&&task==='light')return 3*multScale;
+  return 0;
 };
 const RELAY_PRICE_WEIGHT={saver:5,balanced:3,quality:1};
 const resolveBudgetMode=v=>{
@@ -57,8 +79,8 @@ const sanitizeRelays=list=>{
   }
   return out;
 };
-const FAMILY_ALIASES={gemini:'google',gpt:'openai',claude:'anthropic',deepseek:'deepseek'};
-const GROUP_KEYS=new Set(['default','antigravity','codex','claude','deepseek','openai','anthropic','google','gemini','gpt']);
+const FAMILY_ALIASES={gemini:'google',gpt:'openai',claude:'anthropic',deepseek:'deepseek',kimi:'moonshot',qwen:'alibaba',glm:'zhipu',minimax:'minimax',hunyuan:'tencent',hy:'tencent'};
+const GROUP_KEYS=new Set(['default','antigravity','codex','claude','deepseek','openai','anthropic','google','gemini','gpt','kimi','moonshot','qwen','alibaba','glm','zhipu','minimax','hunyuan','tencent','hy']);
 const canonicalSlug=raw=>String(raw||'')
   .trim()
   .toLowerCase()
@@ -138,7 +160,7 @@ export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlDays=7
   const resolvedChannels=resolveChannels(cfg.channels,channels);
   const resolvedRelays=sanitizeRelays(relays??cfg.relays);
   const cache=readJsonSafe(cacheFile(globalDir),{});
-  const authority=validModels(cache?.authority?.models)?cache.authority:seed();
+  const {authority}=resolveBestAuthority(cache?.authority,seed());
   const updatedAt=authority.fetchedAt||authority.updatedAt;
   const ageDays=age(nowMs,updatedAt,86400000);
   const fetchedAt=cache?.quotas?.fetchedAt||null;
@@ -154,7 +176,7 @@ export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlDays=7
       fetchedAt,
       ageMinutes,
       stale:hasSubscription?(!Number.isFinite(ageMinutes)||ageMinutes>=quotaTtlMinutes):false,
-      summary:[...Object.entries(resolvedChannels).map(([host,mode])=>{
+      summary:[...Object.entries(resolvedChannels).filter(([host,mode])=>CORE_HOSTS.has(host)||mode!=='disabled').map(([host,mode])=>{
         if(mode==='disabled')return host+': 已禁用';
         if(mode==='payg')return host+': 按量计费';
         const q=cache?.quotas?.hosts?.[host];
@@ -170,12 +192,15 @@ export async function recommendPlan({task='standard',roles=['manager','architect
   const activeChannels=resolveChannels(cfg.channels,channels);
   const activeRelays=sanitizeRelays(relays??cfg.relays).filter(r=>r.enabled);
   task=/简单|轻|light/i.test(task)?'light':/复杂|重|大型|heavy/i.test(task)?'heavy':'standard';
-  const requested=[...new Set([...roles,...(includeFrontend?['frontend']:[]),...(includeTester?['tester']:[])])];
+  const rawRequested=[...new Set([...(Array.isArray(roles)?roles:[]).map(r=>String(r||'').trim().toLowerCase()).filter(Boolean),...(includeFrontend?['frontend']:[]),...(includeTester?['tester']:[])])];
+  const requested=rawRequested.filter(r=>Boolean(weights[r]));
+  const unknownRoles=rawRequested.filter(r=>!weights[r]);
   const status=getAdvisorCacheStatus({globalDir,authorityTtlDays,quotaTtlMinutes,budgetMode:activeBudget,channels:activeChannels,relays:activeRelays,nowMs});
   const {data,...authorityMeta}=await loadAuthorityMatrix({globalDir,ttlDays:authorityTtlDays,forceRefresh:forceRefresh||forceRefreshAuthority,feedUrl:feedUrl??cfg.authorityFeedUrl,timeoutMs:cfg.networkTimeoutMs,fetchImpl:fetchAuthorityImpl??globalThis.fetch,nowMs});
   const hasSubscriptionChannel=Object.values(activeChannels).includes('subscription');
   let quotas=readJsonSafe(cacheFile(globalDir),{})?.quotas;
   const warnings=[];
+  if(unknownRoles.length)warnings.push('忽略未知角色: '+unknownRoles.join(', '));
   if(!hasSubscriptionChannel){
     quotas={fetchedAt:new Date(nowMs).toISOString(),hosts:{},available:false,skipped:true,warnings:[]};
   }else if(!quotas||status.quotas.stale||forceRefresh||forceRefreshQuotas){
@@ -207,21 +232,11 @@ export async function recommendPlan({task='standard',roles=['manager','architect
       const mult=route.multiplier;
       const rawAdj=Math.log2(1/mult)*RELAY_PRICE_WEIGHT[activeBudget];
       priceAdj=Math.max(-12,Math.min(10,rawAdj));
-      if(activeBudget==='saver'){
-        if(m.costTier==='flagship')tierPenalty=(task==='light'?10:task==='standard'?6:0)*Math.min(1.5,mult);
-        else if(m.costTier==='balanced'&&task==='light')tierPenalty=2*Math.min(1.5,mult);
-      }else if(activeBudget==='balanced'&&m.costTier==='flagship'&&task==='light'){
-        tierPenalty=3*Math.min(1.5,mult);
-      }
+      tierPenalty=resolveTierPenalty(m,role,task,activeBudget,mult);
       const multText=mult===1?'1×':`${mult}×`;
       quotaLabel=`中转按量 · ${multText}`+(m.costHint?` (${m.costHint})`:'');
     }else if(route.type==='payg'){
-      if(activeBudget==='saver'){
-        if(m.costTier==='flagship')tierPenalty=task==='light'?10:task==='standard'?6:0;
-        else if(m.costTier==='balanced'&&task==='light')tierPenalty=2;
-      }else if(activeBudget==='balanced'&&m.costTier==='flagship'&&task==='light'){
-        tierPenalty=3;
-      }
+      tierPenalty=resolveTierPenalty(m,role,task,activeBudget,1);
       quotaLabel=m.costHint?'按量计费 · '+m.costHint:'按量计费';
     }else{
       const quota=quotas?.hosts?.[m.host];
@@ -230,15 +245,15 @@ export async function recommendPlan({task='standard',roles=['manager','architect
       const minLeft=quotaKnown?Math.min(...values):Infinity;
       penalty=minLeft<10?18:minLeft<lowQuotaWarnPercent?10:0;
       if(quotaKnown&&penalty===0)priceAdj=1.5;
-      if(activeBudget==='saver'){
-        if(m.costTier==='flagship')tierPenalty=task==='light'?10:task==='standard'?6:0;
-        else if(m.costTier==='balanced'&&task==='light')tierPenalty=2;
-      }
-      quotaLabel=quotaKnown?values.join('/')+'%'+(penalty?'（额度偏低）':''):'订阅未探测（按权威+性价比）';
+      const midQuota=quotaKnown&&minLeft<50;
+      const subFactor=activeBudget==='saver'?(midQuota?1.0:0.75):(midQuota?0.65:0.35);
+      tierPenalty=resolveTierPenalty(m,role,task,activeBudget,1)*subFactor;
+      quotaLabel=quotaKnown?values.join('/')+'%'+(penalty?'（额度偏低）':midQuota?'（中水位节流）':''):'订阅未探测（按权威+性价比）';
     }
     const execFamily=executor?.family||null;
     const crossFamilyBonus=role==='auditor'&&execFamily&&m.family!==execFamily?3:0;
-    const score=blend*roleScore+(1-blend)*(Number(m.scores?.value)||0)-penalty-tierPenalty+priceAdj+crossFamilyBonus;
+    const valueScore=Number(m.scores?.value)||0;
+    const score=blend*roleScore+(1-blend)*valueScore-penalty-tierPenalty+priceAdj+crossFamilyBonus;
     return {
       ...m,
       canonicalId:m.id,
@@ -252,6 +267,8 @@ export async function recommendPlan({task='standard',roles=['manager','architect
       quotaKnown,
       score,
       roleScore,
+      valueScore,
+      crossFamilyBonus,
       penalty,
       tierPenalty,
       priceAdj,
@@ -262,6 +279,7 @@ export async function recommendPlan({task='standard',roles=['manager','architect
         :`能力与性价比综合评分 ${score.toFixed(1)}`,
     };
   };
+  const closeCandidates={};
   for(const role of [...(requested.includes('executor')||requested.includes('auditor')?['executor']:[]),...requested.filter(r=>r!=='executor'&&r!=='auditor'),...(requested.includes('auditor')?['auditor']:[])]){
     if(!weights[role])continue;
     const spec=contract?.roles?.[role];
@@ -269,7 +287,7 @@ export async function recommendPlan({task='standard',roles=['manager','architect
     const execIds=new Set([executor?.id,executor?.canonicalId].filter(Boolean).map(s=>s.toLowerCase()));
     const bestForModel=(m)=>{
       const routes=[];
-      const hostMode=activeChannels[String(m.host||'').toLowerCase()]||'payg';
+      const hostMode=activeChannels[String(m.host||'').toLowerCase()]||'disabled';
       if(hostMode!=='disabled'){
         routes.push({type:hostMode,channelLabel:m.host,displayId:m.id});
       }
@@ -335,28 +353,76 @@ export async function recommendPlan({task='standard',roles=['manager','architect
       }
     }else chosen=candidates[0]||null;
     if(role==='executor')executor=chosen;
-    if(requested.includes(role))recommendations[role]=chosen;
+    if(requested.includes(role)){
+      recommendations[role]=chosen;
+      if(!lock&&candidates.length>=3){
+        const topScore=candidates[0].score;
+        const close=candidates.filter(c=>topScore-c.score<=1+1e-9);
+        if(close.length>=3){
+          closeCandidates[role]=close.map((c,idx)=>({
+            rank:idx+1,
+            id:c.id,
+            displayId:c.displayId||c.id,
+            canonicalId:c.canonicalId||c.id,
+            channelLabel:c.channelLabel||c.host,
+            costTier:c.costTier||'',
+            roleScore:Number(c.roleScore.toFixed(2)),
+            valueScore:c.valueScore??(Number(c.scores?.value)||0),
+            priceAdj:Number((c.priceAdj||0).toFixed(2)),
+            crossFamilyBonus:c.crossFamilyBonus||0,
+            penalty:Number((c.penalty||0).toFixed(2)),
+            tierPenalty:Number((c.tierPenalty||0).toFixed(2)),
+            score:Number(c.score.toFixed(2)),
+            delta:Number((c.score-topScore).toFixed(2)),
+            costHint:c.quotaLabel||c.costHint||'',
+          }));
+        }
+      }
+    }
     if(chosen?.penalty)warnings.push(role+' '+chosen.id+' 额度偏低');
   }
-  return {task,budgetMode:activeBudget,channels:activeChannels,relays:activeRelays,authorityMeta,quotaMeta:quotas,recommendations,warnings};
+  return {task,budgetMode:activeBudget,channels:activeChannels,relays:activeRelays,authorityMeta,quotaMeta:quotas,recommendations,closeCandidates,warnings};
 }
 export function formatPlanMarkdown(result) {
-  return ['| 角色 | 推荐模型 | 渠道/档位 | 计费/额度状态 | 推荐理由 |','| --- | --- | --- | --- | --- |',...Object.entries(result.recommendations).map(([role,r])=>{
+  const lines=['| 角色 | 推荐模型 | 渠道/档位 | 计费/额度状态 | 推荐理由 |','| --- | --- | --- | --- | --- |',...Object.entries(result.recommendations).map(([role,r])=>{
     const modelText=r?(r.displayId&&r.displayId!==r.canonicalId&&!r.locked?`${r.displayId} (${r.canonicalId})`:r.displayId||r.id):'无可用模型';
     const chanText=r?[r.channelLabel||r.host,r.costTier].filter(Boolean).join('/'):'—';
     return '| '+[role,modelText,chanText,r?.quotaLabel||'—',r?.reason||'需解决契约冲突'].join(' | ')+' |';
-  }),...result.warnings.map(w=>'- '+w)].join('\n');
+  })];
+  const closeMap=result.closeCandidates||{};
+  for(const [role,list] of Object.entries(closeMap)){
+    if(!Array.isArray(list)||list.length<3)continue;
+    lines.push('','',`#### \`${role}\` 候选实测算分表（与第一名相差 ≤ 1.0 分，共 ${list.length} 个）`);
+    lines.push('| 排名 | 模型 | 渠道/档位 | 角色分 | 性价比 | 调价/加分 | 惩罚 | 最终分 | 差值 | 计费参考 |');
+    lines.push('| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |');
+    for(const c of list){
+      const modelText=c.displayId&&c.displayId!==c.canonicalId?`${c.displayId} (${c.canonicalId})`:c.displayId||c.id;
+      const chanText=[c.channelLabel,c.costTier].filter(Boolean).join('/');
+      const bonusParts=[];
+      if(c.priceAdj)bonusParts.push((c.priceAdj>0?'+':'')+c.priceAdj.toFixed(2));
+      if(c.crossFamilyBonus)bonusParts.push(`+${c.crossFamilyBonus}(跨家族)`);
+      const bonusText=bonusParts.length?bonusParts.join(' / '):'0';
+      const totalPen=Number((c.tierPenalty+c.penalty).toFixed(2));
+      const penText=totalPen>0?`-${totalPen.toFixed(2)}`:'0';
+      const deltaText=c.rank===1?'0.00':c.delta.toFixed(2);
+      lines.push('| '+[c.rank,`\`${modelText}\``,chanText,c.roleScore.toFixed(2),c.valueScore,bonusText,penText,`**${c.score.toFixed(2)}**`,deltaText,c.costHint||'—'].join(' | ')+' |');
+    }
+  }
+  for(const w of result.warnings||[])lines.push('- '+w);
+  return lines.join('\n');
 }
+const parseRolesArg=raw=>raw?String(raw).split(/[,\s]+/).map(s=>s.trim().toLowerCase()).filter(Boolean):undefined;
 if(direct(import.meta.url)){
   const has=x=>process.argv.includes(x);
   const sub=process.argv[2];
   if(!sub||sub==='--help'||sub==='-h'){
-    console.log('用法: node scripts/model-advisor.mjs <recommend|status> [--task light|standard|heavy] [--budget saver|balanced|quality] [--project "<dir>"] [--frontend] [--tester] [--refresh] [--json]');
+    console.log('用法: node scripts/model-advisor.mjs <recommend|status> [--task light|standard|heavy] [--budget saver|balanced|quality] [--roles manager,executor,...] [--project "<dir>"] [--frontend] [--tester] [--refresh] [--json]');
   }else if(sub!=='status'&&sub!=='recommend'){
     console.error('未知子命令: '+sub+'（支持 recommend | status）');
     process.exitCode=1;
   }else{
-    const result=sub==='status'?getAdvisorCacheStatus(loadGuardConfig().advisor):await recommendPlan({task:arg('--task'),budgetMode:arg('--budget'),projectRoot:arg('--project'),includeFrontend:has('--frontend'),includeTester:has('--tester'),forceRefresh:has('--refresh'),forceRefreshAuthority:has('--refresh-authority'),forceRefreshQuotas:has('--refresh-quotas')});
+    const parsedRoles=parseRolesArg(arg('--roles'));
+    const result=sub==='status'?getAdvisorCacheStatus(loadGuardConfig().advisor):await recommendPlan({task:arg('--task'),budgetMode:arg('--budget'),...(parsedRoles?{roles:parsedRoles}:{}),projectRoot:arg('--project'),includeFrontend:has('--frontend'),includeTester:has('--tester'),forceRefresh:has('--refresh'),forceRefreshAuthority:has('--refresh-authority'),forceRefreshQuotas:has('--refresh-quotas')});
     console.log(has('--json')||sub==='status'?JSON.stringify(result,null,2):formatPlanMarkdown(result));
   }
 }

@@ -24,16 +24,16 @@
 - **插件产物目录约束**：Noematic Studio 写入目标项目的自有产物统一收拢于 `.agents/noematic-studio/`（`PITFALLS.md` 入 Git；`handoff.md`、`history/`、`images/` 以及根目录 `.codegraph/` 统一由脚本写入 `.git/info/exclude`，保持 `git status` 零污染）；过程性预规划文档优先写入会话 Artifact，长期文档收拢至 `docs/`，避免项目根目录繁杂。
 - 远程推送、破坏性历史操作、生产部署、不可逆数据库迁移和重要数据删除须有明确授权。
 
-## 团队
+## 团队（仅作推荐参考，不强制套用）
 
-| 复杂度 | 起始方案 |
+| 复杂度 | 推荐起始方案 |
 | --- | --- |
 | 简单 | Manager + Executor |
 | 中等 | Manager + Executor + Auditor |
 | 较复杂 | Manager + Architect + 2 个 Executor + Auditor |
 | 大型 | Manager + 按领域配置多个 Architect、Executor、Auditor 和 Tester |
 
-按实际需求选能胜任的最小团队。Manager 负责总体规划、分工、进度、协调与质量，Architect 提供方案，Executor 负责实现，Auditor 负责独立验收，Tester 提供验证证据。可合并兼容角色，说明偏离起始配置的理由。**推荐精简实践**：L1/L2 架构已在预规划定型后，无需常驻独立 Architect（局部难题由 Manager 按需单次只读咨询即可）；默认由 Executor 随业务改动同步补齐模块级单元测试，减少 Tester 冷启动重读全部接口的上下文损耗，仅在需跨模型/跨视角集成对抗或复杂故障注入时单设 Tester。**不可合并底线**：独立只读 Auditor 严禁与业务代码或测试代码作者合并，避免按偏差实现写出的测试反向掩盖真实缺陷。多个 Executor 按独立模块分工，多个 Auditor 可按架构、代码质量或防御性安全审查分工。简单工程可由未参与创作的 Manager 审计。
+上表仅作为快速起步参考，**不强制按固定模板配齐全部角色**。用户与 Manager 可按任务实际需要自由增减、合并或省略角色（配合 `model-advisor.mjs recommend --roles <逗号分隔角色>` 只为实际参与的角色生成推荐）。Manager 负责总体规划、分工、进度、协调与质量，Architect 提供方案，Executor 负责实现，Auditor 负责独立验收，Tester 提供验证证据。**推荐精简实践**：L1/L2 架构已在预规划定型后，无需常驻独立 Architect（局部难题由 Manager 按需单次只读咨询即可）；默认由 Executor 随业务改动同步补齐模块级单元测试，减少 Tester 冷启动重读全部接口的上下文损耗，仅在需跨模型/跨视角集成对抗或复杂故障注入时单设 Tester。**不可合并底线**：若本次规划启用了独立只读 Auditor，严禁将其与业务代码或测试代码作者合并，避免按偏差实现写出的测试反向掩盖真实缺陷。多个 Executor 按独立模块分工，多个 Auditor 可按架构、代码质量或防御性安全审查分工。简单工程可由未参与创作的 Manager 审计或由用户决定跳过独立审计。
 
 ## 开工确认
 

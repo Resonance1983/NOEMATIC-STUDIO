@@ -14,11 +14,11 @@ description: 面向 Google Antigravity 的轻量多智能体工程协作流：�
    ```text
    node "<plugin_root>/scripts/model-advisor.mjs" recommend --task <light|standard|heavy> --project "<项目目录>"
    ```
-   （需前端视觉角色加 `--frontend`，需独立测试角色加 `--tester`，需临时切换预算倾向加 `--budget <saver|balanced|quality>`，需强制跳过缓存重测加 `--refresh`。）
+   （支持按需用 `--roles manager,executor,...` 自由指定参与角色，不强制套用固定 4 角色；或基于默认角色加 `--frontend` / `--tester`、临时切换预算加 `--budget <saver|balanced|quality>`、跳过缓存重测加 `--refresh`。）
    - **权威模型评分**：默认每 **7 天**按需刷新一次，断网或无外部源时无缝沿用内置基线与缓存；
-   - **订阅制、按量计费与多中转站统一支持**：在 `~/.agents/global/guard-config.json` 中可按渠道区分 `subscription`（30 分钟 TTL 探测 5h/周余量，不碰对话原文）、`payg`（按量计费展示参考单价）与 `disabled`（未开通过滤），并支持配置 1 个或多个中转站（`advisor.relays`，自动按倍率比价择优、官方低余量自动切中转站、输出中转站别名 ID）与 `budgetMode`（`saver` / `balanced` / `quality`）；若用户在契约或对话中直接指定展示名（如 `Gemini Carbon (High)`），顾问会自动规范映射至对应权威模型与配额池，绝不阻塞规划；
+   - **订阅制、按量计费与多中转站统一支持**：在 `~/.agents/global/guard-config.json` 中可按渠道区分 `subscription`（30 分钟 TTL 探测 5h/周余量，不碰对话原文，中水位自动温和节流护额度）、`payg`（按量计费展示参考单价）与 `disabled`（未开通过滤，国产模型渠道默认关闭按需开启），并支持配置 1 个或多个中转站（`advisor.relays`，自动按倍率比价择优、官方低余量自动切中转站、输出中转站别名 ID）与 `budgetMode`（`saver` / `balanced` / `quality`）；若用户在契约或对话中直接指定展示名（如 `Gemini Carbon (High)`），顾问会自动规范映射至对应权威模型与配额池，绝不阻塞规划；
    - **独立审计硬规则**：自动回避让 Auditor 使用与 Executor 相同的模型，优先跨模型家族独立审查。
-3. **提交 L1/L2 预规划与开工确认表**：按 [规划与派发](references/planning.md) 列出目标、阶段切分、并行边界、验收标准、风险，以及由 `model-advisor` 生成的角色分工建议表（用户可任意改选模型）。**在用户明确批准前严格停在只读调研阶段**；获批后将锁定的角色、红线与 Git 策略写入项目 `contract.json` 并执行 `contract.mjs validate`。
+3. **提交 L1/L2 预规划与开工确认表**：按 [规划与派发](references/planning.md) 列出目标、阶段切分、并行边界、验收标准、风险，以及由 `model-advisor` 生成的角色分工建议表（团队与角色配置均为推荐方案，用户可任意增减角色或改选模型）；若 `model-advisor` 对某些角色附带了**候选实测算分表**（与第一名相差 ≤ 1.0 分且总数 ≥ 3 个），必须原样一并展示给用户便于横向比选。**在用户明确批准前严格停在只读调研阶段**；获批后将锁定的角色、红线与 Git 策略写入项目 `contract.json` 并执行 `contract.mjs validate`。
 
 ## 2. 按批准契约执行与阶段调度
 - 目录边界清晰的星型任务默认使用轻量常规 Subagent（`noematic-studio-executor` / `architect` / `tester`），外部 CLI 锁定角色统一经 `cli-brain exec` 调用（先 `cli-brain probe` 核验）。
