@@ -4,11 +4,11 @@
   "displayName": "Noematic Studio",
   "version": "1.3.0",
   "logo": "assets/logo.png",
-  "description": "面向 Google Antigravity 的轻量多智能体工程协作插件：权威模型与额度感知分工规划、跨项目个人偏好记录本、项目机器契约守卫、外部 CLI 调度、独立只读验收与跨会话交接。",
+  "description": "Lightweight multi-agent engineering workflow plugin for Google Antigravity: authority- & quota-aware model planning, cross-project personal preference notebook, project contract guards, external CLI dispatch, independent read-only auditing, and fast cross-session handoff.",
   "suggestedPrompts": [
-    "/noematic-studio-init 新手引导 / 新项目一键初始化（了解插件作用，按需配置中转站 API、CodeGraph 外挂与项目契约）",
-    "/noematic-studio 规划新任务：结合额度与权威模型评分出方案，等我确认后再动工",
-    "/noematic-studio-prefs 查看或整理我的跨项目个人偏好记录本",
-    "/noematic-studio-guard 检查守卫开关、TTL 刷新周期、全链路体检与跨端同步"
+    "/noematic-studio-init Guided onboarding / fast-init a project (configure providers, API gateways, optional CodeGraph, personal preferences, and project contract)",
+    "/noematic-studio Plan a new task: recommend roles & models using live quotas and authority scores, and wait for my approval before editing",
+    "/noematic-studio-prefs View, add, merge, or edit my cross-project personal preference notebook",
+    "/noematic-studio-guard Check guard switches, language/currency, TTLs, full L1/L2/L3 doctor report, and cross-agent sync"
   ]
 }

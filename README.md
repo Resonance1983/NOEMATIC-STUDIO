@@ -1,107 +1,110 @@
 # Noematic Studio
 
-**面向 Google Antigravity 的轻量多智能体工程协作插件。**
+**English** | [简体中文](docs/README.zh-CN.md)
 
-把「按能力与成本自动挑模型」「跨项目记住你的个人偏好」「防 AI 乱改与越权的契约守卫」「独立只读验收」以及「跨对话秒级交接」整合成一个零依赖、无常驻后台进程的本地插件。
+**A lightweight multi-agent engineering workflow plugin for Google Antigravity.**
 
----
+Combines capability- and cost-aware model selection, a cross-project personal preference notebook, contract-guarded execution, independent read-only auditing, and instant cross-session handoff in a zero-dependency local plugin with no background daemon.
 
-## 核心能力（Core）与可选增强（Extras）
-
-为保持插件长期轻快、稳定且不绑架工作流，功能清晰分为两层：
-
-### Core 核心主干（零外部依赖 · 开箱即用）
-- **模型顾问与自动分工**：开启工程规划时，自动结合权威模型评分、任务复杂度、订阅剩余额度（自动读取 Codex 本地限额；安装官方 `agy` CLI 后可同步读取 Antigravity 内 Gemini 与 Claude 双池余量）、按量单价或公司中转站倍率，给出角色分工表并在顶部透明展示数据来源与新鲜度。
-- **独立只读验收（拒绝作者自审）**：强制审计角色（Auditor）使用与执行者（Executor）不同的模型，优先跨模型家族独立核验源码与测试证据。
-- **跨项目个人偏好本**：本机维护纯 Markdown 偏好本（`~/.agents/global/PREFERENCES.md`，3–5 个分类 × 每类上限 5 条），跨项目共享、不膨胀。
-- **契约守卫与跨会话交接**：日常聊天零打扰；接入契约的项目自动守卫禁写目录、核心敏感文件与高危 Git；长对话一句 `/noematic-studio 交接` 换窗口秒级续接。
-
-### Optional Extras 可选增强（按需启停 · 隔离上游变动）
-- **CodeGraph 本地代码图谱**：适合中大型代码仓按调用图检索（默认关闭自动建图，按需通过 `/noematic-studio-init` 或命令开启，不强制装包）。
-- **图片收件箱守卫**：将截图丢入 `.agents/noematic-studio/images/`，自动派轻量小代理看图回传文字并清理原图；关闭后可一键停用对应 Hook 零开销。
-- **跨 Agent 规则同步**：按指定目标端把个人偏好与避坑同步给本机已安装的 Codex / Claude Code 等外部 Agent。
-- **零隐私泄露风险**：所有个人偏好、预算设定、中转站倍率仅存本机 `~/.agents/global/`，绝不保存 API Key 或内网地址，也不会污染项目仓库。
+> Works naturally in **any language**: agents mirror your conversation language automatically, and CLI/hook output auto-localizes between English (`USD`) and Chinese (`CNY`) based on your system locale (or explicit override).
 
 ---
 
-## 3 分钟快速上手
+## Core vs. Optional Extras
 
-### 环境要求
-- **Node.js 22+** 与 **Git**
+Noematic Studio is split into two clean layers so it stays fast, predictable, and never hijacks casual chats:
+
+### Core (Zero External Dependencies · Ready Out of the Box)
+- **Model Advisor & Smart Role Planning**: combines authority capability scores, task complexity, live subscription quotas (auto-reads local Codex limits, plus Antigravity Gemini & Claude pools when the official `agy` CLI is installed), PAYG API rates, and custom API gateways (OpenRouter, LiteLLM, corporate proxies) to recommend roles—with a transparent data-freshness header on every table.
+- **Independent Read-Only Auditing (No Self-Auditing)**: prevents the Auditor from using the same model as the Executor, favoring cross-family independent review against real source files and test evidence.
+- **Cross-Project Personal Preference Notebook**: maintains a clean local Markdown notebook (`~/.agents/global/PREFERENCES.md`, 3–5 categories × max 5 items each) with high-signal trigger reminders whenever you correct AI style or state a recurring rule—shared across projects without bloating context.
+- **Contract Guards & Fast Cross-Session Handoff**: zero friction in casual chats; protects forbidden directories, sensitive files, and destructive Git commands once initialized; switch to a fresh conversation anytime with `/noematic-studio handoff` and `/noematic-studio resume`.
+
+### Optional Extras (Opt-In · Isolated from Upstream Churn)
+- **CodeGraph Local Code Graph**: semantic call-chain exploration for medium/large repos (auto-init off by default; opt in via `/noematic-studio-init`).
+- **Image Inbox Guard**: drop screenshots into `.agents/noematic-studio/images/` so a lightweight subagent reads them and returns text only, then auto-cleans the image; disable anytime with `--sync-hooks` for zero hook overhead.
+- **Cross-Agent Rule Sync**: selectively sync your personal preferences and OS pitfalls to locally installed Codex CLI, Claude Code, or Gemini CLI.
+- **Privacy by Design**: personal preferences, budgets, and gateway multipliers stay in `~/.agents/global/`. No cloud backend, no chat scraping, and API keys / tokens / private URLs are stripped and never persisted.
+
+---
+
+## 3-Minute Quickstart
+
+### Requirements
+- **Node.js 22+** and **Git**
 - **Google Antigravity**
 
-### 安装与启用
-1. 从本仓库 **Releases** 页面下载最新压缩包，将里面的 `noematic-studio/` 文件夹解压到 Antigravity 插件目录：
-   - **Windows**：`C:\Users\<你的用户名>\.gemini\config\plugins\noematic-studio`
-   - **macOS / Linux**：`~/.gemini/config/plugins/noematic-studio`
-2. 打开 Antigravity 的 **Customizations → Installed**，确认启用 **Noematic Studio**（若未立刻显示，刷新界面或重启一次客户端）。
-3. 在对话里直接输入 `/noematic-studio-init`：
-   - **首次使用**：AI 会用大白话带你了解插件全部能力，并一步步引导配置官方订阅 / 中转站 API、是否外挂 CodeGraph 与当前项目；
-   - **已有配置接入新项目**：自动复用你的本机全局配置（不重复提问），秒级完成新项目目录与契约初始化。
+### Install & Enable
+1. Download the latest archive from **Releases** and extract the `noematic-studio/` folder into your Antigravity plugins directory:
+   - **Windows**: `C:\Users\<YourUser>\.gemini\config\plugins\noematic-studio`
+   - **macOS / Linux**: `~/.gemini/config/plugins/noematic-studio`
+2. Open Antigravity **Customizations → Installed** and enable **Noematic Studio** (refresh or restart if it does not appear immediately).
+3. Run `/noematic-studio-init` in chat:
+   - **First-time user**: a guided walkthrough introduces Core vs. Extras and helps configure subscriptions / PAYG / API gateways, optional CodeGraph, a few of your own preferences in your own words, and the current project;
+   - **Returning user on a new project**: silently reuses your global config without repeating onboarding and initializes `.agents/noematic-studio/` in seconds.
 
 ---
 
-## 日常怎么用？
+## Daily Usage
 
-不需要背命令行，日常全部通过斜杠命令或直接对话完成：
+No CLI memorization required—everything works through slash commands or natural conversation:
 
-| 你想做什么 | 在对话里直接说 | 实际会发生什么 |
+| Goal | Say in Chat | What Happens |
 | :--- | :--- | :--- |
-| **普通聊天 / 局部小改** | 正常提问即可 | 无须任何命令，直接修改并验证，零打扰 |
-| **做复杂需求 / 跨模块重构** | `/noematic-studio 规划一下 xxx，先给方案等我确认` | 只读调研 → 输出含模型推荐与风险的方案 → 经你确认后再分工实现并由独立只读 Auditor 验收 |
-| **查看或修改个人偏好本** | `/noematic-studio-prefs` | 查看、增删或合并 `~/.agents/global/PREFERENCES.md`（平时你提到的跨项目偏好，AI 也会先问一句再记） |
-| **对话太长，换新窗口接着干** | 旧窗口发 `/noematic-studio 交接`<br>新窗口发 `/noematic-studio 恢复` | 自动保存精炼交接单并备份历史；新窗口秒级接管并核对 Git 改动 |
-| **让 AI 看截图又不烧上下文** | 把截图放进项目 `.agents/noematic-studio/images/` | 自动派轻量只读子代理看图回传纯文字结论，读完自动删原图 |
-| **调整守卫、计费模式或中转站** | `/noematic-studio-guard` | 调整提醒档位、守卫开关、预算倾向、渠道计费模式或跑全链路体检 |
+| **Casual chat / small fix** | Ask normally | Zero ceremony, edited and verified directly |
+| **Complex feature / refactor** | `/noematic-studio Plan xxx and wait for approval` | Read-only research → role & model recommendation plan → approved execution → independent read-only audit |
+| **Manage personal preferences** | `/noematic-studio-prefs` | View, add, merge, or delete entries in `~/.agents/global/PREFERENCES.md` |
+| **Long chat → fresh window** | Old chat: `/noematic-studio handoff`<br>New chat: `/noematic-studio resume` | Writes a compact handoff snapshot with history backup; resumes in one read with Git `HEAD` drift check |
+| **Inspect screenshots cheaply** | Drop images in `.agents/noematic-studio/images/` | Lightweight subagent reads and returns text only, then cleans up the image |
+| **Tune guards, gateways, or TTLs** | `/noematic-studio-guard` | Toggle guards, switch language/currency, configure providers/TTLs, or run an L1/L2/L3 doctor check |
 
 ---
 
-## 订阅制、按量计费与公司中转站
+## Subscriptions, PAYG & API Gateways (OpenRouter / LiteLLM / Proxies)
 
-无论你是**官方订阅**、**按量计费（PAYG / API Key）**、**公司内部中转站 / 多中转站**，还是**混合使用**，直接告诉对话里的 AI 即可完成配置：
+Whether you use **official subscriptions**, **pay-as-you-go APIs**, **API gateways** (OpenRouter, LiteLLM, corporate proxies), or a **mix of all three**, just tell the agent in chat:
 
-- **订阅制**：开箱即用，自动识别可用订阅余量；充裕时轻节流护额度，余量跌入中水位（`<50%`）自动提前温和降档把旗舰留给架构与审计，低水位（`<20%`）自动降权避让。
-- **按量计费、个人币种与汇率**：公共库只存 25 款模型的客观能力与官方牌价，未配置的厂商天然不入候选池；默认按人民币实时折算展示（权威评分默认每 3 天、汇率默认每 12 小时自动刷新，均可随时自定义刷新间隔或显式锁定汇率、切换美元）。直接说「把 Antigravity 设为按量计费、关闭 Claude、预算切到省钱模式（`saver`）」即可——高频执行角色优先高性价比主力档，高杠杆架构与审计优先保留旗舰；多个候选分差在 1 分以内时自动附带算分表。
-- **公司中转站 / 多中转站**：
-  - **最省事的用法**：直接把中转站的**价目表（倍率或明码实价均可）或模型清单**发给对话里的 AI，让它帮你录入个人供给列表；
-  - **懒得给价目表也有保底**：只报中转站名字即可，默认按全模型 `1.0×` 保底；
-  - **多中转站自动比价 & 订阅优先**：同模型若有未告急的官方订阅，始终优先吃包月不乱烧中转钱，跌入低水位（默认 `<20%`）再无感切备用中转站；跨模型或多中转站则按你的真实折后单价自动择优并输出中转站别名；
-  - **安全底线**：配置只记录模型白名单、倍率/单价与别名，**绝不保存 API Key、Token 或内网 URL**。
+- **Subscriptions**: works out of the box. Probes local quotas on a 30-minute TTL; gently throttles expensive workhorses when remaining quota dips below 50%, and steers away below 20% while protecting high-leverage Architect and Auditor roles.
+- **PAYG, Language/Currency & FX**: the shared catalog stores only objective 7-dimension capability scores and official list prices for 25 models; unconfigured vendors never enter your candidate pool. Display language and currency default to `auto` (`USD` globally, `CNY` in Chinese locales). Authority scores refresh every 3 days and FX rates every 12 hours by default—both customizable or lockable anytime. When 3+ candidates score within 1.0 point of #1, a full breakdown table is automatically shown.
+- **API Gateways / Multiple Proxies**:
+  - **Easiest setup**: paste your gateway's model list or price/multiplier table into chat and let the agent save it (defaults to `1.0×` if you skip prices);
+  - **Smart routing**: healthy subscriptions always take precedence over extra-spend gateways for the same model, failing over seamlessly to your gateway when subscription quota runs low; across multiple gateways, routes automatically pick the lowest effective cost and display gateway aliases;
+  - **Zero secret storage**: only model allowlists, multipliers/prices, and aliases are stored—API keys, tokens, and private URLs are strictly stripped.
 
-> 习惯终端操作的用户可查看 [命令行与高级配置参考](docs/CLI.md)。
-
----
-
-## 常见问题（FAQ）
-
-**Q1：装完插件后，平时随便聊个天或改一两行代码，会不会一直弹窗拦我？**
-不会。没有接入契约的项目完全零打扰；即便接入了契约，日常小范围局部改动也直接走绿道放行，只有触碰你明确写进受保护名单的核心文件、禁写目录或 `git push` / `reset --hard` 这类高危操作时才会弹窗确认。
-
-**Q2：我没有买官方订阅，只用按量 API 或公司中转站，能正常用吗？**
-完全可以。在对话里告诉 AI 你有哪些渠道是按量计费、哪些未开通，或直接把公司中转站的价目表贴给它即可；插件会自动跳过订阅探测，按你的真实计费方式和预算倾向推荐模型。
-
-**Q3：我的 API Key、公司内网地址、聊天记录会不会被插件上传或写进 Git？**
-不会。插件没有云端后端、不做历史对话爬取，也不保存任何 API Key 或内网 URL；本机个人偏好与配置全留在 `~/.agents/global/`，项目的交接单、图片收件箱与临时文件都会自动写入 `.git/info/exclude`，不会污染 Git 提交。
-
-**Q4：AI 推荐的团队人数或模型我不喜欢，或者某个项目我想固定死某几个模型怎么办？**
-团队配置与模型推荐表都只是开工前的参考建议，不强制套用固定人数——你随时可以直接口头增减角色（例如只要 Manager + Executor）或改选模型；如果某个项目想长期固定角色模型，在开工确认或项目 `.agents/noematic-studio/contract.json` 里锁定即可，后续所有规划与子代理派发都会强制遵守你的锁定配置。
-
-**Q5：个人偏好本记错了我想要的风格，或者某类满了 5 条怎么办？**
-发 `/noematic-studio-prefs` 让 AI 帮你改/删，或者直接用任意编辑器打开 `~/.agents/global/PREFERENCES.md` 手动改就行（它是标准 Markdown）。每类上限 5 条是为了防规则越攒越臭，满 5 条时 AI 会把现有 5 条列出来让你选合并或替换哪一条。
-
-**Q6：换了新对话怎么接着干？或者某天不想用了怎么关闭/卸载？**
-旧对话发 `/noematic-studio 交接`，新对话发 `/noematic-studio 恢复` 即可秒级续接。不想用时，在 Antigravity 的 **Customizations → Installed** 里一键关闭或卸载 **Noematic Studio** 即可，不会破坏你的项目源码。
+> Prefer terminal workflows? See the [CLI & Advanced Configuration Reference](docs/CLI.md).
 
 ---
 
-## 致谢与可选生态联动
+## FAQ
 
-本插件本体零第三方 npm 依赖，**未内嵌任何外部插件源码**；部分可选能力在用户环境存在对应工具时通过松耦合外部调用联动：
+**Q1: Will this plugin nag me with confirmation popups during normal chats or small edits?**
+No. Projects without a contract have zero friction. Even with a contract, bounded local tweaks run through the Green Lane directly; prompts only appear when touching explicitly protected files, forbidden directories, or high-risk Git actions like `git push` / `reset --hard`.
 
-- [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)（MIT）：可选的本地代码图谱索引与检索；
-- [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail)（MIT）：按需缓存的最小完整改动提效规范参考；
-- [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)（MIT）：可选的高速批量搜索/编辑配合插件。
+**Q2: I don't have official subscriptions—only OpenRouter, LiteLLM, or a corporate proxy. Does it work?**
+Yes. Tell the agent which providers you use or paste your gateway's model/price list. Subscription quota probing is skipped automatically, and recommendations optimize strictly around your real gateway pricing and budget mode (`saver` / `balanced` / `quality`).
 
-## 开源协议
+**Q3: Are my API keys, private gateway URLs, or chat logs ever uploaded or committed to Git?**
+Never. There is no cloud service, no chat scraping, and secret fields are stripped on write. Personal preferences and settings stay in `~/.agents/global/`, while project handoffs, image inboxes, and `.codegraph/` are automatically added to `.git/info/exclude`.
 
-本项目基于 [MIT License](LICENSE) 开源。
+**Q4: What if I don't want a 4-role team, or want to lock specific models for a project?**
+Team size and model tables are advisory—freely request a 2-role setup (e.g., Manager + Executor) or swap any model. Lock roles in `.agents/noematic-studio/contract.json` anytime to enforce them across `/compact` and new sessions.
+
+**Q5: How do I edit preferences or handle a full category?**
+Run `/noematic-studio-prefs` or open `~/.agents/global/PREFERENCES.md` in any text editor. Each category is capped at 5 items to prevent stale bloat; when full, the agent shows all 5 existing items so you can merge or replace one.
+
+**Q6: How do I disable or uninstall it?**
+Toggle off or remove **Noematic Studio** under Antigravity **Customizations → Installed**. Your project source code remains untouched.
+
+---
+
+## Credits & Optional Ecosystem Integrations
+
+Noematic Studio has zero third-party npm runtime dependencies and **embeds no third-party plugin source code**. Optional loosely coupled integrations:
+
+- [colbymchenry/codegraph](https://github.com/colbymchenry/codegraph) (MIT): optional local code graph indexing and search.
+- [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) (MIT): optional cached minimal-diff engineering guidance.
+- [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast) (MIT): optional fast batched search/edit companion plugin.
+
+## License
+
+Released under the [MIT License](LICENSE).
