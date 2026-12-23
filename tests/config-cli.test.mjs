@@ -52,7 +52,10 @@ test('config CLI direct entry and legacy entry produce equivalent results', (t) 
   });
   const defaults = JSON.parse(fs.readFileSync(path.join(scripts,'..','defaults','guard-config.default.json'),'utf8'));
   assert.equal(defaults.autoAccelerate.codegraphAutoInit,false);
-  assert.match(check('--help'), /^用法: node scripts\/config-cli\.mjs \[选项\]（兼容旧入口 context-guard\.mjs）/);
+  const help = check('--help');
+  assert.match(help, /^(?:Usage: node scripts\/config-cli\.mjs \[options\] \(legacy entry: context-guard\.mjs\)|用法: node scripts\/config-cli\.mjs \[选项\]（兼容旧入口 context-guard\.mjs）)/);
+  assert.match(help, /--set-language auto\|en\|zh/);
+  assert.match(help, /--set-currency auto\|CNY\|USD/);
   assert.match(JSON.parse(check('--set-preset', 'A')).contextBudget.activePreset, /^A /);
   const ttl = JSON.parse(check('--set-ttl', 'authority=12h', '--set-ttl', 'quota', '45m'));
   assert.equal(ttl.advisor.authorityTtlHours, 12);

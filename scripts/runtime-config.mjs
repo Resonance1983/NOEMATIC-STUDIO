@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJsonSafe } from './contract.mjs';
+import { resolveLang } from './i18n.mjs';
 export const root = fileURLToPath(new URL('../', import.meta.url));
 export const home = () => process.env.NOEMATIC_HOME_DIR || os.homedir();
 export const globalPath = (homeDir = home()) => process.env.NOEMATIC_GLOBAL_DIR || path.join(homeDir,'.agents','global');
@@ -27,14 +28,16 @@ export function atomicText(file, text) {
   try { fs.writeFileSync(tmp,text,'utf8'); fs.renameSync(tmp,file); }
   finally { fs.rmSync(tmp,{force:true}); }
 }
-export function defaultPitfalls(platform=process.platform) {
+export function defaultPitfalls(platform=process.platform, lang=resolveLang()) {
   const items=readJsonSafe(path.join(root,'defaults','global-pitfalls.default.json'),{items:[]}).items;
-  return '## 全局环境与 CLI 避坑铁律\n'+items.filter(x=>x.platforms.includes('common')||x.platforms.includes(platform)).map(x=>'- **'+x.title+'**：'+x.detail).join('\n')+'\n';
+  const english=lang==='en';
+  const heading=english?'## Global Environment & CLI Pitfalls':'## 全局环境与 CLI 避坑铁律';
+  return heading+'\n'+items.filter(x=>x.platforms.includes('common')||x.platforms.includes(platform)).map(x=>english?'- **'+x.title_en+'**: '+x.detail_en:'- **'+x.title+'**：'+x.detail).join('\n')+'\n';
 }
 export function ensurePitfalls({globalDir=globalPath(),platform=process.platform}={}) {
   const file=path.join(globalDir,'GLOBAL_PITFALLS.md');
   if (!fs.existsSync(file)) {
-    const wrapped='<!-- NOEMATIC-GLOBAL-PITFALLS:START -->\n'+defaultPitfalls(platform)+'<!-- NOEMATIC-GLOBAL-PITFALLS:END -->\n';
+    const wrapped='<!-- NOEMATIC-GLOBAL-PITFALLS:START -->\n'+defaultPitfalls(platform,resolveLang({globalDir}))+'<!-- NOEMATIC-GLOBAL-PITFALLS:END -->\n';
     atomicText(file,wrapped);
   }
   return file;

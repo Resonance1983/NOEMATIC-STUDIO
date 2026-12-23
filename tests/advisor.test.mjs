@@ -76,35 +76,35 @@ test('contract preserves locked executor and blocks identical auditor',async t=>
  assert.equal(plan.recommendations.executor.id,lock.model);
  assert.equal(plan.recommendations.executor.locked,true);
  assert.equal(plan.recommendations.auditor,null);
- assert.ok(plan.warnings.some(w=>w.includes('冲突')));
+ assert.ok(plan.warnings.some(w=>/冲突|conflict/i.test(w)));
 });
 
 test('PAYG providers skip subscription probe, filter disabled hosts, honor budgetMode, and render live currency',async t=>{
  const globalDir=temp(t),nowMs=Date.parse('2026-12-23T06:00:00.000Z');let probeCalls=0;
  const probeQuotasImpl=()=>{probeCalls++;return {hosts:{},available:false,warnings:['codex 配额未探测','claude 配额未探测']};};
  const paygPlan=await recommendPlan({
-  globalDir,nowMs,fxRate:7,currency:'CNY',task:'standard',budgetMode:'saver',
+  globalDir,nowMs,fxRate:7,currency:'CNY',lang:'zh',task:'standard',budgetMode:'saver',
   channels:{antigravity:'payg',codex:'payg',claude:'disabled',deepseek:'payg'},
   probeQuotasImpl,
  });
  assert.equal(probeCalls,0);
  assert.equal(paygPlan.quotaMeta.skipped,true);
- assert.equal(paygPlan.warnings.some(w=>w.includes('配额未探测')),false);
+ assert.equal(paygPlan.warnings.some(w=>/配额未探测|quota unavailable/i.test(w)),false);
  for(const rec of Object.values(paygPlan.recommendations)){
   assert.notEqual(rec.host,'claude');
-  assert.match(rec.quotaLabel,/^按量计费 · ¥/);
+  assert.match(rec.quotaLabel,/^(?:按量计费|PAYG) · ¥/);
  }
  assert.notEqual(paygPlan.recommendations.executor.costTier,'flagship');
  const usdPlan=await recommendPlan({
-  globalDir,nowMs,fxRate:7,currency:'USD',task:'standard',budgetMode:'quality',
+  globalDir,nowMs,fxRate:7,currency:'USD',lang:'zh',task:'standard',budgetMode:'quality',
   channels:{antigravity:'payg',codex:'payg',claude:'disabled',deepseek:'payg'},
   probeQuotasImpl,
  });
  assert.equal(usdPlan.recommendations.executor.costTier,'flagship');
- assert.match(usdPlan.recommendations.executor.quotaLabel,/^按量计费 · \$/);
- const md=formatPlanMarkdown(paygPlan);
- assert.match(md,/实时计费\/额度状态/);
- assert.match(md,/按量计费 · ¥/);
+ assert.match(usdPlan.recommendations.executor.quotaLabel,/^(?:按量计费|PAYG) · \$/);
+ const md=formatPlanMarkdown(paygPlan,{lang:'zh'});
+ assert.match(md,/实时计费\/额度状态|Live Billing \/ Quota/);
+ assert.match(md,/(?:按量计费|PAYG) · ¥/);
 
  const mixedPlan=await recommendPlan({
   globalDir,nowMs,fxRate:7,task:'standard',forceRefreshQuotas:true,
@@ -149,11 +149,11 @@ test('display-name alias mapping, multi-relay comparison, same-model sub precede
  assert.equal(mappedPlan.recommendations.executor.canonicalId,'gemini-4-carbon');
  assert.equal(mappedPlan.recommendations.executor.quotaLabel,'98.7/58.4%');
  assert.equal(mappedPlan.recommendations.auditor,null);
- assert.ok(mappedPlan.warnings.some(w=>w.includes('冲突')));
+ assert.ok(mappedPlan.warnings.some(w=>/冲突|conflict/i.test(w)));
 
  // Multi-relay: Relay B (0.4x/0.5x) beats Relay A (1.4x) for the same model and surfaces alias ID + discounted live price
  const multiRelayPlan=await recommendPlan({
-  globalDir,nowMs,fxRate:7,task:'standard',budgetMode:'saver',
+  globalDir,nowMs,fxRate:7,currency:'CNY',task:'standard',budgetMode:'saver',
   providers:[
    {id:'corp-a',name:'公司网关A',kind:'relay',enabled:true,allowModels:['claude-sonnet-5-5','gpt-6.2-sol'],multipliers:{default:1.4},aliases:{'claude-sonnet-5-5':'corpA/sonnet-5.5'}},
    {id:'cheap-b',name:'特惠中转B',kind:'relay',enabled:true,allowModels:['claude-sonnet-5-5','gpt-6.2-sol'],multipliers:{'claude-sonnet-5-5':0.4,'gpt-6.2-sol':0.5},aliases:{'gpt-6.2-sol':'b/gpt-6.2-sol'}},
@@ -163,7 +163,7 @@ test('display-name alias mapping, multi-relay comparison, same-model sub precede
  assert.equal(multiRelayPlan.recommendations.executor.relayId,'cheap-b');
  assert.equal(multiRelayPlan.recommendations.executor.displayId,'b/gpt-6.2-sol');
  assert.match(multiRelayPlan.recommendations.executor.quotaLabel,/0\.5× \(¥7\/¥35 per 1M\)/);
- assert.match(formatPlanMarkdown(multiRelayPlan),/中转:特惠中转B/);
+ assert.match(formatPlanMarkdown(multiRelayPlan),/(?:中转|Gateway):特惠中转B/);
  assert.match(formatPlanMarkdown(multiRelayPlan),/b\/gpt-6\.2-sol/);
 
  // Same-model usable subscription (even unprobed) beats discounted relay for the same model
@@ -284,7 +284,7 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
  });
  assert.equal(subHealthy.recommendations.architect.id,'gpt-6.3-astra');
  assert.equal(subHealthy.recommendations.architect.quotaLabel,'80/90%');
- assert.match(subMid.recommendations.architect.quotaLabel,/35\/80%（中水位节流）/);
+ assert.match(subMid.recommendations.architect.quotaLabel,/35\/80%(?:（中水位节流）| \(mid-quota throttle\))/);
  assert.ok(subMid.recommendations.architect.costAdj<subHealthy.recommendations.architect.costAdj);
 
  // 7. closeCandidates triggers when >=3 within <=1.0 and is suppressed on locked roles
@@ -298,7 +298,7 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
  assert.equal(paygStd.recommendations.executor.costTier,'balanced');
  assert.equal(paygStd.recommendations.frontend.costTier,'balanced');
  assert.ok(Array.isArray(paygStd.closeCandidates.architect)&&paygStd.closeCandidates.architect.length>=3);
- assert.match(formatPlanMarkdown(paygStd),/候选实测算分表/);
+ assert.match(formatPlanMarkdown(paygStd),/候选实测算分表|Close Candidates/);
  fs.mkdirSync(path.join(projectRoot,'.agents','noematic-studio'),{recursive:true});
  fs.writeFileSync(path.join(projectRoot,'.agents','noematic-studio','contract.json'),JSON.stringify({
   schemaVersion:1,project:'LockCloseCheck',roles:{architect:{mode:'subagent',model:'gpt-6.3-astra'}},
@@ -404,7 +404,7 @@ test('Stage 2: agy usage JSON parser skips disabled 5h bucket, penalizes 0% week
  });
  assert.notEqual(plan.recommendations.auditor.family,'anthropic');
  const md=formatPlanMarkdown(plan);
- assert.match(md,/^> 数据状态：权威分 seed /);
+ assert.match(md,/^> (?:数据状态：权威分|Data Status: authority) seed /);
  assert.match(md,/antigravity 93\.8\/44\.4%/);
  assert.match(md,/antigravity-claude 0%/);
 
@@ -419,7 +419,7 @@ test('Stage 2: agy usage JSON parser skips disabled 5h bucket, penalizes 0% week
  });
  assert.ok(stalePlan.authorityMeta.seedAgeDays>90);
  assert.ok(stalePlan.warnings.some(w=>w.includes('defaults/authority-models.json')));
- assert.match(formatPlanMarkdown(stalePlan),/需 agy CLI/);
+ assert.match(formatPlanMarkdown(stalePlan),/需 agy CLI|Needs agy CLI/);
 
  // Audit P1-2 regressions: legacy applyChannels syncs antigravity-claude cleanly in all directions
  const disAgy=resolveProviders({overrideChannels:{antigravity:'disabled',codex:'payg'}});

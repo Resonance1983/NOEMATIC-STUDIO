@@ -152,7 +152,7 @@ test('P1/P2 audit regressions: workflow dir, idempotent contract init, marked pi
  const pitFile=ensurePitfalls({globalDir,platform:'linux'});
  execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','sync-agents.mjs'),'add-pitfall','custom pitfall line'],{env});
  const pitContent=fs.readFileSync(pitFile,'utf8');
- assert.equal((pitContent.match(/## 全局环境与 CLI 避坑铁律/g)||[]).length,1);
+ assert.equal((pitContent.match(/## (?:全局环境与 CLI 避坑铁律|Global Environment & CLI Pitfalls)/g)||[]).length,1);
  assert.match(pitContent,/custom pitfall line/);
  // P2-1: SessionStart injects custom pitfall, respects preferences toggle, and still runs when handoff sniff is off
  const prefFile=ensurePreferencesFile({globalDir});

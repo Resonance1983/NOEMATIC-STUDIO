@@ -175,7 +175,7 @@ function formatK(tokens) {
   return `${Math.round(tokens / 1000)}k`;
 }
 
-function handlePreInvocation(payload, cfg) {
+function handlePreInvocation(payload, cfg, lang, t) {
   if (Number(payload.invocationNum || 0) !== 0 || !isMainSessionForInjection(payload)) {
     emitJson({});
     return;
@@ -183,6 +183,10 @@ function handlePreInvocation(payload, cfg) {
   const modelNotices = [];
   const userMarkdownNotices = [];
   const { presetName, soft, hard } = resolveThresholds(cfg);
+  const [presetKey] = presetName.split(' ');
+  const preset = presetKey === 'custom' ? t('ctxPresetCustom', {}, lang)
+    : ['A', 'B', 'C'].includes(presetKey) && /[省均宽]/.test(presetName)
+      ? t(`ctxPreset${presetKey}`, {}, lang) : presetName;
   const transcriptPath = payload?.transcriptPath || payload?.transcript_path || '';
   const metrics = cfg.contextBudget.enabled
     ? inspectTranscript(transcriptPath, { needHistory: true, historyAboveTokens: soft })
@@ -216,20 +220,20 @@ function handlePreInvocation(payload, cfg) {
       next.bucket = 'hard';
       const handoffExtra = suggestHandoff
         ? metrics.hasHistoricalInlineImage
-          ? '；且本对话残留历史粘贴图片（`/compact` 无法完全卸图），更推荐先执行 `/noematic-studio 交接` 再新开纯文本对话用 `/noematic-studio 恢复`'
-          : '；若刚好跨阶段/跨批次，也可执行 `/noematic-studio 交接` 后新开纯文本对话用 `/noematic-studio 恢复`'
+          ? t('ctxHardExtraImage', {}, lang)
+          : t('ctxHardExtra', {}, lang)
         : '';
       userMarkdownNotices.push(
-        `> **⚠️ Noematic Studio 上下文强提醒**：当前实时上下文约 **${formatK(live)} tokens**（约空载基线 45k 的 ${mult}×，已超过档位 ${presetName} 强阈值 ${formatK(hard)}）。建议立刻执行 \`/compact\`${handoffExtra}。`,
+        t('ctxHard', { live: formatK(live), mult, preset, hard: formatK(hard), extra: handoffExtra }, lang),
       );
     } else if (live >= soft && next.bucket === 'none') {
       next.bucket = 'soft';
       const handoffExtra =
         suggestHandoff && metrics.hasHistoricalInlineImage
-          ? '（检测到本对话含历史粘贴图片，跨阶段时建议直接 `/noematic-studio 交接` 并新开纯文本对话以彻底清零图片残留）'
+          ? t('ctxSoftExtra', {}, lang)
           : '';
       userMarkdownNotices.push(
-        `> **💡 Noematic Studio 上下文提醒**：当前实时上下文约 **${formatK(live)} tokens**（约基线 ${mult}×，已达档位 ${presetName} 软阈值 ${formatK(soft)}）。可在合适节点执行 \`/compact\`${handoffExtra}。`,
+        t('ctxSoft', { live: formatK(live), mult, preset, soft: formatK(soft), extra: handoffExtra }, lang),
       );
     }
 
@@ -240,13 +244,13 @@ function handlePreInvocation(payload, cfg) {
     ) {
       next.warnedImageStep = metrics.latestInlineImageStep;
       const handoffHint = suggestHandoff
-        ? '；若计划跨批次或彻底洗掉图片，可在收尾时执行 `/noematic-studio 交接` 后新开纯文本对话'
+        ? t('ctxImageHandoff', {}, lang)
         : '';
       const cleanupTip = cfg.imageGuard.autoCleanupInbox
-        ? '（已开启读后自动清理，子代理读取完成后会自动删除原图）'
+        ? t('ctxImageCleanup', {}, lang)
         : '';
       userMarkdownNotices.push(
-        `> **🖼️ Noematic Studio 图片收件箱提醒**：检测到本轮在聊天框直接粘贴了图片。下次可将截图放入项目收件箱 \`${cfg.imageGuard.inboxRelativeDir}/\` 交 \`research\` 子代理读取${cleanupTip}；未初始化时可先运行 \`/noematic-studio-init\`。本轮结束后可执行 \`/compact\`${handoffHint}。`,
+        t('ctxImageNotice', { inbox: cfg.imageGuard.inboxRelativeDir, cleanup: cleanupTip, handoff: handoffHint }, lang),
       );
     }
   }
@@ -304,7 +308,7 @@ function handlePreInvocation(payload, cfg) {
   emitJson({ injectSteps });
 }
 
-function handlePreToolUse(payload, cfg) {
+function handlePreToolUse(payload, cfg, lang, t) {
   if (!cfg.imageGuard.enabled) {
     emitJson({ decision: 'allow' });
     return;
@@ -337,15 +341,15 @@ function handlePreToolUse(payload, cfg) {
     return;
   }
   const cleanupHint = cfg.imageGuard.autoCleanupInbox
-    ? '该收件箱已开启读取后自动清理，子代理读取完成后 Hook 会自动删除原图。'
+    ? t('ctxDenyCleanup', {}, lang)
     : '';
   const ctxNote =
     metrics.liveContextTokens > 0
-      ? `（当前上下文 ${formatK(metrics.liveContextTokens)} tokens）`
-      : '（主会话默认禁止直读图片）';
+      ? t('ctxDenyLive', { live: formatK(metrics.liveContextTokens) }, lang)
+      : t('ctxDenyDefault', {}, lang);
   emitJson({
     decision: 'deny',
-    reason: `Noematic Studio 图片守卫已拦截主会话直读图片${ctxNote}。请改为派一个一次性轻量 research Subagent 调用 read_file 看图并只回传纯文字结论。下次可将截图放入项目收件箱 ${cfg.imageGuard.inboxRelativeDir}/。${cleanupHint} 如需调整守卫，请使用 /noematic-studio-guard。`,
+    reason: t('ctxDeny', { context: ctxNote, inbox: cfg.imageGuard.inboxRelativeDir, cleanup: cleanupHint }, lang),
   });
 }
 
@@ -461,9 +465,11 @@ async function runCli(args) {
     ({ findContractForPath, isMainSessionForInjection, isSameOrInside, isSubagentForExemption,
       normalizeComparePath, normalizePosix, readFileTailUtf8, readJsonSafe, writeJsonAtomic } = await import('./contract.mjs'));
     const { loadGuardConfig } = await import('./runtime-config.mjs');
+    const { resolveLang, t } = await import('./i18n.mjs');
     const cfg = loadGuardConfig();
-    if (mode === 'pre-invocation') return handlePreInvocation(payload, cfg);
-    if (mode === 'pre-tool-use') return handlePreToolUse(payload, cfg);
+    const lang = resolveLang({ language: cfg.advisor?.display?.language });
+    if (mode === 'pre-invocation') return handlePreInvocation(payload, cfg, lang, t);
+    if (mode === 'pre-tool-use') return handlePreToolUse(payload, cfg, lang, t);
     if (mode === 'post-tool-use') return handlePostToolUse(payload, cfg);
     emitJson({});
     return;

@@ -11,7 +11,8 @@
     "fxFeedUrl": "https://open.er-api.com/v6/latest/USD",
     "budgetMode": "balanced",
     "display": {
-      "currency": "CNY",
+      "language": "auto",
+      "currency": "auto",
       "fxRate": null
     },
     "providers": [

@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {root,globalPath,loadGuardConfig,atomicText,direct,arg} from './runtime-config.mjs';
+import {normalizeLang,resolveLang,t} from './i18n.mjs';
+const templatePath=lang=>path.join(root,'defaults',lang==='en'?'preferences.en.template.md':'preferences.template.md');
 const prefLimits=(options={})=>{
   const p=loadGuardConfig(options.globalDir?{globalDir:options.globalDir}:{}).preferences||{};
   return {
@@ -12,8 +14,10 @@ const prefLimits=(options={})=>{
 export function getPreferencesPath({filePath,globalDir=globalPath()}={}) {return filePath||path.join(globalDir,'PREFERENCES.md');}
 export function ensurePreferencesFile(options={}) {
   const file=getPreferencesPath(options);
+  if(fs.existsSync(file))return file;
+  const lang=resolveLang({language:options.lang,globalDir:options.globalDir});
   fs.mkdirSync(path.dirname(file),{recursive:true});
-  try {fs.copyFileSync(path.join(root,'defaults','preferences.template.md'),file,fs.constants.COPYFILE_EXCL);} catch(e){if(e.code!=='EEXIST')throw e;}
+  try {fs.copyFileSync(templatePath(lang),file,fs.constants.COPYFILE_EXCL);} catch(e){if(e.code!=='EEXIST')throw e;}
   return file;
 }
 export function parsePreferences(markdown) {
@@ -27,14 +31,22 @@ export function parsePreferences(markdown) {
   }
   return {categories};
 }
-export function serializePreferences({categories}) {
-  const intro=fs.readFileSync(path.join(root,'defaults','preferences.template.md'),'utf8').split(/^## /m)[0].trim();
-  return intro+'\n\n'+categories.map(c=>'## '+c.name+'\n<!-- 每类上限 5 条 -->\n'+c.items.map(i=>'- '+i).join('\n')).join('\n\n').trimEnd()+'\n';
+export function serializePreferences({categories},options={}) {
+  const file=options.filePath||options.globalDir?getPreferencesPath(options):null;
+  const header=file&&fs.existsSync(file)?fs.readFileSync(file,'utf8').match(/^#\s+(.+)$/m)?.[1]:null;
+  const hasCjk=value=>/[\u4e00-\u9fff]/.test(value);
+  let lang=normalizeLang(options.lang);
+  if(!lang&&header)lang=hasCjk(header)?'zh':'en';
+  if(!lang&&categories.length)lang=categories.some(c=>hasCjk(c.name))?'zh':'en';
+  lang=lang||resolveLang({globalDir:options.globalDir});
+  const intro=fs.readFileSync(templatePath(lang),'utf8').split(/^## /m)[0].trim();
+  return intro+'\n\n'+categories.map(c=>'## '+c.name+'\n<!-- '+t('preferences.categoryComment',{},lang)+' -->\n'+c.items.map(i=>'- '+i).join('\n')).join('\n\n').trimEnd()+'\n';
 }
-export function validatePreferences({categories},{minCategories=3,maxCategories=5,maxItemsPerCategory=5}={}) {
+export function validatePreferences({categories},{minCategories=3,maxCategories=5,maxItemsPerCategory=5,lang,globalDir}={}) {
+  const activeLang=resolveLang({language:lang,globalDir});
   const errors=[];
-  if(categories.length<minCategories||categories.length>maxCategories)errors.push('分类数量超限');
-  for(const c of categories)if(c.items.length>maxItemsPerCategory)errors.push(c.name+' 条目超限');
+  if(categories.length<minCategories||categories.length>maxCategories)errors.push(t('preferences.categoryLimit',{},activeLang));
+  for(const c of categories)if(c.items.length>maxItemsPerCategory)errors.push(t('preferences.itemLimit',{name:c.name},activeLang));
   return {valid:!errors.length,errors,categoryCount:categories.length,totalItems:categories.reduce((n,c)=>n+c.items.length,0)};
 }
 const normalize=s=>String(s??'').trim().toLowerCase();
@@ -58,10 +70,10 @@ function mutate(options,mode) {
   if(mode==='add')c.items.push(text.trim());
   else if(mode==='replace')c.items[i]=text.trim();
   else c.items.splice(i,1);
-  const validation=validatePreferences(parsed,limits);
+  const validation=validatePreferences(parsed,{...limits,lang:options.lang,globalDir:options.globalDir});
   // Allow remove to save even if user manually exceeded limits and is trimming back down.
   if(mode!=='remove'&&!validation.valid)return {ok:false,code:'INVALID_SCHEMA',errors:validation.errors};
-  atomicText(filePath,serializePreferences(parsed));
+  atomicText(filePath,serializePreferences(parsed,{filePath,globalDir:options.globalDir}));
   return {ok:true,category:c.name,count:c.items.length,totalItems:validation.totalItems,filePath};
 }
 export const addPreference=(o={})=>mutate(o,'add');
@@ -79,10 +91,10 @@ if(direct(import.meta.url)){
   const options={filePath:arg('--file'),category:arg('--category'),index:arg('--index'),text:arg('--text')};
   const cmd=process.argv[2];
   if(!cmd||cmd==='--help'||cmd==='-h'){
-    console.log('用法: node scripts/preferences.mjs <init|list|validate|digest|add|replace|remove> [--category "<分类>"] [--index <1-5>] [--text "<内容>"] [--file "<路径>"] [--json]');
+    console.log(t('preferences.help'));
   }else{
     const handlers={init:()=>ensurePreferencesFile(options),list:()=>parsePreferences(fs.readFileSync(ensurePreferencesFile(options),'utf8')),validate:()=>validatePreferences(parsePreferences(fs.readFileSync(ensurePreferencesFile(options),'utf8')),prefLimits(options)),digest:()=>buildPreferencesDigest(options),add:()=>addPreference(options),replace:()=>replacePreference(options),remove:()=>removePreference(options)};
-    if(!handlers[cmd]){console.error('未知命令: '+cmd);process.exitCode=1;}
+    if(!handlers[cmd]){console.error(t('preferences.unknownCommand',{cmd}));process.exitCode=1;}
     else{const result=handlers[cmd]();console.log(typeof result==='string'&&!process.argv.includes('--json')?result:JSON.stringify(result,null,2));}
   }
 }

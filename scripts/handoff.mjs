@@ -12,6 +12,7 @@ const PLUGIN_ROOT = path.resolve(__dirname, '..');
 import {loadGuardConfig,globalPath} from './runtime-config.mjs';
 import {buildPreferencesDigest} from './preferences.mjs';
 import {getAdvisorCacheStatus} from './model-advisor.mjs';
+import {resolveLang,t} from './i18n.mjs';
 
 export const STUDIO_REL_DIR = '.agents/noematic-studio';
 export const DEFAULT_HANDOFF_REL = '.agents/noematic-studio/handoff.md';
@@ -110,7 +111,7 @@ export function ensureGitExcludeEntries(projectRoot, entries) {
 
 export function ensureStudioLayout(projectRoot, settings = loadHandoffSettings(projectRoot)) {
   const root = path.resolve(projectRoot);
-  if (!fs.existsSync(root)) throw new Error(`项目目录不存在: ${root}`);
+  if (!fs.existsSync(root)) throw new Error(t('handoffProjectMissing', { root }));
   const studioDir = resolveProjectStudioDir(root).dir;
   const handoffPath = path.isAbsolute(settings.relativePath)
     ? settings.relativePath
@@ -289,6 +290,7 @@ function emitJson(obj) {
 function handleSessionStartHook() {
   const settings = loadHandoffSettings();
   const guardCfg = loadGuardConfig();
+  const lang = resolveLang({ language: guardCfg.advisor?.display?.language });
   let payload = {};
   try {
     const raw = readStdinText().trim();
@@ -374,7 +376,7 @@ function handleSessionStartHook() {
             .some((name) => name.toLowerCase() !== imagesDirName);
           if (hasProjectArtifact) {
             userMarkdownNotices.push(
-              `> **ℹ️ Noematic Studio L3 契约提示**：检测到 \`${sanitizeInline(path.basename(path.resolve(root)), 80)}\` 已接入 \`${studioInfo.rel}/\`，但尚无 \`contract.json\`。开展工程改造前，可运行 \`/noematic-studio-init\` 初始化项目机器契约（锁定角色模型、绿/黄道红线与禁写目录）。`,
+              t('handoffContractHint', { project: sanitizeInline(path.basename(path.resolve(root)), 80), studio: studioInfo.rel }, lang),
             );
           }
         }
@@ -392,7 +394,7 @@ function handleSessionStartHook() {
     if (syncHealth.needsSync) {
       const syncScript = path.join(PLUGIN_ROOT, 'scripts', 'sync-agents.mjs');
       userMarkdownNotices.push(
-        `> **🔄 Noematic Studio L1 跨端同步提醒**：检测到全局层存在待同步项（${syncHealth.pendingReasons.join('；')}）。如需同步，可运行 \`/noematic-studio-guard\` 或执行 \`node "${syncScript}" sync\`。`,
+        t('handoffSyncHint', { reasons: syncHealth.pendingReasons.join(lang === 'zh' ? '；' : '; '), script: syncScript }, lang),
       );
     }
   } catch {
@@ -444,38 +446,40 @@ function runCli(args) {
     return;
   }
   const [cmd, projectRoot, ...rest] = args;
+  const lang = resolveLang();
+  const usage = (command, options = '') => t('handoffUsage', { command, options }, lang);
   const settings = loadHandoffSettings(projectRoot);
   if (cmd === 'init') {
-    if (!projectRoot) throw new Error('用法: node scripts/handoff.mjs init "<项目目录>"');
+    if (!projectRoot) throw new Error(usage('init'));
     const layout = ensureStudioLayout(projectRoot, settings);
     process.stdout.write(`${JSON.stringify({ ok: true, ...layout }, null, 2)}\n`);
     return;
   }
   if (cmd === 'status') {
-    if (!projectRoot) throw new Error('用法: node scripts/handoff.mjs status "<项目目录>"');
+    if (!projectRoot) throw new Error(usage('status'));
     const info = inspectHandoff(projectRoot, settings);
     process.stdout.write(`${JSON.stringify(info, null, 2)}\n`);
     return;
   }
   if (cmd === 'write') {
-    if (!projectRoot) throw new Error('用法: node scripts/handoff.mjs write "<项目目录>" (--from-file "<md>" | --stdin)');
+    if (!projectRoot) throw new Error(usage('write', ' (--from-file "<md>" | --stdin)'));
     let content = '';
     const fileIdx = rest.indexOf('--from-file');
     if (fileIdx !== -1) {
       const src = rest[fileIdx + 1];
-      if (!src || !fs.existsSync(src)) throw new Error(`找不到交接包源文件: ${src}`);
+      if (!src || !fs.existsSync(src)) throw new Error(t('handoffSourceMissing', { source: String(src) }, lang));
       content = fs.readFileSync(src, 'utf8');
     } else if (rest.includes('--stdin')) {
       content = readStdinText();
     } else {
-      throw new Error('请传 --from-file "<md>" 或 --stdin');
+      throw new Error(t('handoffSourceRequired', {}, lang));
     }
-    if (!content.trim()) throw new Error('交接包内容不能为空');
+    if (!content.trim()) throw new Error(t('handoffEmpty', {}, lang));
     const res = writeHandoffSnapshot(projectRoot, content, settings);
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     return;
   }
-  throw new Error('用法: node scripts/handoff.mjs <init|status|write> "<项目目录>" [选项]');
+  throw new Error(usage('<init|status|write>', t('handoffOptions', {}, lang)));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {

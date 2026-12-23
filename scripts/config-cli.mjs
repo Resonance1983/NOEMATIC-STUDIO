@@ -5,6 +5,7 @@ import { inspectProjectContract, resolveProjectStudioDir, readJsonSafe, writeJso
 import { hasCodegraphIndex } from './codegraph-index.mjs';
 import { loadGuardConfig, globalPath, direct, root, home } from './runtime-config.mjs';
 import { resolveThresholds, resolveInboxDir } from './context-guard.mjs';
+import { resolveLang, t } from './i18n.mjs';
 
 const PLUGIN_ROOT = root;
 const CONFIG_PATH = path.join(globalPath(), 'guard-config.json');
@@ -258,10 +259,16 @@ export async function runConfigCli(args) {
       }
       setOverride('advisor', 'budgetMode', mode);
       dirty = true;
+    } else if (a === '--set-language') {
+      const language = String(args[++i] || '').trim().toLowerCase();
+      if (!['auto', 'en', 'zh'].includes(language)) throw new Error(t('config.invalidLanguage', { language }));
+      const nextDisplay = { ...(cfg.advisor?.display || {}), language };
+      setOverride('advisor', 'display', nextDisplay);
+      dirty = true;
     } else if (a === '--set-currency') {
       const cur = String(args[++i] || '').trim().toUpperCase();
-      if (!['CNY', 'USD'].includes(cur)) throw new Error(`未知币种 ${cur}，可选 CNY | USD`);
-      const nextDisplay = { ...(cfg.advisor?.display || {}), currency: cur };
+      if (!['AUTO', 'CNY', 'USD'].includes(cur)) throw new Error(t('config.invalidCurrency', { currency: cur }));
+      const nextDisplay = { ...(cfg.advisor?.display || {}), currency: cur === 'AUTO' ? 'auto' : cur };
       setOverride('advisor', 'display', nextDisplay);
       dirty = true;
     } else if (a === '--set-fx-rate') {
@@ -398,18 +405,19 @@ export async function runConfigCli(args) {
   }
 
   if (action === 'help') {
+    const lang = resolveLang();
     process.stdout.write(
       [
-        '用法: node scripts/config-cli.mjs [选项]（兼容旧入口 context-guard.mjs）',
+        t('config.helpUsage', {}, lang),
         '  --status | --doctor ["<dir>"] | --list-providers | --list-relays | --init-inbox "<dir>"',
         '  --help | -h',
         '  --sync-hooks [--hooks-file "<path>"]',
         '  --set-preset A|B|C | --set-custom <softK> <hardK>',
         '  --set-ponytail-mode compact|full | --set-inbox <dir> | --set-image-threshold <tokens>',
-        '  --set-budget saver|balanced|quality | --set-currency CNY|USD | --set-fx-rate <数字|auto>',
-        '  --set-ttl <authority|fx|quota>=<如 12h / 30m / 1d>',
+        t('config.helpDisplay', {}, lang),
+        t('config.helpTtl', {}, lang),
         '  --upsert-provider-file "<json>" | --upsert-provider \'<json>\' | --toggle-provider <id> on|off | --remove-provider <id>',
-        '  （兼容旧别名: --set-channel / --upsert-relay(-file) / --toggle-relay / --remove-relay）',
+        t('config.helpAliases', {}, lang),
         '  --toggle-context|image|cleanup|handoff|accelerate|codegraph-auto|ponytail-auto|contract-guard|lane-guard|shell-guard|contract-inject on|off',
       ].join('\n') + '\n',
     );

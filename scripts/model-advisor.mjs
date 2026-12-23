@@ -11,6 +11,7 @@ import {
   loadFxRate,
 } from './authority.mjs';
 import {probeLocalQuotas} from './quotas.mjs';
+import {resolveLang,resolveDefaultCurrency,t} from './i18n.mjs';
 
 const weights={
   manager:{arch:.45,chat:.35,agent:.2},
@@ -338,15 +339,17 @@ const resolveFxTtlHours=(overrideHours,cfg)=>{
   return DEFAULT_FX_TTL_HOURS;
 };
 
-export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlHours,authorityTtlDays,fxTtlHours,quotaTtlMinutes,budgetMode,currency,fxRate,providers,channels,relays,nowMs=Date.now()}={}) {
+export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlHours,authorityTtlDays,fxTtlHours,quotaTtlMinutes,budgetMode,currency,lang,fxRate,providers,channels,relays,nowMs=Date.now()}={}) {
   const cfg=loadGuardConfig({globalDir}).advisor||{};
+  const activeLang=resolveLang({language:lang,globalDir});
+  const msg=(key,vars)=>t('advisor.'+key,vars,activeLang);
   const effAuthHours=resolveAuthorityTtlHours(authorityTtlHours,authorityTtlDays,cfg);
   const effFxHours=resolveFxTtlHours(fxTtlHours,cfg);
   const effQuotaMins=Number.isFinite(Number(quotaTtlMinutes))&&Number(quotaTtlMinutes)>0
     ?Number(quotaTtlMinutes)
     :(Number.isFinite(Number(cfg.quotaTtlMinutes))&&Number(cfg.quotaTtlMinutes)>0?Number(cfg.quotaTtlMinutes):30);
   const resolvedBudget=resolveBudgetMode(budgetMode??cfg.budgetMode);
-  const resolvedCurrency=resolveCurrency(currency??cfg.display?.currency);
+  const resolvedCurrency=resolveDefaultCurrency({currency:currency??cfg.display?.currency,lang:activeLang,globalDir});
   const lockedFx=fxRate!==undefined?fxRate:(cfg.display?.fxRate??null);
   const resolvedProviders=resolveProviders({
     baseProviders:cfg.providers,
@@ -368,15 +371,15 @@ export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlHours,
   const activeProviders=resolvedProviders.filter(p=>p.enabled);
   const hasSubscription=activeProviders.some(p=>p.kind==='subscription');
   const summary=resolvedProviders.filter(p=>p.enabled||['antigravity','codex','claude','deepseek'].includes(p.id.toLowerCase())).map(p=>{
-    if(!p.enabled)return `${p.id}: 已禁用`;
-    if(p.kind==='relay')return `中转:${p.name}(${p.allowModels.length?p.allowModels.length+'规则':'全模型'})`;
-    if(p.kind==='payg')return `${p.name}: 按量计费`;
+    if(!p.enabled)return msg('disabled',{id:p.id});
+    if(p.kind==='relay')return msg('relaySummary',{name:p.name,rules:p.allowModels.length?msg('ruleCount',{count:p.allowModels.length}):msg('allModels')});
+    if(p.kind==='payg')return msg('paygSummary',{name:p.name});
     const q=cache?.quotas?.hosts?.[p.quotaHost||p.id.toLowerCase()];
-    return `${p.name}: `+(q?[q.left5h,q.leftWeek].filter(Number.isFinite).join('/')+'%':'未探测');
-  }).join('，');
+    return `${p.name}: `+(q?[q.left5h,q.leftWeek].filter(Number.isFinite).join('/')+'%':msg('unavailable'));
+  }).join(msg('separator'));
   return {
     budgetMode:resolvedBudget,
-    display:{currency:resolvedCurrency,fxRate:fx.rate,fxSource:fx.source},
+    display:{language:activeLang,currency:resolvedCurrency,fxRate:fx.rate,fxSource:fx.source},
     ttl:{authorityHours:effAuthHours,fxHours:effFxHours,quotaMinutes:effQuotaMins},
     providers:resolvedProviders,
     authority:{source,seedAgeDays:age(nowMs,seedData.updatedAt,86400000),updatedAt,ageHours,ageDays,ttlHours:effAuthHours,stale:!Number.isFinite(ageHours)||ageHours>=effAuthHours},
@@ -409,6 +412,7 @@ export async function recommendPlan({
   lowQuotaWarnPercent,
   budgetMode,
   currency,
+  lang,
   fxRate,
   providers,
   channels,
@@ -430,7 +434,7 @@ export async function recommendPlan({
     authorityFeedUrl:'',
     fxFeedUrl:DEFAULT_FX_FEED_URL,
     budgetMode:'balanced',
-    display:{currency:'CNY',fxRate:null},
+    display:{language:'auto',currency:'auto',fxRate:null},
     ...loadGuardConfig({globalDir}).advisor,
   };
   const effAuthHours=resolveAuthorityTtlHours(authorityTtlHours,authorityTtlDays,cfg);
@@ -438,7 +442,9 @@ export async function recommendPlan({
   const effQuotaMins=Number.isFinite(Number(quotaTtlMinutes))&&Number(quotaTtlMinutes)>0?Number(quotaTtlMinutes):cfg.quotaTtlMinutes;
   lowQuotaWarnPercent??=cfg.lowQuotaWarnPercent;
   const activeBudget=resolveBudgetMode(budgetMode??cfg.budgetMode);
-  const activeCurrency=resolveCurrency(currency??cfg.display?.currency);
+  const activeLang=resolveLang({language:lang,globalDir});
+  const msg=(key,vars)=>t('advisor.'+key,vars,activeLang);
+  const activeCurrency=resolveDefaultCurrency({currency:currency??cfg.display?.currency,lang:activeLang,globalDir});
   const lockedFx=fxRate!==undefined?fxRate:(cfg.display?.fxRate??null);
   const resolvedProviders=resolveProviders({
     baseProviders:cfg.providers,
@@ -463,6 +469,7 @@ export async function recommendPlan({
     quotaTtlMinutes:effQuotaMins,
     budgetMode:activeBudget,
     currency:activeCurrency,
+    lang:activeLang,
     fxRate:lockedFx,
     providers:resolvedProviders,
     nowMs,
@@ -495,29 +502,29 @@ export async function recommendPlan({
   const hasSubscription=activeSubHosts.size>0;
   let quotas=readJsonSafe(cacheFile(globalDir),{})?.quotas;
   const warnings=[];
-  if(unknownRoles.length)warnings.push('忽略未知角色: '+unknownRoles.join(', '));
+  if(unknownRoles.length)warnings.push(msg('unknownRoles',{roles:unknownRoles.join(', ')}));
   if(!hasSubscription){
     quotas={fetchedAt:new Date(nowMs).toISOString(),hosts:{},available:false,skipped:true,warnings:[]};
   }else if(!quotas||status.quotas.stale||forceRefresh||forceRefreshQuotas){
-    try{quotas=await probeQuotasImpl({timeoutMs:cfg.quotaTimeoutMs});quotas={...quotas,fetchedAt:new Date(nowMs).toISOString()};}
-    catch{quotas={fetchedAt:new Date(nowMs).toISOString(),hosts:{},available:false,warnings:['配额探测失败']};}
-    try{writeJsonAtomic(cacheFile(globalDir),{...readJsonSafe(cacheFile(globalDir),{}),schemaVersion:2,quotas});}catch{warnings.push('配额缓存写入失败');}
+    try{quotas=await probeQuotasImpl({timeoutMs:cfg.quotaTimeoutMs,lang:activeLang,globalDir});quotas={...quotas,fetchedAt:new Date(nowMs).toISOString()};}
+    catch{quotas={fetchedAt:new Date(nowMs).toISOString(),hosts:{},available:false,warnings:[msg('quotaFailed')]};}
+    try{writeJsonAtomic(cacheFile(globalDir),{...readJsonSafe(cacheFile(globalDir),{}),schemaVersion:2,quotas});}catch{warnings.push(msg('quotaCacheFailed'));}
   }
   if(Array.isArray(quotas?.warnings)){
     for(const w of quotas.warnings){
-      const m=String(w||'').match(/^([a-z0-9_-]+)\s+配额未探测$/i);
+      const m=String(w||'').match(/^([a-z0-9_-]+)\s+(?:配额未探测|quota unavailable)$/i);
       if(m&&!activeSubHosts.has(m[1].toLowerCase()))continue;
-      warnings.push(w);
+      warnings.push(m?t('quota.unavailable',{host:m[1]},activeLang):w===t('advisor.quotaFailed',{},'zh')||w===t('advisor.quotaFailed',{},'en')?msg('quotaFailed'):w);
     }
   }
-  if(authorityMeta.fallbackReason)warnings.push(authorityMeta.fallbackReason);
+  if(authorityMeta.fallbackReason){authorityMeta.fallbackReason=msg('authorityFallback');warnings.push(authorityMeta.fallbackReason);}
   authorityMeta.updatedAt=data.fetchedAt||data.updatedAt;
   authorityMeta.seedAgeDays=age(nowMs,seed()?.updatedAt,86400000);
-  if(authorityMeta.source==='seed'&&authorityMeta.ageDays>90)warnings.push(`静态权威数据已陈旧 ${Math.floor(authorityMeta.ageDays)} 天，请更新 defaults/authority-models.json`);
-  if(fxMeta.fallbackReason&&(forceRefresh||forceRefreshFx))warnings.push(fxMeta.fallbackReason);
+  if(authorityMeta.source==='seed'&&authorityMeta.ageDays>90)warnings.push(msg('staleSeed',{days:Math.floor(authorityMeta.ageDays)}));
+  if(fxMeta.fallbackReason){fxMeta.fallbackReason=msg('fxFallback');if(forceRefresh||forceRefreshFx)warnings.push(fxMeta.fallbackReason);}
 
   let contract;
-  try{if(projectRoot)contract=loadProjectContract(projectRoot);}catch{warnings.push('项目契约无效');}
+  try{if(projectRoot)contract=loadProjectContract(projectRoot);}catch{warnings.push(msg('invalidContract'));}
   const recommendations={};
   const closeCandidates={};
   let executor;
@@ -528,7 +535,7 @@ export async function recommendPlan({
     const officialRelCost=blendedUsd(officialPricing,activeFxRate,outputWeight)/baselineBlendedUsd;
     const derivedTier=deriveCostTier(officialRelCost);
     const displayId=resolveProviderAlias(provider,m,data.models);
-    const channelLabel=provider.kind==='relay'?`中转:${provider.name}`:provider.name;
+    const channelLabel=provider.kind==='relay'?msg('relay',{name:provider.name}):provider.name;
     let penalty=0;
     let quotaAdj=0;
     let costAdj=0;
@@ -550,9 +557,9 @@ export async function recommendPlan({
       const subScale=activeBudget==='saver'?(midQuota?1.0:0.75):(midQuota?0.65:0.35);
       costAdj=calcCostAdj(officialRelCost,role,task,activeBudget,subScale);
       quotaLabel=quotaKnown
-        ?values.join('/')+'%'+(penalty?'（额度偏低）':midQuota?'（中水位节流）':'')
+        ?values.join('/')+'%'+(penalty?msg('lowQuota'):midQuota?msg('midQuota'):'')
         :(['antigravity','antigravity-claude'].includes(hostKey)&&quotas?.agyCliInstalled===false
-          ?'订阅（需 agy CLI · 按健康水位）':'订阅未探测（按能力+消耗档）');
+          ?msg('subscriptionNeedsAgy'):msg('subscriptionUnknown'));
     }else{
       const customPrice=resolveProviderPricingOverride(provider,m,data.models);
       let effectivePricing;
@@ -572,14 +579,14 @@ export async function recommendPlan({
       priceHint=formatPriceHint(effectivePricing,activeCurrency,activeFxRate);
       if(provider.kind==='relay'){
         quotaLabel=customPrice
-          ?`中转实价 · ${priceHint}`
-          :`中转按量 · ${multiplier===1?'1×':`${multiplier}×`} (${priceHint})`;
+          ?msg('relayActual',{price:priceHint})
+          :msg('relayPayg',{multiplier,price:priceHint});
       }else{
         quotaLabel=customPrice
-          ?`按量实价 · ${priceHint}`
+          ?msg('paygActual',{price:priceHint})
           :multiplier!==1
-            ?`按量计费 · ${multiplier}× (${priceHint})`
-            :`按量计费 · ${priceHint}`;
+            ?msg('paygMultiplier',{multiplier,price:priceHint})
+            :msg('payg',{price:priceHint});
       }
     }
 
@@ -612,8 +619,8 @@ export async function recommendPlan({
       costHint:priceHint||quotaLabel,
       locked:false,
       reason:provider.kind==='relay'
-        ?`中转(${provider.name})综合评分 ${score.toFixed(1)}`
-        :`能力与成本综合评分 ${score.toFixed(1)}`,
+        ?msg('relayReason',{name:provider.name,score:score.toFixed(1)})
+        :msg('reason',{score:score.toFixed(1)}),
     };
   };
 
@@ -646,24 +653,24 @@ export async function recommendPlan({
     if(lock){
       const mappedId=normalizeModelId(lock,data.models,activeProviders);
       const isSelfAudit=role==='auditor'&&(execIds.has(lock.toLowerCase())||(mappedId&&execIds.has(mappedId.toLowerCase())));
-      if(isSelfAudit){warnings.push('审计角色锁定与执行角色冲突，无法独立审计');chosen=null;}
+      if(isSelfAudit){warnings.push(msg('conflict'));chosen=null;}
       else{
         const known=mappedId?data.models.find(m=>m.id===mappedId):null;
         const hit=known?candidates.find(m=>m.id===known.id):null;
         const offHost=known?modelOfficialHost(known):String(spec.cli||'').toLowerCase();
         const disabledMatch=known&&!hit&&resolvedProviders.some(p=>!p.enabled&&(p.id.toLowerCase()===offHost||providerAllowsModel(p,known,data.models)));
         if(!hit&&known){
-          warnings.push(role+' 锁定模型 '+lock+(disabledMatch?' 所属供给已禁用':' 未配置可用供给')+'（仍按契约保留）');
+          warnings.push(msg(disabledMatch?'lockedDisabled':'lockedUnavailable',{role,model:lock}));
         }
         const lockBilling=hit?.billingMode||(disabledMatch?'disabled':'unconfigured');
-        let fallbackLabel='未配置供给（契约保留）';
-        if(disabledMatch)fallbackLabel='渠道已禁用（契约保留）';
+        let fallbackLabel=msg('fallbackUnavailable');
+        if(disabledMatch)fallbackLabel=msg('fallbackDisabled');
         else if(known){
           const q=quotas?.hosts?.[offHost];
           const values=[q?.left5h,q?.leftWeek].filter(Number.isFinite);
           if(values.length)fallbackLabel=values.join('/')+'%';
         }
-        const aliasNote=known&&lock.toLowerCase()!==known.id.toLowerCase()?`（映射 ${known.id}）`:'';
+        const aliasNote=known&&lock.toLowerCase()!==known.id.toLowerCase()?msg('mapped',{model:known.id}):'';
         chosen={
           ...(hit||known||{id:lock,host:spec.cli||'contract'}),
           id:lock,
@@ -675,7 +682,7 @@ export async function recommendPlan({
           billingMode:lockBilling,
           role,
           locked:true,
-          reason:'项目契约锁定'+aliasNote,
+          reason:msg('locked')+aliasNote,
         };
       }
     }else chosen=candidates[0]||null;
@@ -704,12 +711,12 @@ export async function recommendPlan({
         }
       }
     }
-    if(chosen?.penalty)warnings.push(role+' '+chosen.id+' 额度偏低');
+    if(chosen?.penalty)warnings.push(msg('warningLowQuota',{role,model:chosen.id}));
   }
   return {
     task,
     budgetMode:activeBudget,
-    display:{currency:activeCurrency,fxRate:activeFxRate,fxSource:fxMeta.source},
+    display:{language:activeLang,currency:activeCurrency,fxRate:activeFxRate,fxSource:fxMeta.source},
     ttl:{authorityHours:effAuthHours,fxHours:effFxHours,quotaMinutes:effQuotaMins},
     providers:resolvedProviders,
     authorityMeta,
@@ -721,30 +728,40 @@ export async function recommendPlan({
   };
 }
 
-export function formatPlanMarkdown(result) {
+export function formatPlanMarkdown(result,{lang}={}) {
+  const activeLang=resolveLang({language:lang??result?.display?.language});
+  const msg=(key,vars)=>t('advisor.'+key,vars,activeLang);
   const authority=result.authorityMeta||{};
   const quota=result.quotaMeta||{};
   const pools=[...new Set((result.providers||[]).filter(p=>p.enabled&&p.kind==='subscription').map(p=>p.quotaHost||p.id))].map(host=>{
     const q=quota.hosts?.[host];
     const values=[q?.left5h,q?.leftWeek].filter(Number.isFinite);
-    return `${host} ${values.length?values.join('/')+'%':(['antigravity','antigravity-claude'].includes(host)&&quota.agyCliInstalled===false?'需 agy CLI':'未探测')}`;
+    return `${host} ${values.length?values.join('/')+'%':(['antigravity','antigravity-claude'].includes(host)&&quota.agyCliInstalled===false?msg('needsAgyShort'):msg('unavailable'))}`;
   });
   const lines=[
-    `> 数据状态：权威分 ${authority.source||'未知'} ${authority.updatedAt?.slice(0,10)||'未知日期'}（${Number.isFinite(authority.ageDays)?Math.floor(authority.ageDays)+' 天':'未知时效'}） · USD/CNY ${result.display?.fxRate??'未知'}（${result.display?.fxSource||'未知'}） · 订阅 ${pools.join('，')||'无'} · 预算 ${result.budgetMode}`,
+    msg('statusBanner',{
+      source:authority.source||msg('unknown'),
+      date:authority.updatedAt?.slice(0,10)||msg('unknownDate'),
+      age:Number.isFinite(authority.ageDays)?msg('days',{days:Math.floor(authority.ageDays)}):msg('unknownAge'),
+      fxRate:result.display?.fxRate??msg('unknown'),
+      fxSource:result.display?.fxSource||msg('unknown'),
+      pools:pools.join(msg('separator'))||msg('none'),
+      budget:result.budgetMode,
+    }),
     '',
-    '| 角色 | 推荐模型 | 供给路由 | 实时计费/额度状态 | 推荐理由 |',
+    msg('tableHeader'),
     '| --- | --- | --- | --- | --- |',
     ...Object.entries(result.recommendations).map(([role,r])=>{
-      const modelText=r?(r.displayId&&r.displayId!==r.canonicalId&&!r.locked?`${r.displayId} (${r.canonicalId})`:r.displayId||r.id):'无可用模型';
+      const modelText=r?(r.displayId&&r.displayId!==r.canonicalId&&!r.locked?`${r.displayId} (${r.canonicalId})`:r.displayId||r.id):msg('noModel');
       const routeText=r?[r.channelLabel||r.host,r.costTier].filter(Boolean).join('/'):'—';
-      return '| '+[role,modelText,routeText,r?.quotaLabel||'—',r?.reason||'需解决契约冲突'].join(' | ')+' |';
+      return '| '+[role,modelText,routeText,r?.quotaLabel||'—',r?.reason||msg('resolveConflict')].join(' | ')+' |';
     }),
   ];
   const closeMap=result.closeCandidates||{};
   for(const [role,list] of Object.entries(closeMap)){
     if(!Array.isArray(list)||list.length<3)continue;
-    lines.push('','',`#### \`${role}\` 候选实测算分表（与第一名相差 ≤ 1.0 分，共 ${list.length} 个）`);
-    lines.push('| 排名 | 模型 | 供给路由 | 能力分 | 成本折算 | 额度/跨家族 | 最终分 | 差值 | 实时计费/余量 |');
+    lines.push('','',msg('closeTitle',{role,count:list.length}));
+    lines.push(msg('closeHeader'));
     lines.push('| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |');
     for(const c of list){
       const modelText=c.displayId&&c.displayId!==c.canonicalId?`${c.displayId} (${c.canonicalId})`:c.displayId||c.id;
@@ -752,7 +769,7 @@ export function formatPlanMarkdown(result) {
       const costText=c.costAdj===0?'0':(c.costAdj>0?'+':'')+c.costAdj.toFixed(2);
       const extraParts=[];
       if(c.quotaAdj)extraParts.push((c.quotaAdj>0?'+':'')+c.quotaAdj.toFixed(2));
-      if(c.crossFamilyBonus)extraParts.push(`+${c.crossFamilyBonus}(跨家族)`);
+      if(c.crossFamilyBonus)extraParts.push(`+${c.crossFamilyBonus}(${msg('crossFamily')})`);
       const extraText=extraParts.length?extraParts.join(' / '):'0';
       const deltaText=c.rank===1?'0.00':c.delta.toFixed(2);
       lines.push('| '+[c.rank,`\`${modelText}\``,routeText,c.roleScore.toFixed(2),costText,extraText,`**${c.score.toFixed(2)}**`,deltaText,c.costHint||'—'].join(' | ')+' |');
@@ -766,19 +783,21 @@ const parseRolesArg=raw=>raw?String(raw).split(/[,\s]+/).map(s=>s.trim().toLower
 if(direct(import.meta.url)){
   const has=x=>process.argv.includes(x);
   const sub=process.argv[2];
+  const cliLang=resolveLang({language:arg('--lang')});
   if(!sub||sub==='--help'||sub==='-h'){
-    console.log('用法: node scripts/model-advisor.mjs <recommend|status> [--task light|standard|heavy] [--budget saver|balanced|quality] [--roles manager,executor,...] [--currency CNY|USD] [--project "<dir>"] [--frontend] [--tester] [--refresh] [--refresh-authority] [--refresh-quotas] [--refresh-fx] [--json]');
+    console.log(t('advisor.help',{},cliLang));
   }else if(sub!=='status'&&sub!=='recommend'){
-    console.error('未知子命令: '+sub+'（支持 recommend | status）');
+    console.error(t('advisor.unknownSubcommand',{sub},cliLang));
     process.exitCode=1;
   }else{
     const parsedRoles=parseRolesArg(arg('--roles'));
     const result=sub==='status'
-      ?getAdvisorCacheStatus({currency:arg('--currency')})
+      ?getAdvisorCacheStatus({currency:arg('--currency'),lang:arg('--lang')})
       :await recommendPlan({
         task:arg('--task'),
         budgetMode:arg('--budget'),
         currency:arg('--currency'),
+        lang:arg('--lang'),
         ...(parsedRoles?{roles:parsedRoles}:{}),
         projectRoot:arg('--project'),
         includeFrontend:has('--frontend'),
@@ -788,6 +807,6 @@ if(direct(import.meta.url)){
         forceRefreshQuotas:has('--refresh-quotas'),
         forceRefreshFx:has('--refresh-fx'),
       });
-    console.log(has('--json')||sub==='status'?JSON.stringify(result,null,2):formatPlanMarkdown(result));
+    console.log(has('--json')||sub==='status'?JSON.stringify(result,null,2):formatPlanMarkdown(result,{lang:arg('--lang')}));
   }
 }

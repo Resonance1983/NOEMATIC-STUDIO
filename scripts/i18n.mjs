@@ -1,0 +1,151 @@
+import { loadGuardConfig } from './runtime-config.mjs';
+
+export function normalizeLang(raw) {
+  if (typeof raw !== 'string') return null;
+  const match = raw.trim().toLowerCase().match(/^(zh|en)(?:[-_][a-z0-9]+)*$/);
+  return match?.[1] ?? null;
+}
+
+export function detectSystemLang(env = process.env) {
+  const locale = env?.LC_ALL || env?.LC_MESSAGES || env?.LANG;
+  const active = locale && !/^(C|POSIX)$/i.test(locale) ? locale : Intl.DateTimeFormat().resolvedOptions().locale;
+  return /^zh/i.test(active) ? 'zh' : 'en';
+}
+
+export function resolveLang({ language, globalDir, env = process.env } = {}) {
+  return normalizeLang(language) ?? normalizeLang(env?.NOEMATIC_LANG)
+    ?? normalizeLang(loadGuardConfig(globalDir ? { globalDir } : {}).advisor?.display?.language)
+    ?? detectSystemLang(env);
+}
+
+function normalizeCurrency(value) {
+  const upper = typeof value === 'string' ? value.toUpperCase() : '';
+  return ['CNY', 'USD'].includes(upper) ? upper : null;
+}
+
+export function resolveDefaultCurrency({ currency, lang, globalDir, env = process.env } = {}) {
+  const explicit = normalizeCurrency(currency);
+  if (explicit) return explicit;
+  if (currency == null || currency === '') {
+    const configured = normalizeCurrency(loadGuardConfig(globalDir ? { globalDir } : {}).advisor?.display?.currency);
+    if (configured) return configured;
+  }
+  return resolveLang({ language: lang, globalDir, env }) === 'zh' ? 'CNY' : 'USD';
+}
+
+const messages = {
+  'config.invalidLanguage': ['Unknown language {language}; choose auto | en | zh', '未知语言 {language}，可选 auto | en | zh'],
+  'config.invalidCurrency': ['Unknown currency {currency}; choose auto | CNY | USD', '未知币种 {currency}，可选 auto | CNY | USD'],
+  'config.helpUsage': ['Usage: node scripts/config-cli.mjs [options] (legacy entry: context-guard.mjs)', '用法: node scripts/config-cli.mjs [选项]（兼容旧入口 context-guard.mjs）'],
+  'config.helpDisplay': ['  --set-budget saver|balanced|quality | --set-language auto|en|zh | --set-currency auto|CNY|USD | --set-fx-rate <num|auto>', '  --set-budget saver|balanced|quality | --set-language auto|en|zh | --set-currency auto|CNY|USD | --set-fx-rate <数字|auto>'],
+  'config.helpTtl': ['  --set-ttl <authority|fx|quota>=<e.g. 12h / 30m / 1d>', '  --set-ttl <authority|fx|quota>=<如 12h / 30m / 1d>'],
+  'config.helpAliases': ['  (legacy aliases: --set-channel / --upsert-relay(-file) / --toggle-relay / --remove-relay)', '  （兼容旧别名: --set-channel / --upsert-relay(-file) / --toggle-relay / --remove-relay）'],
+  'quota.reset': ['resets {hhmm}', '{hhmm} 重置'],
+  'quota.unavailable': ['{host} quota unavailable', '{host} 配额未探测'],
+  'preferences.categoryComment': ['Max 5 items per category', '每类上限 5 条'],
+  'preferences.categoryLimit': ['Category count out of bounds', '分类数量超限'],
+  'preferences.itemLimit': ['{name} exceeds item limit', '{name} 条目超限'],
+  'preferences.help': [
+    'Usage: node scripts/preferences.mjs <init|list|validate|digest|add|replace|remove> [--category "<name>"] [--index <1-5>] [--text "<item>"] [--file "<path>"] [--json]',
+    '用法: node scripts/preferences.mjs <init|list|validate|digest|add|replace|remove> [--category "<分类>"] [--index <1-5>] [--text "<内容>"] [--file "<路径>"] [--json]',
+  ],
+  'preferences.unknownCommand': ['Unknown command: {cmd}', '未知命令: {cmd}'],
+  'advisor.disabled': ['{id}: disabled', '{id}: 已禁用'],
+  'advisor.relaySummary': ['Gateway:{name}({rules})', '中转:{name}({rules})'],
+  'advisor.ruleCount': ['{count} rules', '{count}规则'],
+  'advisor.allModels': ['all models', '全模型'],
+  'advisor.paygSummary': ['{name}: PAYG', '{name}: 按量计费'],
+  'advisor.unavailable': ['unavailable', '未探测'],
+  'advisor.separator': [', ', '，'],
+  'advisor.unknownRoles': ['Ignored unknown roles: {roles}', '忽略未知角色: {roles}'],
+  'advisor.quotaFailed': ['Quota probe failed', '配额探测失败'],
+  'advisor.quotaCacheFailed': ['Failed to write quota cache', '配额缓存写入失败'],
+  'advisor.authorityFallback': ['Authority feed unavailable; using local snapshot', '权威数据源不可用，使用本地快照'],
+  'advisor.staleSeed': ['Static authority snapshot is {days} days old; please update defaults/authority-models.json', '静态权威数据已陈旧 {days} 天，请更新 defaults/authority-models.json'],
+  'advisor.fxFallback': ['FX feed unavailable; using cached/default rate', '汇率源不可用，沿用本地汇率'],
+  'advisor.invalidContract': ['Project contract is invalid', '项目契约无效'],
+  'advisor.relay': ['Gateway:{name}', '中转:{name}'],
+  'advisor.lowQuota': [' (low quota)', '（额度偏低）'],
+  'advisor.midQuota': [' (mid-quota throttle)', '（中水位节流）'],
+  'advisor.subscriptionNeedsAgy': ['Subscription (needs agy CLI · assumed healthy)', '订阅（需 agy CLI · 按健康水位）'],
+  'advisor.subscriptionUnknown': ['Subscription unprobed (by capability + tier)', '订阅未探测（按能力+消耗档）'],
+  'advisor.relayActual': ['Gateway custom · {price}', '中转实价 · {price}'],
+  'advisor.relayPayg': ['Gateway PAYG · {multiplier}× ({price})', '中转按量 · {multiplier}× ({price})'],
+  'advisor.paygActual': ['PAYG custom · {price}', '按量实价 · {price}'],
+  'advisor.paygMultiplier': ['PAYG · {multiplier}× ({price})', '按量计费 · {multiplier}× ({price})'],
+  'advisor.payg': ['PAYG · {price}', '按量计费 · {price}'],
+  'advisor.relayReason': ['Gateway ({name}) composite score {score}', '中转({name})综合评分 {score}'],
+  'advisor.reason': ['Capability & cost composite score {score}', '能力与成本综合评分 {score}'],
+  'advisor.conflict': ['Auditor lock conflicts with executor; independent audit blocked', '审计角色锁定与执行角色冲突，无法独立审计'],
+  'advisor.lockedDisabled': ['{role} locked model {model} provider is disabled (kept per contract)', '{role} 锁定模型 {model} 所属供给已禁用（仍按契约保留）'],
+  'advisor.lockedUnavailable': ['{role} locked model {model} has no configured provider (kept per contract)', '{role} 锁定模型 {model} 未配置可用供给（仍按契约保留）'],
+  'advisor.fallbackUnavailable': ['No provider configured (kept per contract)', '未配置供给（契约保留）'],
+  'advisor.fallbackDisabled': ['Provider disabled (kept per contract)', '渠道已禁用（契约保留）'],
+  'advisor.mapped': [' (mapped {model})', '（映射 {model}）'],
+  'advisor.locked': ['Locked by project contract', '项目契约锁定'],
+  'advisor.warningLowQuota': ['{role} {model} quota is low', '{role} {model} 额度偏低'],
+  'advisor.needsAgyShort': ['Needs agy CLI', '需 agy CLI'],
+  'advisor.unknown': ['unknown', '未知'],
+  'advisor.unknownDate': ['unknown date', '未知日期'],
+  'advisor.unknownAge': ['unknown age', '未知时效'],
+  'advisor.days': ['{days}d', '{days} 天'],
+  'advisor.none': ['none', '无'],
+  'advisor.noModel': ['No available model', '无可用模型'],
+  'advisor.resolveConflict': ['Resolve contract conflict', '需解决契约冲突'],
+  'advisor.statusBanner': [
+    '> Data Status: authority {source} {date} ({age}) · USD/CNY {fxRate} ({fxSource}) · subscriptions {pools} · budget {budget}',
+    '> 数据状态：权威分 {source} {date}（{age}） · USD/CNY {fxRate}（{fxSource}） · 订阅 {pools} · 预算 {budget}',
+  ],
+  'advisor.tableHeader': [
+    '| Role | Recommended Model | Provider Route | Live Billing / Quota | Rationale |',
+    '| 角色 | 推荐模型 | 供给路由 | 实时计费/额度状态 | 推荐理由 |',
+  ],
+  'advisor.closeTitle': [
+    '#### `{role}` Close Candidates (within ≤ 1.0 pt of #1, {count} models)',
+    '#### `{role}` 候选实测算分表（与第一名相差 ≤ 1.0 分，共 {count} 个）',
+  ],
+  'advisor.closeHeader': [
+    '| Rank | Model | Provider Route | Capability | Cost Adj | Quota/Cross | Final | Delta | Live Billing / Quota |',
+    '| 排名 | 模型 | 供给路由 | 能力分 | 成本折算 | 额度/跨家族 | 最终分 | 差值 | 实时计费/余量 |',
+  ],
+  'advisor.crossFamily': ['cross-family', '跨家族'],
+  'advisor.help': [
+    'Usage: node scripts/model-advisor.mjs <recommend|status> [--task light|standard|heavy] [--budget saver|balanced|quality] [--roles manager,executor,...] [--currency auto|CNY|USD] [--lang auto|en|zh] [--project "<dir>"] [--frontend] [--tester] [--refresh] [--refresh-authority] [--refresh-quotas] [--refresh-fx] [--json]',
+    '用法: node scripts/model-advisor.mjs <recommend|status> [--task light|standard|heavy] [--budget saver|balanced|quality] [--roles manager,executor,...] [--currency auto|CNY|USD] [--lang auto|en|zh] [--project "<dir>"] [--frontend] [--tester] [--refresh] [--refresh-authority] [--refresh-quotas] [--refresh-fx] [--json]',
+  ],
+  'advisor.unknownSubcommand': ['Unknown subcommand: {sub} (supported: recommend | status)', '未知子命令: {sub}（支持 recommend | status）'],
+  'sync.preferencesMissing': ['~/.agents/global/PREFERENCES.md is not initialized', '未初始化 ~/.agents/global/PREFERENCES.md'],
+  'sync.pitfallsMissing': ['~/.agents/global/GLOBAL_PITFALLS.md is not initialized', '未初始化 ~/.agents/global/GLOBAL_PITFALLS.md'],
+  'sync.runtimeOutdated': ['~/.agents/global/ scripts are older than the plugin', '~/.agents/global/ 脚本版本落后于插件'],
+  'sync.shimMissing': ['~/.local/bin/cli-brain shortcut is missing', '~/.local/bin/cli-brain 快捷入口缺失'],
+  'sync.claudePending': ['Claude Code global rules or PreToolUse Hook are pending synchronization', '检测到本机 Claude Code 尚未同步全局铁律或 PreToolUse Hook'],
+  'sync.codexPending': ['Codex CLI global rules are pending synchronization', '检测到本机 Codex CLI 尚未同步全局铁律'],
+  ctxHardExtraImage: ['; this conversation contains historical pasted images (`/compact` cannot fully remove them). Prefer `/noematic-studio handoff` then start a new text-only conversation with `/noematic-studio resume`', '；且本对话残留历史粘贴图片（`/compact` 无法完全卸图），更推荐先执行 `/noematic-studio 交接` 再新开纯文本对话用 `/noematic-studio 恢复`'],
+  ctxHardExtra: ['; when moving between stages or batches, consider `/noematic-studio handoff` then start a new text-only conversation with `/noematic-studio resume`', '；若刚好跨阶段/跨批次，也可执行 `/noematic-studio 交接` 后新开纯文本对话用 `/noematic-studio 恢复`'],
+  ctxHard: ['> **⚠️ Noematic Studio context budget warning**: live context is approximately **{live} tokens** ({mult}× the 45k baseline, above preset {preset} hard threshold {hard}). Run `/compact` now{extra}.', '> **⚠️ Noematic Studio 上下文强提醒**：当前实时上下文约 **{live} tokens**（约空载基线 45k 的 {mult}×，已超过档位 {preset} 强阈值 {hard}）。建议立刻执行 `/compact`{extra}。'],
+  ctxSoftExtra: [' (historical pasted images detected; consider `/noematic-studio handoff` and a new text-only conversation at the next stage)', '（检测到本对话含历史粘贴图片，跨阶段时建议直接 `/noematic-studio 交接` 并新开纯文本对话以彻底清零图片残留）'],
+  ctxSoft: ['> **💡 Noematic Studio context budget reminder**: live context is approximately **{live} tokens** ({mult}× baseline, at preset {preset} soft threshold {soft}). Consider `/compact` at an appropriate point{extra}.', '> **💡 Noematic Studio 上下文提醒**：当前实时上下文约 **{live} tokens**（约基线 {mult}×，已达档位 {preset} 软阈值 {soft}）。可在合适节点执行 `/compact`{extra}。'],
+  ctxImageHandoff: ['; when transitioning batches or removing historical images, run `/noematic-studio handoff` at wrap-up then start a new text-only conversation', '；若计划跨批次或彻底洗掉图片，可在收尾时执行 `/noematic-studio 交接` 后新开纯文本对话'],
+  ctxImageCleanup: [' (automatic cleanup enabled; images are deleted after subagent reads)', '（已开启读后自动清理，子代理读取完成后会自动删除原图）'],
+  ctxImageNotice: ['> **🖼️ Noematic Studio image inbox reminder**: an image was pasted into chat. Next time, put screenshots in `{inbox}/` and have a `research` subagent read them{cleanup}. Initialize using `/noematic-studio-init` if needed. Run `/compact` after this turn{handoff}.', '> **🖼️ Noematic Studio 图片收件箱提醒**：检测到本轮在聊天框直接粘贴了图片。下次可将截图放入项目收件箱 `{inbox}/` 交 `research` 子代理读取{cleanup}；未初始化时可先运行 `/noematic-studio-init`。本轮结束后可执行 `/compact`{handoff}。'],
+  ctxDenyCleanup: [' The inbox has automatic cleanup enabled; the hook deletes images after subagent reads.', '该收件箱已开启读取后自动清理，子代理读取完成后 Hook 会自动删除原图。'],
+  ctxDenyLive: [' (current context {live} tokens)', '（当前上下文 {live} tokens）'],
+  ctxDenyDefault: [' (direct image reads in the main session are blocked by default)', '（主会话默认禁止直读图片）'],
+  ctxDeny: ['Noematic Studio image guard blocked a direct image read in the main session{context}. Use a one-off lightweight research Subagent to read the image with read_file and return text only. Next time, put screenshots in the project inbox {inbox}/.{cleanup} To adjust the guard, use /noematic-studio-guard.', 'Noematic Studio 图片守卫已拦截主会话直读图片{context}。请改为派一个一次性轻量 research Subagent 调用 read_file 看图并只回传纯文字结论。下次可将截图放入项目收件箱 {inbox}/。{cleanup} 如需调整守卫，请使用 /noematic-studio-guard。'],
+  ctxPresetA: ['A (Saver)', 'A (省钱档)'], ctxPresetB: ['B (Balanced)', 'B (均衡档（默认推荐）)'], ctxPresetC: ['C (Relaxed)', 'C (宽松档)'], ctxPresetCustom: ['custom', 'custom (自定义)'],
+  handoffProjectMissing: ['Project directory does not exist: {root}', '项目目录不存在: {root}'],
+  handoffContractHint: ['> **ℹ️ Noematic Studio L3 contract reminder**: `{project}` has `{studio}/` but no `contract.json`. Before engineering changes, run `/noematic-studio-init` to initialize the project contract with locked role models, green/yellow-lane rules, and forbidden write paths.', '> **ℹ️ Noematic Studio L3 契约提示**：检测到 `{project}` 已接入 `{studio}/`，但尚无 `contract.json`。开展工程改造前，可运行 `/noematic-studio-init` 初始化项目机器契约（锁定角色模型、绿/黄道红线与禁写目录）。'],
+  handoffSyncHint: ['> **🔄 Noematic Studio L1 cross-agent sync reminder**: global synchronization is pending ({reasons}). Run `/noematic-studio-guard` or `node "{script}" sync` to synchronize.', '> **🔄 Noematic Studio L1 跨端同步提醒**：检测到全局层存在待同步项（{reasons}）。如需同步，可运行 `/noematic-studio-guard` 或执行 `node "{script}" sync`。'],
+  handoffUsage: ['Usage: node scripts/handoff.mjs {command} "<project directory>"{options}', '用法: node scripts/handoff.mjs {command} "<项目目录>"{options}'],
+  handoffOptions: [' [options]', ' [选项]'],
+  handoffSourceMissing: ['Handoff source file not found: {source}', '找不到交接包源文件: {source}'],
+  handoffSourceRequired: ['Provide --from-file "<md>" or --stdin', '请传 --from-file "<md>" 或 --stdin'],
+  handoffEmpty: ['Handoff content cannot be empty', '交接包内容不能为空'],
+};
+const en = Object.fromEntries(Object.entries(messages).map(([key, pair]) => [key, pair[0]]));
+const zh = Object.fromEntries(Object.entries(messages).map(([key, pair]) => [key, pair[1]]));
+
+export function t(key, vars = {}, lang = resolveLang()) {
+  const template = (lang === 'zh' ? zh : en)[key] ?? en[key] ?? key;
+  return template.replace(/\{([\w]+)\}/g, (match, name) => Object.hasOwn(vars, name) ? String(vars[name]) : match);
+}

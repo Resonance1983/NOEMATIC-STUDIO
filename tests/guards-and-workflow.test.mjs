@@ -85,7 +85,7 @@ test('P2 fixes: context-guard incremental overrides & help, sync-agents outside-
 
   // sync-agents status uses Chinese for missing PREFERENCES.md and does NOT duplicate handwritten bullets outside managed block
   const preStatus = runStatus({ homeDir, globalDir, platform: 'linux' });
-  assert.ok(preStatus.pendingReasons.some((r) => r.includes('未初始化') && r.includes('PREFERENCES.md')));
+  assert.ok(preStatus.pendingReasons.some((r) => /未初始化|not initialized|missing/i.test(r) && r.includes('PREFERENCES.md')));
   fs.mkdirSync(globalDir, { recursive: true });
   const pitPath = path.join(globalDir, 'GLOBAL_PITFALLS.md');
   fs.writeFileSync(pitPath, '# Personal Header\n- handwritten outside bullet\n\n<!-- NOEMATIC-GLOBAL-PITFALLS:START -->\n## 全局环境与 CLI 避坑铁律\n- custom inside bullet\n<!-- NOEMATIC-GLOBAL-PITFALLS:END -->\n', 'utf8');

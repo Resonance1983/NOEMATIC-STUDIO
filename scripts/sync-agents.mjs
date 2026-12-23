@@ -9,6 +9,7 @@ const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
 import {home,globalPath,defaultPitfalls} from './runtime-config.mjs';
+import {resolveLang,t} from './i18n.mjs';
 import {ensurePreferencesFile,buildPreferencesDigest,parsePreferences} from './preferences.mjs';
 const START_MARKER = '<!-- NOEMATIC-GLOBAL-PITFALLS:START -->';
 const END_MARKER = '<!-- NOEMATIC-GLOBAL-PITFALLS:END -->';
@@ -31,16 +32,18 @@ function extractManagedBlock(raw) {
   return m ? m[1] : null;
 }
 function buildPitfallsBlock(file,platform,refreshDefaults=false){
-  const defaults=defaultPitfalls(platform);
+  const lang=resolveLang({globalDir:path.dirname(file)});
+  const defaults=defaultPitfalls(platform,lang);
   const raw=fs.existsSync(file)?fs.readFileSync(file,'utf8'):'';
   const managed=extractManagedBlock(raw);
-  if(!refreshDefaults&&managed&&raw.includes(START_MARKER)){
+  const otherHeading=defaultPitfalls(platform,lang==='en'?'zh':'en').split('\n')[0];
+  if(!refreshDefaults&&managed&&raw.includes(START_MARKER)&&!managed.includes(otherHeading)){
     const cleaned=managed.split(/\r?\n/).filter(line=>!/费用成倍暴涨|图片零驻留/.test(line)).join('\n').trim();
     return START_MARKER+'\n'+cleaned+'\n'+END_MARKER+'\n';
   }
   const sourceText=managed!==null?managed:raw;
-  const allDefaults=defaultPitfalls('win32')+defaultPitfalls('linux');
-  const custom=sourceText.split(/\r?\n/).filter(line=>line.startsWith('- ')&&!allDefaults.includes(line)&&!/费用成倍暴涨|图片零驻留/.test(line));
+  const allDefaults=new Set(['en','zh'].flatMap(language=>['win32','linux'].flatMap(p=>defaultPitfalls(p,language).split('\n'))));
+  const custom=sourceText.split(/\r?\n/).filter(line=>line.startsWith('- ')&&!allDefaults.has(line)&&!/费用成倍暴涨|图片零驻留/.test(line));
   return START_MARKER+'\n'+defaults+(custom.length?custom.join('\n')+'\n':'')+END_MARKER+'\n';
 }
 function syncMarkdownFile(targetPath, blockContent, dryRun) {
@@ -329,17 +332,18 @@ export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform
   };
 
   const pendingReasons = [];
-  if (!preferencesExists) pendingReasons.push('未初始化 ~/.agents/global/PREFERENCES.md');
-  if (!globalPitfallsExists) pendingReasons.push('未初始化 ~/.agents/global/GLOBAL_PITFALLS.md');
-  if (!runtimeInSync) pendingReasons.push('~/.agents/global/ 脚本版本落后于插件');
+  const lang=resolveLang({globalDir});
+  if (!preferencesExists) pendingReasons.push(t('sync.preferencesMissing',{},lang));
+  if (!globalPitfallsExists) pendingReasons.push(t('sync.pitfallsMissing',{},lang));
+  if (!runtimeInSync) pendingReasons.push(t('sync.runtimeOutdated',{},lang));
   if (platform === 'win32' ? !cliBrainCmdShim : !cliBrainShShim) {
-    pendingReasons.push('~/.local/bin/cli-brain 快捷入口缺失');
+    pendingReasons.push(t('sync.shimMissing',{},lang));
   }
   if (claudeDirExists && (!syncedRules.claudeCode || !claudeHookWired)) {
-    pendingReasons.push('检测到本机 Claude Code 尚未同步全局铁律或 PreToolUse Hook');
+    pendingReasons.push(t('sync.claudePending',{},lang));
   }
   if (codexDirExists && !syncedRules.codexCli) {
-    pendingReasons.push('检测到本机 Codex CLI 尚未同步全局铁律');
+    pendingReasons.push(t('sync.codexPending',{},lang));
   }
 
   return {
