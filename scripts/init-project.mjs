@@ -23,26 +23,13 @@ import { hasCodegraphIndex } from './codegraph-index.mjs';
 import {ensurePreferencesFile} from './preferences.mjs';
 import {ensurePitfalls, globalPath, loadGuardConfig} from './runtime-config.mjs';
 import {resolveProviders} from './model-advisor.mjs';
+import {resolveLang, t} from './i18n.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PLUGIN_ROOT = path.resolve(__dirname, '..');
 
 function printHelp() {
-  process.stdout.write(
-    [
-      '用法: node scripts/init-project.mjs ["<项目目录>"] [选项]',
-      '',
-      '选项:',
-      '  --with-graph           同时调用 upstreams.mjs graph ensure 初始化/同步 CodeGraph 索引',
-      '  --graph-dir "<子目录>"  指定 CodeGraph 索引目录（相对项目目录或绝对路径，适合大型仓库或 Monorepo 聚焦核心源码子目录）',
-      '  --skip-prepare         跳过 upstreams.mjs prepare 上游依赖与缓存检查',
-      '  --skip-contract        跳过默认 .agents/noematic-studio/contract.json 初始化',
-      '  --no-global           Skip personal L1 bootstrap',
-      '  --global-only         Initialize personal L1 files only',
-      '  --dry-run              仅只读预览初始化计划与现状，不创建目录或修改文件',
-      '  --help, -h             显示帮助',
-    ].join('\n') + '\n',
-  );
+  process.stdout.write(`${t('init.help', {}, resolveLang())}\n`);
 }
 
 function parseArgs(argv) {
@@ -240,6 +227,7 @@ function main() {
   const nextSteps = [];
   const cfg = loadGuardConfig();
   const advisor = cfg.advisor;
+  const lang = resolveLang({ configLanguage: advisor?.display?.language });
   const activeProviders = resolveProviders({
     baseProviders: advisor.providers,
     legacyChannels: advisor.channels,
@@ -249,6 +237,7 @@ function main() {
     globalConfigured,
     recommendedMode: globalConfigured ? 'fast-project-init' : 'full-onboarding',
     advisorSummary: {
+      language: advisor.display.language || 'auto',
       currency: advisor.display.currency,
       budgetMode: advisor.budgetMode,
       enabledProviders: activeProviders.map(p => ({ id: p.id, name: p.name, kind: p.kind })),
@@ -263,18 +252,18 @@ function main() {
     },
   };
   if (contractResult.created) {
-    nextSteps.push('已生成默认契约 '+path.relative(projectRoot,contractPath).replace(/\\/g,'/')+'，可按需补充 roles、protectedPaths 与 forbiddenWriteRoots。');
+    nextSteps.push(t('init.contractCreated', { rel: path.relative(projectRoot, contractPath).replace(/\\/g, '/') }, lang));
   } else if (contractResult.existed && contractResult.valid === false) {
-    nextSteps.push(`检测到现有 contract.json 存在校验问题，请修复后运行 contract.mjs validate "${projectRoot}"。`);
+    nextSteps.push(t('init.contractInvalid', { root: projectRoot }, lang));
   }
   if (codegraphResult.status === 'not-initialized' || codegraphResult.status === 'would-ensure-on-apply') {
-    nextSteps.push(`如需提前建立本地代码图谱，可运行：node "${path.join(__dirname, 'upstreams.mjs')}" graph ensure "${graphTarget}" --force（大型仓库或 Monorepo 建议指定核心源码子目录）。`);
+    nextSteps.push(t('init.graphHint', { upstreams: path.join(__dirname, 'upstreams.mjs'), target: graphTarget }, lang));
   }
   if (l1Sync?.needsSync) {
-    nextSteps.push(`检测到 L1 跨端全局层有待同步项（${(l1Sync.pendingReasons || []).join('；')}），如需同步请经用户确认后运行：node "${path.join(__dirname, 'sync-agents.mjs')}" sync`);
+    nextSteps.push(t('init.l1Pending', { reasons: (l1Sync.pendingReasons || []).join(lang === 'zh' ? '；' : '; '), sync: path.join(__dirname, 'sync-agents.mjs') }, lang));
   }
   if (nextSteps.length === 0) {
-    nextSteps.push('项目已就绪，可直接输入 /noematic-studio 开始规划，或直接按绿/黄/红三档通道规范开展局部改动。');
+    nextSteps.push(t('init.ready', {}, lang));
   }
 
   process.stdout.write(

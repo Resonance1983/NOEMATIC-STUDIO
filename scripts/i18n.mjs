@@ -158,6 +158,54 @@ const messages = {
   handoffSourceMissing: ['Handoff source file not found: {source}', '找不到交接包源文件: {source}'],
   handoffSourceRequired: ['Provide --from-file "<md>" or --stdin', '请传 --from-file "<md>" 或 --stdin'],
   handoffEmpty: ['Handoff content cannot be empty', '交接包内容不能为空'],
+  'init.help': [
+    [
+      'Usage: node scripts/init-project.mjs ["<project_dir>"] [options]',
+      '',
+      'Options:',
+      '  --with-graph           Initialize/sync CodeGraph index via upstreams.mjs graph ensure',
+      '  --graph-dir "<subdir>" Scope CodeGraph indexing to a subdirectory (recommended for monorepos)',
+      '  --skip-prepare         Skip upstreams.mjs prepare check',
+      '  --skip-contract        Skip default .agents/noematic-studio/contract.json creation',
+      '  --no-global            Skip personal L1 bootstrap',
+      '  --global-only          Initialize personal L1 files only',
+      '  --dry-run              Read-only preview of onboarding state without modifying files',
+      '  --help, -h             Show this help',
+    ].join('\n'),
+    [
+      '用法: node scripts/init-project.mjs ["<项目目录>"] [选项]',
+      '',
+      '选项:',
+      '  --with-graph           同时调用 upstreams.mjs graph ensure 初始化/同步 CodeGraph 索引',
+      '  --graph-dir "<子目录>"  指定 CodeGraph 索引目录（相对项目目录或绝对路径，适合大型仓库或 Monorepo 聚焦核心源码子目录）',
+      '  --skip-prepare         跳过 upstreams.mjs prepare 上游依赖与缓存检查',
+      '  --skip-contract        跳过默认 .agents/noematic-studio/contract.json 初始化',
+      '  --no-global            跳过本机个人 L1 全局层初始化',
+      '  --global-only          仅初始化本机个人 L1 全局层文件',
+      '  --dry-run              仅只读预览初始化计划与现状，不创建目录或修改文件',
+      '  --help, -h             显示帮助',
+    ].join('\n'),
+  ],
+  'init.contractCreated': [
+    'Created starter contract {rel}; customize roles, protectedPaths, and forbiddenWriteRoots as needed.',
+    '已生成默认契约 {rel}，可按需补充 roles、protectedPaths 与 forbiddenWriteRoots。',
+  ],
+  'init.contractInvalid': [
+    'Existing contract.json has validation issues; fix it and run contract.mjs validate "{root}".',
+    '检测到现有 contract.json 存在校验问题，请修复后运行 contract.mjs validate "{root}"。',
+  ],
+  'init.graphHint': [
+    'To build a local CodeGraph index now, run: node "{upstreams}" graph ensure "{target}" --force (scope to a source subdirectory for large monorepos).',
+    '如需提前建立本地代码图谱，可运行：node "{upstreams}" graph ensure "{target}" --force（大型仓库或 Monorepo 建议指定核心源码子目录）。',
+  ],
+  'init.l1Pending': [
+    'L1 cross-agent global sync has pending items ({reasons}); after user confirmation, run: node "{sync}" sync',
+    '检测到 L1 跨端全局层有待同步项（{reasons}），如需同步请经用户确认后运行：node "{sync}" sync',
+  ],
+  'init.ready': [
+    'Project is ready. Run /noematic-studio to start planning, or make bounded local edits directly.',
+    '项目已就绪，可直接输入 /noematic-studio 开始规划，或直接按绿/黄/红三档通道规范开展局部改动。',
+  ],
 };
 const en = Object.fromEntries(Object.entries(messages).map(([key, pair]) => [key, pair[0]]));
 const zh = Object.fromEntries(Object.entries(messages).map(([key, pair]) => [key, pair[1]]));

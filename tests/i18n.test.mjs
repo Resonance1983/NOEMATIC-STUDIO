@@ -172,6 +172,17 @@ test('i18n: context-guard & handoff hooks honor NOEMATIC_LANG over guard-config.
   assert.match(runSessionStart('en'), /Noematic Studio L3 contract reminder/);
   assert.match(runSessionStart('zh'), /Noematic Studio L3 契约提示/);
 
+  const runInitDry = (lang) => JSON.parse(execFileSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'scripts', 'init-project.mjs'), projectDir, '--dry-run'],
+    { env: { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir, NOEMATIC_LANG: lang }, encoding: 'utf8' },
+  ));
+  const enInit = runInitDry('en');
+  assert.equal(enInit.onboarding.advisorSummary.language, 'zh');
+  assert.ok(enInit.nextSteps.some((s) => s.includes('To build a local CodeGraph index')));
+  const zhInit = runInitDry('zh');
+  assert.ok(zhInit.nextSteps.some((s) => s.includes('如需提前建立本地代码图谱')));
+
   // sync-agents switching languages (both default refreshDefaultPitfalls=false and true) should not duplicate defaults
   const prevLang = process.env.NOEMATIC_LANG;
   try {
