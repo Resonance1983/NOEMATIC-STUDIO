@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {loadAuthorityMatrix,loadFxRate,DEFAULT_FX_RATE} from '../scripts/authority.mjs';
-import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown,normalizeModelId} from '../scripts/model-advisor.mjs';
+import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown,normalizeModelId,resolveProviders} from '../scripts/model-advisor.mjs';
 import {readCodexLocalQuota,parseAgyUsageJson,readAntigravityCliQuota} from '../scripts/quotas.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -417,6 +417,18 @@ test('Stage 2: agy usage JSON parser skips disabled 5h bucket, penalizes 0% week
   globalDir,nowMs:staleNow,fxRate:7,task:'light',roles:['manager'],
   probeQuotasImpl:()=>({hosts:{},agyCliInstalled:false,available:false,warnings:[]}),
  });
+ assert.ok(stalePlan.authorityMeta.seedAgeDays>90);
  assert.ok(stalePlan.warnings.some(w=>w.includes('defaults/authority-models.json')));
  assert.match(formatPlanMarkdown(stalePlan),/需 agy CLI/);
+
+ // Audit P1-2 regressions: legacy applyChannels syncs antigravity-claude cleanly in all directions
+ const disAgy=resolveProviders({overrideChannels:{antigravity:'disabled',codex:'payg'}});
+ assert.equal(disAgy.find(p=>p.id==='antigravity').enabled,false);
+ assert.equal(disAgy.find(p=>p.id==='antigravity-claude').enabled,false);
+ const paygAgy=resolveProviders({overrideChannels:{antigravity:'payg'}});
+ assert.equal(paygAgy.find(p=>p.id==='antigravity').kind,'payg');
+ assert.equal(paygAgy.find(p=>p.id==='antigravity-claude').enabled,false);
+ const subClaude=resolveProviders({overrideChannels:{claude:'subscription'}});
+ assert.equal(subClaude.find(p=>p.id==='claude').enabled,true);
+ assert.equal(subClaude.find(p=>p.id==='antigravity-claude').enabled,true);
 });

@@ -96,17 +96,9 @@ function listInboxImages(workspacePaths, cwd, cfg) {
 }
 
 function inspectTranscript(transcriptPath, { needHistory = true, historyAboveTokens = 0 } = {}) {
+  const empty = { liveContextTokens: 0, lastInputTokens: 0, lastCacheReadTokens: 0, latestInlineImageStep: -1, hasHistoricalInlineImage: false, latestPlannerSeen: false, tokensKnown: false };
   const scan = (content) => {
-    const res = {
-      liveContextTokens: 0,
-      lastInputTokens: 0,
-      lastCacheReadTokens: 0,
-      latestInlineImageStep: -1,
-      hasHistoricalInlineImage: false,
-      foundLatestUser: false,
-      latestPlannerSeen: false,
-      tokensKnown: false,
-    };
+    const res = { ...empty, foundLatestUser: false };
     const lines = content.split('\n');
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i]?.replace(/^\uFEFF/, '');
@@ -151,38 +143,15 @@ function inspectTranscript(transcriptPath, { needHistory = true, historyAboveTok
     return res;
   };
 
-  const empty = {
-    liveContextTokens: 0,
-    lastInputTokens: 0,
-    lastCacheReadTokens: 0,
-    latestInlineImageStep: -1,
-    hasHistoricalInlineImage: false,
-    latestPlannerSeen: false,
-    tokensKnown: false,
-  };
   if (!transcriptPath || !fs.existsSync(transcriptPath)) return empty;
   try {
     const tail = readFileTailUtf8(transcriptPath, 262144);
     let res = scan(tail.text);
-    const needFull =
-      tail.isPartial &&
-      (!res.latestPlannerSeen ||
-        (needHistory && !res.foundLatestUser) ||
-        (needHistory && !res.hasHistoricalInlineImage && res.liveContextTokens >= historyAboveTokens));
-    if (needFull) {
-      res = scan(fs.readFileSync(transcriptPath, 'utf8'));
-    }
-    return {
-      liveContextTokens: res.liveContextTokens,
-      lastInputTokens: res.lastInputTokens,
-      lastCacheReadTokens: res.lastCacheReadTokens,
-      latestInlineImageStep: res.latestInlineImageStep,
-      hasHistoricalInlineImage: res.hasHistoricalInlineImage,
-      latestPlannerSeen: res.latestPlannerSeen,
-      tokensKnown: res.tokensKnown,
-    };
+    const needFull = tail.isPartial && (!res.latestPlannerSeen || (needHistory && !res.foundLatestUser) || (needHistory && !res.hasHistoricalInlineImage && res.liveContextTokens >= historyAboveTokens));
+    if (needFull) res = scan(fs.readFileSync(transcriptPath, 'utf8'));
+    const { foundLatestUser: _ignored, ...out } = res;
+    return out;
   } catch {
-    // fail-open
     return empty;
   }
 }
@@ -191,7 +160,8 @@ function readStdinJson() {
   try {
     const raw = fs.readFileSync(0, 'utf8').trim();
     if (!raw) return {};
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   } catch {
     return {};
   }
@@ -473,7 +443,7 @@ async function runCli(args) {
       const toolName = payload?.toolCall?.name;
       const toolArgs = payload?.toolCall?.args || {};
       const targetPath = toolArgs.Path || toolArgs.path || toolArgs.file_path || toolArgs.filePath || '';
-      if (payload?.error || toolName !== 'read_file' || !isImagePath(targetPath)) {
+      if (payload?.error || (toolName && toolName !== 'read_file') || !isImagePath(targetPath)) {
         emitJson({ decision: 'allow' });
         return;
       }
@@ -482,7 +452,7 @@ async function runCli(args) {
       const toolName = payload?.toolCall?.name;
       const toolArgs = payload?.toolCall?.args || {};
       const targetPath = toolArgs.Path || toolArgs.path || toolArgs.file_path || toolArgs.filePath || '';
-      if (payload?.error || toolName !== 'read_file' || !isImagePath(targetPath)) {
+      if (payload?.error || (toolName && toolName !== 'read_file') || !isImagePath(targetPath)) {
         emitJson({});
         return;
       }

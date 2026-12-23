@@ -143,7 +143,12 @@ export function resolveProviders({baseProviders,legacyChannels,legacyRelays,over
       const mode=String(v||'').trim().toLowerCase();
       if(!host||!['subscription','payg','disabled'].includes(mode))continue;
       const existing=out.find(p=>p.id.toLowerCase()===host||(p.kind==='subscription'&&p.quotaHost===host));
-      if(host==='claude'&&!Object.prototype.hasOwnProperty.call(map,'antigravity-claude')){
+      const explicitAgyClaude=Object.prototype.hasOwnProperty.call(map,'antigravity-claude');
+      if(host==='antigravity'&&!explicitAgyClaude&&(mode==='disabled'||mode==='payg')){
+        const agyClaude=out.find(p=>p.id.toLowerCase()==='antigravity-claude');
+        if(agyClaude)agyClaude.enabled=false;
+      }
+      if(host==='claude'&&!explicitAgyClaude&&(mode==='disabled'||mode==='payg')){
         const agyClaude=out.find(p=>p.id.toLowerCase()==='antigravity-claude');
         if(agyClaude)agyClaude.enabled=false;
       }
@@ -507,6 +512,7 @@ export async function recommendPlan({
   }
   if(authorityMeta.fallbackReason)warnings.push(authorityMeta.fallbackReason);
   authorityMeta.updatedAt=data.fetchedAt||data.updatedAt;
+  authorityMeta.seedAgeDays=age(nowMs,seed()?.updatedAt,86400000);
   if(authorityMeta.source==='seed'&&authorityMeta.ageDays>90)warnings.push(`静态权威数据已陈旧 ${Math.floor(authorityMeta.ageDays)} 天，请更新 defaults/authority-models.json`);
   if(fxMeta.fallbackReason&&(forceRefresh||forceRefreshFx))warnings.push(fxMeta.fallbackReason);
 

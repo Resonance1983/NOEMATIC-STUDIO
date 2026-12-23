@@ -350,7 +350,7 @@ export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform
     cliBrainCmdShim,
     cliBrainShShim,
     syncedRules,
-    detectedAgents: { claude: claudeDirExists, codex: codexDirExists, gemini: fs.existsSync(path.join(homePath, '.gemini')) },
+    detectedAgents: { claude: claudeDirExists, codex: codexDirExists, gemini: fs.existsSync(path.join(homePath, '.gemini', 'GEMINI.md')) },
     claudePreToolUseHookWired: claudeHookWired,
     needsSync: pendingReasons.length > 0,
     pendingReasons,
@@ -403,15 +403,20 @@ function main() {
     return;
   }
   if (cmd === 'add-pitfall') {
-    const entry = args.slice(1).filter((a) => !a.startsWith('--')).join(' ');
-    process.stdout.write(`${JSON.stringify(appendGlobalPitfall(entry, { includeGemini }), null, 2)}\n`);
+    const entryParts = [];
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === '--targets') { i++; continue; }
+      if (args[i].startsWith('--')) continue;
+      entryParts.push(args[i]);
+    }
+    process.stdout.write(`${JSON.stringify(appendGlobalPitfall(entryParts.join(' '), { includeGemini }), null, 2)}\n`);
     return;
   }
   process.stdout.write(
     [
-      '用法: node scripts/sync-agents.mjs <status|sync|dry-run|add-pitfall "条目">',
+      '用法: node scripts/sync-agents.mjs <status|sync|dry-run|add-pitfall "条目"> [--targets codex,claude,gemini|all]',
       '  status       检查全局工具、规则同步与 Claude Code Hook 状态',
-      '  sync         将 ~/.agents/global/ 工具与通用铁律同步到 Antigravity / Claude Code / Codex（加 --refresh-defaults 更新默认铁律块）',
+      '  sync         将 ~/.agents/global/ 工具与通用铁律同步到目标 Agent（默认仅同步已检测到的本机目录；可加 --targets / --refresh-defaults）',
       '  dry-run      仅预览将修改的文件，不落盘',
       '  add-pitfall  向 GLOBAL_PITFALLS.md 追加一条跨端铁律并立即同步到所有 Agent',
     ].join('\n') + '\n',

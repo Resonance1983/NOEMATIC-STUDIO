@@ -34,7 +34,7 @@ const NON_ENGINEERING_SUBAGENTS = new Set(['research', 'browser', 'image-generat
 
 const DEFAULT_AUTO_ACCELERATE = {
   enabled: true,
-  codegraphAutoInit: true,
+  codegraphAutoInit: false,
   codegraphMinSourceFiles: 5,
   ponytailAutoInject: true,
   ponytailInjectMode: 'compact',

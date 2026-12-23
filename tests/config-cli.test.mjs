@@ -74,7 +74,7 @@ test('config CLI direct entry and legacy entry produce equivalent results', (t) 
 
 test('context guard stays within the Stage 1 line limit and uses zero heavy top-level imports', () => {
   const source = fs.readFileSync(path.join(scripts, 'context-guard.mjs'), 'utf8');
-  assert.ok(source.trimEnd().split(/\r?\n/).length <= 520);
+  assert.ok(source.trimEnd().split(/\r?\n/).length <= 500);
   assert.doesNotMatch(source, /^import\s+.*from\s+['"]\.\//m);
 });
 
@@ -111,4 +111,30 @@ test('Stage 2: non-image read_file hook fast-path allows and config-cli --sync-h
   assert.equal(synced['noematic-studio-image-guard'].enabled, false);
   assert.equal(synced['noematic-studio-auto-accelerate'].enabled, false);
   assert.equal(synced['noematic-studio-contract-guard'].enabled, true);
+
+  // Audit P1-3: disabling handoff keeps SessionStart enabled; disabling contextBudget while imageGuard is on keeps PreInvocation enabled
+  const syncShared = spawnSync(process.execPath, [
+    path.join(scripts, 'config-cli.mjs'),
+    '--toggle-handoff', 'off',
+    '--toggle-context', 'off',
+    '--toggle-image', 'on',
+    '--sync-hooks', '--hooks-file', tmpHooks,
+  ], { env, encoding: 'utf8', timeout: 10000 });
+  assert.equal(syncShared.status, 0, syncShared.stderr);
+  const syncedShared = JSON.parse(fs.readFileSync(tmpHooks, 'utf8'));
+  assert.equal(syncedShared['noematic-studio-handoff'].enabled, true);
+  assert.equal(syncedShared['noematic-studio-context-budget'].enabled, true);
+  assert.equal(syncedShared['noematic-studio-image-guard'].enabled, true);
+
+  // Audit P2-1: null stdin and omitted toolCall.name under read_file matcher behave safely
+  const nullStdin = spawnSync(process.execPath, [path.join(scripts, 'context-guard.mjs'), '--hook', 'pre-tool-use'], {
+    env, input: 'null', encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(nullStdin.status, 0);
+  assert.equal(JSON.parse(nullStdin.stdout).decision, 'allow');
+  const omittedNameImg = spawnSync(process.execPath, [path.join(scripts, 'context-guard.mjs'), '--hook', 'pre-tool-use'], {
+    env, input: JSON.stringify({ toolCall: { args: { Path: 'shot.png' } } }), encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(omittedNameImg.status, 0);
+  assert.equal(JSON.parse(omittedNameImg.stdout).decision, 'deny');
 });

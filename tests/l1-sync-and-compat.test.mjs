@@ -42,10 +42,14 @@ test('Stage 3 onboarding dry run and global-only initialization', t => {
  fs.mkdirSync(project);
  const env={...process.env,NOEMATIC_HOME_DIR:homeDir,NOEMATIC_GLOBAL_DIR:globalDir};
  const run=(...args)=>JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','init-project.mjs'),project,...args],{env,encoding:'utf8'}));
- const fresh=run('--dry-run').onboarding;
+ const freshOut=run('--dry-run');
+ const fresh=freshOut.onboarding;
  assert.equal(fresh.globalConfigured,false);
  assert.equal(fresh.recommendedMode,'full-onboarding');
  assert.equal(fresh.extras.codegraphAutoInit,false);
+ assert.match(freshOut.codegraph.recommendedCommand,/--force/);
+ fs.mkdirSync(path.join(homeDir,'.gemini'),{recursive:true});
+ assert.equal(run('--dry-run').l1Sync.detectedAgents.gemini,false);
  assert.equal(fs.existsSync(globalDir),false);
  const initialized=run('--global-only','--with-graph');
  assert.equal(initialized.onboarding.globalConfigured,false);
@@ -59,6 +63,9 @@ test('Stage 3 onboarding dry run and global-only initialization', t => {
  const existing=run('--dry-run').onboarding;
  assert.equal(existing.globalConfigured,true);
  assert.equal(existing.recommendedMode,'fast-project-init');
+ // Audit P1-1: explicit --with-graph passes --force even when default codegraphAutoInit is false
+ const withGraphOut=run('--with-graph','--skip-prepare');
+ assert.notEqual(withGraphOut.codegraph.status,'disabled');
 });
 test('isolated L1 sync updates managed markers and preserves preferences',t=>{
  const homeDir=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-sync-'));t.after(()=>fs.rmSync(homeDir,{recursive:true,force:true}));

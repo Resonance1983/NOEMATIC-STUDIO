@@ -418,13 +418,20 @@ export async function runConfigCli(args) {
 
   if (action === 'sync-hooks') {
     const hooks = JSON.parse(fs.readFileSync(hooksFile, 'utf8').replace(/^\uFEFF/, ''));
-    const sections = { 'context-budget': 'contextBudget', 'image-guard': 'imageGuard', handoff: 'handoff',
-      'auto-accelerate': 'autoAccelerate', 'contract-guard': 'contractGuard', 'shell-guard': 'shellGuard' };
+    const hookStates = {
+      // PreInvocation serves both context budget warnings and image inbox scanning
+      'noematic-studio-context-budget': cfg.contextBudget.enabled === true || cfg.imageGuard.enabled === true,
+      'noematic-studio-image-guard': cfg.imageGuard.enabled === true,
+      // SessionStart is always kept enabled because it also delivers L3 contract, L1 sync, pitfalls, and preferences
+      'noematic-studio-handoff': true,
+      'noematic-studio-auto-accelerate': cfg.autoAccelerate.enabled === true,
+      'noematic-studio-contract-guard': cfg.contractGuard.enabled === true,
+      'noematic-studio-shell-guard': cfg.shellGuard.enabled === true,
+    };
     const enabled = {};
-    for (const [suffix, section] of Object.entries(sections)) {
-      const id = `noematic-studio-${suffix}`;
+    for (const [id, nextEnabled] of Object.entries(hookStates)) {
       if (!hooks[id] || typeof hooks[id] !== 'object' || Array.isArray(hooks[id])) throw new Error(`Missing hook group: ${id}`);
-      enabled[id] = hooks[id].enabled = cfg[section].enabled === true;
+      enabled[id] = hooks[id].enabled = nextEnabled;
     }
     writeJsonAtomic(hooksFile, hooks);
     process.stdout.write(`${JSON.stringify({ hooksFile, enabled }, null, 2)}\n`);

@@ -20,7 +20,7 @@ CodeGraph 继续负责语义调用链和影响面，单文件读取优先用原�
 
 ## 项目守卫、上下文与跨会话交接
 
-本插件自带 `hooks.json` + `defaults/guard-config.default.json`（个人覆盖写入 `~/.agents/global/guard-config.json`，所有守卫均可通过 `/noematic-studio-guard` 独立开关；新装/新项目可运行 `/noematic-studio-init` 或 `node "<插件路径>/scripts/init-project.mjs" "<项目目录>"` 一步初始化，运行 `node "<插件路径>/scripts/context-guard.mjs" --doctor "<项目目录>"` 可一键体检 L1/L2/L3 全链路）：
+本插件自带 `hooks.json` + `defaults/guard-config.default.json`（个人覆盖写入 `~/.agents/global/guard-config.json`，所有守卫均可通过 `/noematic-studio-guard` 独立开关；新装/新项目可运行 `/noematic-studio-init` 或 `node "<插件路径>/scripts/init-project.mjs" "<项目目录>"` 一步初始化，运行 `node "<插件路径>/scripts/config-cli.mjs" --doctor "<项目目录>"` 可一键体检 L1/L2/L3 全链路）：
 - **实时水位监测（`PreInvocation` · `context-guard.mjs`）**：仅在主会话触发（子代理自动静音）。读取 `transcript.jsonl` 最新 `PLANNER_RESPONSE` 的 `input_tokens + cache_read_tokens`，按档位（A `120k/160k`、B 默认 `150k/220k`、C `200k/280k` 或自定义）去重并以 `user_markdown` 内联提醒 `/compact`（零模型 Token）；强阈值或残留历史粘贴图片时，联动建议 `/noematic-studio 交接` 后新开纯文本对话。
 - **项目内图片收件箱（`PreInvocation` + `PreToolUse/PostToolUse(read_file)` · `context-guard.mjs`）**：通过 `/noematic-studio-init` 或 `--init-inbox` 显式创建。`PreInvocation` 按文件签名增量去重提示主会话新增待读截图；`PreToolUse` 默认全轮次拦截主会话直接读图，交由轻量 `research` Subagent 返回纯文本；默认开启 `autoCleanupInbox`，由 `PostToolUse(read_file)` 在读取成功后自动删除收件箱原图（可通过 `/noematic-studio-guard` 调整读图阈值或关闭自动清理）。
 - **跨会话交接 + 契约/L1 嗅探（`SessionStart` · `handoff.mjs`）**：仅在主会话触发（子代理 0 开销静默跳过）。新会话零盲扫自动嗅探 `.agents/noematic-studio/handoff.md`（含 Git `HEAD` 漂移核验）、`contract.json`（摘要注入锁定模型/通道红线）、`~/.agents/global/PREFERENCES.md` 精炼摘要、Advisor 只读缓存状态以及 L1 跨端同步健康度。

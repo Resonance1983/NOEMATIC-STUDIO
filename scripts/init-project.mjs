@@ -218,7 +218,7 @@ function main() {
     codegraphResult = { skipped: true, reason: 'global-only' };
   } else if (opts.withGraph && !opts.dryRun) {
     try {
-      codegraphResult = runJsonChild('upstreams.mjs', ['graph', 'ensure', graphTarget], 120000);
+      codegraphResult = runJsonChild('upstreams.mjs', ['graph', 'ensure', graphTarget, '--force'], 120000);
     } catch (err) {
       codegraphResult = { status: 'warning', targetDir: graphTarget, error: err?.message || String(err) };
     }
@@ -226,7 +226,7 @@ function main() {
     codegraphResult = {
       status: alreadyIndexed ? 'already-indexed' : opts.withGraph ? 'would-ensure-on-apply' : 'not-initialized',
       targetDir: graphTarget,
-      recommendedCommand: `node "${path.join(__dirname, 'upstreams.mjs')}" graph ensure "${graphTarget}"`,
+      recommendedCommand: `node "${path.join(__dirname, 'upstreams.mjs')}" graph ensure "${graphTarget}" --force`,
     };
   }
 
@@ -268,7 +268,7 @@ function main() {
     nextSteps.push(`检测到现有 contract.json 存在校验问题，请修复后运行 contract.mjs validate "${projectRoot}"。`);
   }
   if (codegraphResult.status === 'not-initialized' || codegraphResult.status === 'would-ensure-on-apply') {
-    nextSteps.push(`如需提前建立本地代码图谱，可运行：node "${path.join(__dirname, 'upstreams.mjs')}" graph ensure "${graphTarget}"（大型仓库或 Monorepo 建议指定核心源码子目录）。`);
+    nextSteps.push(`如需提前建立本地代码图谱，可运行：node "${path.join(__dirname, 'upstreams.mjs')}" graph ensure "${graphTarget}" --force（大型仓库或 Monorepo 建议指定核心源码子目录）。`);
   }
   if (l1Sync?.needsSync) {
     nextSteps.push(`检测到 L1 跨端全局层有待同步项（${(l1Sync.pendingReasons || []).join('；')}），如需同步请经用户确认后运行：node "${path.join(__dirname, 'sync-agents.mjs')}" sync`);

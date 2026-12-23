@@ -21,6 +21,7 @@ description: 配置和开关 Noematic Studio 的守卫策略、上下文水位�
    - 图片收件箱守卫：`--toggle-image on|off`、`--toggle-cleanup on|off`、`--set-image-threshold <tokens>`、`--set-inbox <dir>`
    - 交接包与自动提效：`--toggle-handoff on|off`、`--toggle-accelerate on|off`、`--toggle-codegraph-auto on|off`、`--toggle-ponytail-auto on|off`、`--set-ponytail-mode compact|full`
    - 契约与 Shell 守卫：`--toggle-contract-guard on|off`、`--toggle-lane-guard on|off`、`--toggle-shell-guard on|off`
+   - 同步已安装插件 `hooks.json` 开关（关掉守卫即彻底零进程启动，不修改源码仓）：`--sync-hooks`
 
 3. **模型顾问个人供给（`providers[]`）、汇率/币种、预算倾向与自定义 TTL**：
    - 统一供给源管理（官方订阅 / 按量 API / 中转站）：当用户发来价目表或模型列表时，提取非敏感结构 `{ id, name, kind, allowModels?, multiplier?, multipliers?, pricing?, aliases? }`（**严禁写入任何 API Key、Token 或内网 URL**；支持倍率或直接填单价 `pricing` 覆盖），调用：
