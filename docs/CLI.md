@@ -6,6 +6,8 @@
 
 ---
 
+配置与体检统一使用 `scripts/config-cli.mjs`，旧入口 `scripts/context-guard.mjs` 继续完全兼容。
+
 ## 1. 安装、同步与体检
 
 ```powershell
@@ -20,7 +22,7 @@ node "<plugin_root>/scripts/sync-agents.mjs" sync
 node "<plugin_root>/scripts/init-project.mjs" "<项目绝对路径>"
 
 # L1 / L2 / L3 全链路体检
-node "<plugin_root>/scripts/context-guard.mjs" --doctor "<项目绝对路径>"
+node "<plugin_root>/scripts/config-cli.mjs" --doctor "<项目绝对路径>"
 ```
 
 ---
@@ -40,10 +42,10 @@ node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --proje
 node "<plugin_root>/scripts/model-advisor.mjs" recommend --task light --roles manager,executor
 
 # 预算倾向、展示币种与汇率（默认 12h 自动探测汇率，显式设定数字后跳过网络探测，传 auto 恢复自动）
-node "<plugin_root>/scripts/context-guard.mjs" --set-budget saver --set-currency CNY --set-fx-rate auto
+node "<plugin_root>/scripts/config-cli.mjs" --set-budget saver --set-currency CNY --set-fx-rate auto
 
 # 自定义三项刷新 TTL（默认: authority=3d / fx=12h / quota=30m，支持 m / h / d 单位）
-node "<plugin_root>/scripts/context-guard.mjs" --set-ttl authority=3d --set-ttl fx=12h --set-ttl quota=30m
+node "<plugin_root>/scripts/config-cli.mjs" --set-ttl authority=3d --set-ttl fx=12h --set-ttl quota=30m
 ```
 
 ---
@@ -54,7 +56,7 @@ node "<plugin_root>/scripts/context-guard.mjs" --set-ttl authority=3d --set-ttl 
 
 ```powershell
 # 快捷切换官方供给计费模式（兼容命令，底层直接更新 providers[]）
-node "<plugin_root>/scripts/context-guard.mjs" --set-channel antigravity=payg --set-channel claude=disabled
+node "<plugin_root>/scripts/config-cli.mjs" --set-channel antigravity=payg --set-channel claude=disabled
 
 # 示例：添加一个支持倍率 + 实价覆盖的公司中转站供给源
 @'
@@ -68,12 +70,12 @@ node "<plugin_root>/scripts/context-guard.mjs" --set-channel antigravity=payg --
   "aliases": { "claude-sonnet-5-5": "corp/claude-sonnet-5.5" }
 }
 '@ | Set-Content -Encoding UTF8 provider-corp.json
-node "<plugin_root>/scripts/context-guard.mjs" --upsert-provider-file provider-corp.json
+node "<plugin_root>/scripts/config-cli.mjs" --upsert-provider-file provider-corp.json
 
 # 查看 / 开关 / 删除供给源（旧 --list-relays / --toggle-relay / --remove-relay 保持兼容）
-node "<plugin_root>/scripts/context-guard.mjs" --list-providers
-node "<plugin_root>/scripts/context-guard.mjs" --toggle-provider corp off
-node "<plugin_root>/scripts/context-guard.mjs" --remove-provider corp
+node "<plugin_root>/scripts/config-cli.mjs" --list-providers
+node "<plugin_root>/scripts/config-cli.mjs" --toggle-provider corp off
+node "<plugin_root>/scripts/config-cli.mjs" --remove-provider corp
 ```
 
 ---
@@ -87,14 +89,14 @@ node "<plugin_root>/scripts/preferences.mjs" validate
 node "<plugin_root>/scripts/preferences.mjs" add --category "沟通与汇报口径" --text "结论先行，按编号分条说明"
 
 # 上下文水位档位（A 省钱 / B 均衡 / C 宽松 / 自定义）
-node "<plugin_root>/scripts/context-guard.mjs" --set-preset B
-node "<plugin_root>/scripts/context-guard.mjs" --set-custom 140k 200k
+node "<plugin_root>/scripts/config-cli.mjs" --set-preset B
+node "<plugin_root>/scripts/config-cli.mjs" --set-custom 140k 200k
 
 # 独立开关各项守卫（on | off）
-node "<plugin_root>/scripts/context-guard.mjs" --toggle-context on --toggle-image on --toggle-cleanup on --toggle-shell-guard on
+node "<plugin_root>/scripts/config-cli.mjs" --toggle-context on --toggle-image on --toggle-cleanup on --toggle-shell-guard on
 
 # 查看全部可用参数
-node "<plugin_root>/scripts/context-guard.mjs" --help
+node "<plugin_root>/scripts/config-cli.mjs" --help
 ```
 
 ---
