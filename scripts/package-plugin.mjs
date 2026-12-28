@@ -27,7 +27,9 @@ export function packagePlugin({ source = root, outDir = path.join(source, 'dist'
     if (fs.existsSync(zipPath)) fs.rmSync(zipPath, { force: true });
 
     if (process.platform === 'win32') {
-      execFileSync('tar.exe', ['-a', '-c', '-f', zipPath, '-C', tmpRoot, 'noematic-studio'], {
+      const sysTar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+      const tarBin = fs.existsSync(sysTar) ? sysTar : 'tar.exe';
+      execFileSync(tarBin, ['-a', '-c', '-f', zipPath, '-C', tmpRoot, 'noematic-studio'], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
