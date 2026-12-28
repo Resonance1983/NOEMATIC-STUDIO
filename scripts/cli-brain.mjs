@@ -4,12 +4,62 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadProjectContract, writeJsonAtomic, resolveProjectStudioDir } from './contract.mjs';
+import { loadProjectContract, readJsonSafe, writeJsonAtomic, resolveProjectStudioDir } from './contract.mjs';
+
+const PENDING_VERIFY_MARKER = '[Noematic Studio Pending Verifications]';
+const MAX_INLINE_FIELD_CHARS = 240;
+const MAX_LISTED_FILES = 20;
+
+function sanitizeInlineText(value, maxChars = MAX_INLINE_FIELD_CHARS) {
+  const cleaned = String(value || '')
+    .replace(/[\r\n\u0000-\u001F\u007F]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  if (cleaned.length <= maxChars) return cleaned;
+  return `${cleaned.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
+
+// Keep cli-brain.mjs standalone-safe with only ./contract.mjs so ~/.agents/global/cli-brain.mjs works without extra synced modules.
+function buildPiggybackAuditBlockStandalone(projectRoot) {
+  if (!projectRoot) return '';
+  const absRoot = path.resolve(projectRoot);
+  const queuePath = path.join(resolveProjectStudioDir(absRoot).dir, 'pending-verifications.json');
+  const raw = readJsonSafe(queuePath, null);
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.items)) return '';
+  const items = raw.items.filter(
+    (e) => e && typeof e === 'object' && typeof e.id === 'string' && e.id.trim() && typeof e.summary === 'string' && e.summary.trim(),
+  );
+  if (items.length === 0) return '';
+  const lines = [`${PENDING_VERIFY_MARKER} ${items.length} low-risk change(s) queued for piggyback verification in this formal audit:`];
+  for (const item of items) {
+    const safeId = sanitizeInlineText(item.id, 64);
+    const safeSummary = sanitizeInlineText(item.summary);
+    const safeRisk = sanitizeInlineText(item.riskNote);
+    const safeSelfCheck = sanitizeInlineText(item.selfCheck);
+    const safeRev = sanitizeInlineText(item.rev || 'working-tree', 64) || 'working-tree';
+    const cleanFiles = Array.isArray(item.files) ? item.files.map((f) => sanitizeInlineText(f, 160)).filter(Boolean) : [];
+    const meta = [];
+    if (cleanFiles.length > 0) {
+      const shown = cleanFiles.slice(0, MAX_LISTED_FILES);
+      const overflow = cleanFiles.length - shown.length;
+      meta.push(`files: ${overflow > 0 ? `${shown.join(', ')} (+${overflow} more)` : shown.join(', ')}`);
+    }
+    if (safeRisk) meta.push(`risk: ${safeRisk}`);
+    if (safeSelfCheck) meta.push(`self-check: ${safeSelfCheck}`);
+    meta.push(`rev: ${safeRev}`);
+    lines.push(`- [${safeId}] ${safeSummary} (${meta.join(' | ')})`);
+  }
+  lines.push(
+    'Auditor instructions: alongside the main audit, inspect the **latest code state** for each item\'s risk focus and emit an explicit `pass` or `issue` verdict per item ID. Manager should clear passed items afterward via `verify-queue.mjs resolve "<project_dir>" --ids "<passed_ids>"`.',
+  );
+  return lines.join('\n');
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const first = argv[0];
   const mode = first === '--help' || first === '-h' ? 'help' : first;
   const opts = {
@@ -26,6 +76,7 @@ function parseArgs(argv) {
     timeout: 600,
     dryRun: false,
     overrideContract: false,
+    noPendingVerify: false,
     json: false,
   };
   for (let i = 1; i < argv.length; i++) {
@@ -48,6 +99,7 @@ function parseArgs(argv) {
     }
     else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--override-contract') opts.overrideContract = true;
+    else if (a === '--no-pending-verify') opts.noPendingVerify = true;
     else if (a === '--json') opts.json = true;
     else if (a === '--help' || a === '-h') opts.mode = 'help';
   }
@@ -158,7 +210,7 @@ function batchCommandArgs(batch, args) {
   return ['/d', '/v:off', '/s', '/c', `"${parts.map((part) => `"${part}"`).join(' ')}"`];
 }
 
-function buildInvocation(opts, contract) {
+export function buildInvocation(opts, contract) {
   let roleKey = opts.mode === 'audit' ? 'auditor' : opts.mode === 'exec' ? 'executor' : '';
   if (opts.mode === 'probe' && contract?.roles) {
     const preferred = contract.roles.auditor?.mode === 'external_cli' && (!opts.cli || contract.roles.auditor.cli === opts.cli)
@@ -233,23 +285,42 @@ function buildInvocation(opts, contract) {
     return p;
   };
 
+  const piggybackBlock =
+    opts.mode === 'audit' && !opts.noPendingVerify
+      ? buildPiggybackAuditBlockStandalone(workDir) ||
+        (opts.project && path.resolve(opts.project) !== workDir
+          ? buildPiggybackAuditBlockStandalone(path.resolve(opts.project))
+          : '')
+      : '';
+  let pendingVerifyAttached = false;
+
   if (cli === 'claude') {
     // Hard invariant: read-only / audit / probe ALWAYS forces --tools "" (NEVER --permission-mode plan!)
     if (model) args.push('--model', model);
-    const instruction =
+    let instruction =
       promptText.trim() ||
       (opts.mode === 'audit'
         ? '请严格按 stdin 提供的代码差异与验收清单执行独立只读审计，输出结构化 JSON 裁决。'
         : '');
     if (!instruction) throw new Error('claude 调用必须提供 --prompt 或 --prompt-file');
+    if (inputFile) {
+      const inputContent = fs.readFileSync(inputFile, 'utf8');
+      if (piggybackBlock && !inputContent.includes(PENDING_VERIFY_MARKER) && !instruction.includes(PENDING_VERIFY_MARKER)) {
+        tempStdinPath = createTempStdin(`${inputContent}\n\n${piggybackBlock}`);
+        stdinPath = tempStdinPath;
+        pendingVerifyAttached = true;
+      } else {
+        stdinPath = inputFile;
+      }
+    } else if (piggybackBlock && !instruction.includes(PENDING_VERIFY_MARKER)) {
+      instruction = `${instruction}\n\n${piggybackBlock}`;
+      pendingVerifyAttached = true;
+    }
     args.push('-p', instruction);
     if (readOnly) {
       args.push('--tools', '');
     }
     args.push('--output-format', 'text');
-    if (inputFile) {
-      stdinPath = inputFile;
-    }
   } else if (cli === 'codex') {
     args.push('exec');
     if (model) args.push('-m', model);
@@ -261,12 +332,29 @@ function buildInvocation(opts, contract) {
     if (resolved.batch) finalArgs = batchCommandArgs(resolved.resolvedFrom, args);
 
     if (inputFile && promptText) {
-      tempStdinPath = createTempStdin(`${promptText.trim()}\n\n---\n\n${fs.readFileSync(inputFile, 'utf8')}`);
+      let combined = `${promptText.trim()}\n\n---\n\n${fs.readFileSync(inputFile, 'utf8')}`;
+      if (piggybackBlock && !combined.includes(PENDING_VERIFY_MARKER)) {
+        combined = `${combined}\n\n${piggybackBlock}`;
+        pendingVerifyAttached = true;
+      }
+      tempStdinPath = createTempStdin(combined);
       stdinPath = tempStdinPath;
     } else if (inputFile) {
-      stdinPath = inputFile;
+      const inputContent = fs.readFileSync(inputFile, 'utf8');
+      if (piggybackBlock && !inputContent.includes(PENDING_VERIFY_MARKER)) {
+        tempStdinPath = createTempStdin(`${inputContent}\n\n${piggybackBlock}`);
+        stdinPath = tempStdinPath;
+        pendingVerifyAttached = true;
+      } else {
+        stdinPath = inputFile;
+      }
     } else if (promptText) {
-      tempStdinPath = createTempStdin(promptText);
+      let combined = promptText;
+      if (piggybackBlock && !combined.includes(PENDING_VERIFY_MARKER)) {
+        combined = `${combined}\n\n${piggybackBlock}`;
+        pendingVerifyAttached = true;
+      }
+      tempStdinPath = createTempStdin(combined);
       stdinPath = tempStdinPath;
     } else {
       throw new Error('codex 调用必须提供 --prompt、--prompt-file 或 --input');
@@ -290,6 +378,7 @@ function buildInvocation(opts, contract) {
     tempStdinDir,
     tempStdinPath,
     contractApplied: roleSpec?.mode === 'external_cli' && !opts.overrideContract,
+    pendingVerifyAttached,
   };
 }
 
@@ -317,6 +406,7 @@ async function runInvocation(inv, opts, contract) {
           sandbox: inv.sandbox,
           workDir: inv.workDir,
           contractApplied: inv.contractApplied,
+          pendingVerifyAttached: inv.pendingVerifyAttached,
           command: inv.command,
           args: inv.args,
           stdinPath: inv.stdinPath,
@@ -470,7 +560,7 @@ function printHelp() {
       'cli-brain — 统一外部 LLM CLI 安全包装器（消除 Windows PowerShell 管道死锁与只读参数坑）',
       '',
       '用法:',
-      '  cli-brain audit --project "<dir>" --input "<bundle>" [--prompt "<指令>" | --prompt-file "<md>"] [--output "<out>"]',
+      '  cli-brain audit --project "<dir>" --input "<bundle>" [--prompt "<指令>" | --prompt-file "<md>"] [--output "<out>"] [--no-pending-verify]',
       '  cli-brain exec  --project "<dir>" --prompt-file "<task.md>" [--cwd "<dir>"] [--sandbox workspace-write]',
       '  cli-brain probe --cli claude|codex [--model "<id>"] [--project "<dir>"]',
       '',
@@ -493,7 +583,9 @@ async function main() {
   await runInvocation(inv, opts, contract);
 }
 
-main().catch((err) => {
-  process.stderr.write(`[cli-brain] ${err?.message || String(err)}\n`);
-  process.exit(1);
-});
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+  main().catch((err) => {
+    process.stderr.write(`[cli-brain] ${err?.message || String(err)}\n`);
+    process.exit(1);
+  });
+}

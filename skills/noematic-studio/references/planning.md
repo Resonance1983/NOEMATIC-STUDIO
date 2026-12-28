@@ -20,19 +20,18 @@ Format the pre-plan per [Project Pre-Plan & Stage Ledger](../templates/project.m
 
 - Inspect existing VCS tools, config, working tree state, and history. Preserve uncommitted changes and existing conventions. Recommend local Git when none exists, stating rationale and alternatives.
 - Keep a recoverable baseline before major refactors, make meaningful local commits per stage, and never commit secrets or credentials. Use branches or worktrees according to task independence, with clear file ownership. The Manager integrates changes and re-verifies impacted acceptance criteria.
-- **Plugin Artifact Layout**: keep all Noematic Studio artifacts under `.agents/noematic-studio/` (`contract.json` and `PITFALLS.md` tracked in Git; `handoff.md`, `history/`, `images/`, `last-cli-brain.json`, and root `.codegraph/` added to `.git/info/exclude`). Keep process plans in conversation artifacts and long-lived docs in `docs/`.
+- **Plugin Artifact Layout**: keep all Noematic Studio artifacts under `.agents/noematic-studio/` (`contract.json` and `PITFALLS.md` tracked in Git; `handoff.md`, `history/`, `images/`, `last-cli-brain.json`, `pending-verifications.json`, and root `.codegraph/` added to `.git/info/exclude`). Keep process plans in conversation artifacts and long-lived docs in `docs/`.
 - Require explicit user consent for remote pushes, destructive history rewrites, production deployments, irreversible migrations, and major data deletions.
 
-## Team Sizing (Advisory Reference Only)
+## Autonomous Team Sizing (No Fixed Template)
 
-| Complexity | Suggested Starting Setup |
-| --- | --- |
-| Light | Manager + Executor |
-| Standard | Manager + Executor + Auditor |
-| Complex | Manager + Architect + 2 Executors + Auditor |
-| Large | Manager + domain Architects, Executors, Auditors, and Testers as needed |
+Assemble only the roles actually needed for the current task—**never force a fixed role template**:
 
-This table is a starting reference only—**never force all roles when a lighter team suffices**. Add, merge, or omit roles freely (pass `--roles manager,executor,...` to `model-advisor.mjs recommend`). Once L1/L2 architecture is settled, a dedicated Architect is rarely needed continuously. By default, Executors add module-level unit tests alongside implementation to avoid cold-start context overhead; add a dedicated Tester when cross-model adversarial testing or complex fault injection is needed. **Non-negotiable boundary**: when independent read-only auditing is enabled, NEVER merge the Auditor with business-code or test-code authors.
+- **Clear, bounded tweaks (small local fixes, copy/style/UI adjustments)**: handle directly as **Manager** (never spawn an Executor for clear bounded changes; if deferring audit on a low-risk medium tweak, queue it via `verify-queue.mjs` for the next formal audit).
+- **Vague or exploratory ideation (e.g., game concept design, research, unfamiliar domains)**: pair **Manager** with `research` or custom `define_subagent` roles (`researcher`, `designer`, or `<customName>:<archetype>` passed to `model-advisor.mjs recommend --roles ...`) to clarify direction before formal engineering.
+- **Formal multi-file or high-risk delivery**: pull in `executor`, `architect`, `tester`, and independent `auditor` strictly as needed (pass `--current-model "<active_model>"` to respect Manager current-chat affinity). Once L1/L2 architecture is settled, a dedicated Architect is rarely needed continuously. By default, Executors add module-level unit tests alongside implementation to avoid cold-start context overhead; add a dedicated Tester when cross-model adversarial testing or complex fault injection is needed.
+
+**Non-negotiable boundaries**: when independent read-only auditing applies, NEVER merge the Auditor with business-code or test-code authors, and always honor `forbiddenWriteRoots`, `protectedPaths`, and Git write guards.
 
 ## Launch Approval
 

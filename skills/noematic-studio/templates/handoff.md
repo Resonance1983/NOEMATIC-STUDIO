@@ -48,6 +48,7 @@ next_action: "<single-sentence first action after resuming>"
 - Project Pitfalls: `<project_dir>/.agents/noematic-studio/PITFALLS.md`
 
 ## 6. Deferred Items & Local Environment Traps
+- **Pending Piggyback Verifications** (`.agents/noematic-studio/pending-verifications.json`): `<count and brief summary of queued low-risk items awaiting the next formal audit, or none>`
 - **Deferred P2 Audit Items (recorded, not blocking)**: `<stage, file:line, summary, and deferral reason>`
 - **Remaining Follow-Ups**: `<non-blocking warnings or deferred polish>`
 - **Environment Traps**: `<missing CLIs, exact paths, required env vars>`

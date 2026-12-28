@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverContracts, rememberActiveProject } from './contract.mjs';
+import { discoverContracts, extractPathsFromText, rememberActiveProject } from './contract.mjs';
 import { hasCodegraphIndex } from './codegraph-index.mjs';
+import { buildPiggybackAuditBlock, PENDING_VERIFY_MARKER } from './verify-queue.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -131,6 +132,55 @@ function buildCodegraphBlock(projectRoot, isReadOnlyAuditor) {
   return `${CODEGRAPH_MARKER} 已检测到本地代码图谱（projectPath: ${projectRoot}）。改公共接口、重构或查调用方影响面时，优先用 codegraph_explore（无 MCP 时运行：node "${scriptPath}" graph explore "${projectRoot}" "<查询>"），再用 read_file 核对原文件。`;
 }
 
+function findRootFromCandidates(candidates, requireQueueFile = false) {
+  const seen = new Set();
+  for (const raw of candidates) {
+    let cur;
+    try {
+      const normalizedRaw = String(raw).startsWith('file://') ? fileURLToPath(String(raw)) : String(raw);
+      cur = path.resolve(normalizedRaw);
+      if (fs.existsSync(cur) && fs.statSync(cur).isFile()) {
+        cur = path.dirname(cur);
+      } else if (!fs.existsSync(cur) && path.extname(cur)) {
+        cur = path.dirname(cur);
+      }
+    } catch {
+      continue;
+    }
+    for (let depth = 0; depth < 12; depth++) {
+      const key = process.platform === 'win32' ? cur.toLowerCase() : cur;
+      if (seen.has(key)) break;
+      seen.add(key);
+      const hasQueue = fs.existsSync(path.join(cur, '.agents', 'noematic-studio', 'pending-verifications.json'));
+      if (requireQueueFile) {
+        if (hasQueue) return cur;
+      } else if (
+        hasQueue ||
+        fs.existsSync(path.join(cur, '.agents', 'noematic-studio')) ||
+        fs.existsSync(path.join(cur, '.git'))
+      ) {
+        return cur;
+      }
+      const parent = path.dirname(cur);
+      if (!parent || parent === cur) break;
+      cur = parent;
+    }
+  }
+  return null;
+}
+
+function findTargetProjectRoot(primaryContract, payload, prompt) {
+  if (primaryContract?.projectRoot) return primaryContract.projectRoot;
+  const trustedCandidates = [
+    ...(Array.isArray(payload?.workspacePaths) ? payload.workspacePaths : []),
+    ...(payload?.cwd ? [payload.cwd] : []),
+  ].filter(Boolean);
+  const trustedRoot = findRootFromCandidates(trustedCandidates, false);
+  if (trustedRoot) return trustedRoot;
+  // Prompt text is untrusted; only accept a fallback root if it actually holds a verify queue file.
+  return findRootFromCandidates(extractPathsFromText(prompt).filter(Boolean), true);
+}
+
 function readStdinJson() {
   try {
     const raw = fs.readFileSync(0, 'utf8').trim();
@@ -244,6 +294,17 @@ function prepareSubagent(args, payload, cfg) {
       : findCodegraphProject(payload);
     if (cgProject) {
       additions.push(buildCodegraphBlock(cgProject, roleKey === 'auditor'));
+    }
+  }
+  if (roleKey === 'auditor' && !cleanedPrompt.includes(PENDING_VERIFY_MARKER)) {
+    try {
+      const targetProjectRoot = findTargetProjectRoot(primaryContract, payload, prompt);
+      if (targetProjectRoot) {
+        const piggybackBlock = buildPiggybackAuditBlock(targetProjectRoot);
+        if (piggybackBlock) additions.push(piggybackBlock);
+      }
+    } catch {
+      // Fail-open so a malformed path or unreadable queue never crashes PreToolUse.
     }
   }
 

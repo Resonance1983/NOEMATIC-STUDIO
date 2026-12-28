@@ -10,6 +10,7 @@
     "authorityFeedUrl": "https://raw.githubusercontent.com/Resonance1983/NOEMATIC-STUDIO/main/defaults/authority-models.json",
     "fxFeedUrl": "https://open.er-api.com/v6/latest/USD",
     "budgetMode": "balanced",
+    "managerHostAffinityBonus": 3.5,
     "display": {
       "language": "auto",
       "currency": "auto",

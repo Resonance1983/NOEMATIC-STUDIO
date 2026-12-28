@@ -170,7 +170,7 @@ export async function runConfigCli(args) {
     overrides[section][key] = value;
   };
 
-  const lang = resolveLang({ configLanguage: cfg.advisor?.display?.language });
+  let lang = resolveLang({ configLanguage: cfg.advisor?.display?.language });
   let dirty = false;
   let action = 'status';
   let actionArg = '';
@@ -184,7 +184,7 @@ export async function runConfigCli(args) {
     } else if (a === '--sync-hooks') {
       action = 'sync-hooks';
     } else if (a === '--hooks-file') {
-      if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error('--hooks-file requires a path');
+      if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error(t('config.hooksFileRequired', {}, lang));
       hooksFile = path.resolve(args[++i]);
     } else if (a === '--set-preset') {
       const p = String(args[++i] || '').toUpperCase();
@@ -278,6 +278,7 @@ export async function runConfigCli(args) {
       if (!['auto', 'en', 'zh'].includes(language)) throw new Error(t('config.invalidLanguage', { language }, lang));
       const nextDisplay = { ...(cfg.advisor?.display || {}), language };
       setOverride('advisor', 'display', nextDisplay);
+      lang = resolveLang({ configLanguage: language });
       dirty = true;
     } else if (a === '--set-currency') {
       const cur = String(args[++i] || '').trim().toUpperCase();
@@ -346,6 +347,75 @@ export async function runConfigCli(args) {
       });
       setOverride('advisor', 'providers', nextProviders);
       dirty = true;
+    } else if (a === '--set-plan') {
+      const raw = String(args[++i] || '').trim();
+      let id = '';
+      let plan = '';
+      if (raw.includes('=')) {
+        const eq = raw.indexOf('=');
+        id = raw.slice(0, eq).trim().toLowerCase();
+        plan = raw.slice(eq + 1).trim().toLowerCase();
+      } else {
+        id = raw.toLowerCase();
+        if (args[i + 1] && !args[i + 1].startsWith('--')) {
+          plan = String(args[++i] || '').trim().toLowerCase();
+        }
+      }
+      if (!id || !plan) throw new Error(t('config.planUsage', {}, lang));
+      const { resolveProviders, PLAN_POOL_WEIGHTS } = await import('./model-advisor.mjs');
+      const list = resolveProviders({
+        baseProviders: cfg.advisor?.providers,
+        legacyChannels: cfg.advisor?.channels,
+        legacyRelays: cfg.advisor?.relays,
+      });
+      const target = list.find((p) => p.id.toLowerCase() === id);
+      if (!target) throw new Error(t('config.providerNotFound', { id }, lang));
+      if (target.kind !== 'subscription') throw new Error(t('config.planSubscriptionOnly', { id }, lang));
+      if (['none', 'null', 'auto', 'clear', 'reset'].includes(plan)) {
+        delete target.plan;
+      } else {
+        if (!Object.prototype.hasOwnProperty.call(PLAN_POOL_WEIGHTS, plan)) {
+          throw new Error(t('config.invalidPlan', { plan, valid: Object.keys(PLAN_POOL_WEIGHTS).join(', ') }, lang));
+        }
+        target.plan = plan;
+      }
+      setOverride('advisor', 'providers', list);
+      dirty = true;
+    } else if (a === '--set-pool-weight') {
+      const raw = String(args[++i] || '').trim();
+      let id = '';
+      let weightRaw = '';
+      if (raw.includes('=')) {
+        const eq = raw.indexOf('=');
+        id = raw.slice(0, eq).trim().toLowerCase();
+        weightRaw = raw.slice(eq + 1).trim();
+      } else {
+        id = raw.toLowerCase();
+        if (args[i + 1] && !args[i + 1].startsWith('--')) {
+          weightRaw = String(args[++i] || '').trim();
+        }
+      }
+      if (!id || !weightRaw) throw new Error(t('config.poolWeightUsage', {}, lang));
+      const { resolveProviders } = await import('./model-advisor.mjs');
+      const list = resolveProviders({
+        baseProviders: cfg.advisor?.providers,
+        legacyChannels: cfg.advisor?.channels,
+        legacyRelays: cfg.advisor?.relays,
+      });
+      const target = list.find((p) => p.id.toLowerCase() === id);
+      if (!target) throw new Error(t('config.providerNotFound', { id }, lang));
+      if (target.kind !== 'subscription') throw new Error(t('config.poolWeightSubscriptionOnly', { id }, lang));
+      if (['auto', 'none', 'null', 'reset'].includes(weightRaw.toLowerCase())) {
+        delete target.poolWeight;
+      } else {
+        const n = Number(weightRaw);
+        if (!Number.isFinite(n) || n < 0.2 || n > 10) {
+          throw new Error(t('config.invalidPoolWeight', { raw: weightRaw }, lang));
+        }
+        target.poolWeight = Math.round(n * 100) / 100;
+      }
+      setOverride('advisor', 'providers', list);
+      dirty = true;
     } else if (a === '--upsert-provider' || a === '--upsert-provider-file' || a === '--upsert-relay' || a === '--upsert-relay-file') {
       const isFile = a.endsWith('-file');
       const isRelayFlag = a.includes('-relay');
@@ -413,13 +483,14 @@ export async function runConfigCli(args) {
     }
   }
 
+  lang = resolveLang({ configLanguage: cfg.advisor?.display?.language });
+
   if (dirty) {
     overrides.schemaVersion = overrides.schemaVersion || 1;
     writeJsonAtomic(CONFIG_PATH, overrides);
   }
 
   if (action === 'help') {
-    const lang = resolveLang();
     process.stdout.write(
       [
         t('config.helpUsage', {}, lang),
@@ -430,6 +501,7 @@ export async function runConfigCli(args) {
         '  --set-ponytail-mode compact|full | --set-inbox <dir> | --set-image-threshold <tokens>',
         t('config.helpDisplay', {}, lang),
         t('config.helpTtl', {}, lang),
+        t('config.helpPlan', {}, lang),
         '  --upsert-provider-file "<json>" | --upsert-provider \'<json>\' | --toggle-provider <id> on|off | --remove-provider <id>',
         t('config.helpAliases', {}, lang),
         '  --toggle-context|image|cleanup|handoff|accelerate|codegraph-auto|ponytail-auto|contract-guard|lane-guard|shell-guard|contract-inject on|off',
@@ -443,7 +515,7 @@ export async function runConfigCli(args) {
     const hookStates = desiredHookStates(cfg);
     const enabled = {};
     for (const [id, nextEnabled] of Object.entries(hookStates)) {
-      if (!hooks[id] || typeof hooks[id] !== 'object' || Array.isArray(hooks[id])) throw new Error(`Missing hook group: ${id}`);
+      if (!hooks[id] || typeof hooks[id] !== 'object' || Array.isArray(hooks[id])) throw new Error(t('config.missingHookGroup', { id }, lang));
       enabled[id] = hooks[id].enabled = nextEnabled;
     }
     writeJsonAtomic(hooksFile, hooks);

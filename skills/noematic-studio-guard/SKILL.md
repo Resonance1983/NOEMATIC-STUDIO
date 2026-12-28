@@ -27,6 +27,7 @@ Use `scripts/config-cli.mjs` for configuration and diagnostics (`scripts/context
    - Unified provider management (official subscriptions / PAYG APIs / custom API gateways like OpenRouter, LiteLLM, or corporate proxies): extract non-secret fields `{ id, name, kind, allowModels?, multiplier?, multipliers?, pricing?, aliases? }` (**never store API keys, tokens, or private URLs**; supports multipliers or direct per-model `pricing` overrides), then run:
      - Add/update: `node "<plugin_root>/scripts/config-cli.mjs" --upsert-provider-file "<tmp.json>"` (prefer file input on Windows PowerShell 5.1; bash/zsh may use `--upsert-provider '<json>'`)
      - Inspect/toggle/remove: `--list-providers`, `--toggle-provider <id> on|off`, `--remove-provider <id>` (legacy `--set-channel` / `--upsert-relay(-file)` / `--toggle-relay` / `--remove-relay` remain supported)
+     - Subscription plan durability & pool weight: `--set-plan <id>=<plan|none>` (e.g., `plus`, `pro`, `max`, `ultra`), `--set-pool-weight <id>=<num|auto>`
    - Budget, display language, currency & FX rate:
      - `--set-budget <saver|balanced|quality>`
      - `--set-language <auto|en|zh>` (`auto` follows system locale)
@@ -35,11 +36,15 @@ Use `scripts/config-cli.mjs` for configuration and diagnostics (`scripts/context
    - Custom refresh TTLs: `--set-ttl authority=3d`, `--set-ttl fx=12h`, `--set-ttl quota=30m` (supports `m` / `h` / `d`)
    - Force refresh cache: `node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --refresh` (or individual `--refresh-authority` / `--refresh-quotas` / `--refresh-fx`)
 
-4. **Cross-Agent Sync (Claude Code / Codex / Gemini CLI)**:
+4. **Deferred Piggyback Verification Queue (`verify-queue.mjs`)**:
+   - Inspect queued low-risk items: `node "<plugin_root>/scripts/verify-queue.mjs" list "<project_dir>" [--json]`
+   - Clear passed or all items: `node "<plugin_root>/scripts/verify-queue.mjs" resolve "<project_dir>" --ids "pv-001,pv-002"` (or `clear "<project_dir>"`)
+
+5. **Cross-Agent Sync (Claude Code / Codex / Gemini CLI)**:
    - Preview: `node "<plugin_root>/scripts/sync-agents.mjs" dry-run`
    - Sync: `node "<plugin_root>/scripts/sync-agents.mjs" sync [--targets codex,claude,gemini|all]` (syncs OS-filtered pitfalls and personal preferences without touching plugin source)
    - Add universal environment pitfall: `node "<plugin_root>/scripts/sync-agents.mjs" add-pitfall "<entry>"`
 
-5. **Install or Update Locally from Source Repo**:
+6. **Install or Update Locally from Source Repo**:
    - Preview: `node "<source_repo>/scripts/install-local.mjs" --dry-run`
    - Install/overwrite (auto-backs up previous version to `~/.agents/global/backups/`): `node "<source_repo>/scripts/install-local.mjs" --force`

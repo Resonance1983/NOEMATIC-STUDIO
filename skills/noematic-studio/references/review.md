@@ -34,6 +34,16 @@ Check statuses are `pass`, `fail`, or `pending`. Finding severities are `blocker
 
 - **External / MCP CLI Audits (`cli-brain audit` / `mcp_cli`)**: when `contract.json` locks `roles.auditor` to `external_cli` (`claude` / `codex`) or `mcp_cli`, do NOT dispatch it to the shell-disabled `noematic-studio-auditor` subagent (`auto-accelerate` blocks this unless marked `[HOST-PREAUDIT-ONLY]`). Instead, Manager compiles the diff/evidence bundle and runs `cli-brain audit --project "<project_dir>" --input "<bundle>"` (verifying `last-cli-brain.json`) or the locked read-only MCP tool directly.
 
+## Deferred Piggyback Verification
+
+- **Immediate Audit vs. Deferred Piggyback**: changes touching high-risk paths, core business logic, security boundaries, `protectedPaths`, or public APIs always require immediate standalone audit. Small/medium low-risk changes that do not justify a standalone audit (e.g., UI alignment tweaks, copy/style fixes, non-critical polish) may be queued instead:
+  ```text
+  node "<plugin_root>/scripts/verify-queue.mjs" add "<project_dir>" --summary "..." --files "a.js,b.js" --risk "..." --self-check "..."
+  ```
+  (On Windows PowerShell 5.1, pass `--from-file "<item.json>"` to avoid quoting issues.)
+- **Automatic Hook Injection**: items stored in `.agents/noematic-studio/pending-verifications.json` (auto-added to `.git/info/exclude`) are automatically appended (`[Noematic Studio Pending Verifications]`) to the next `noematic-studio-auditor` dispatch (`auto-accelerate`) and `cli-brain audit` invocation (opt out only with `--no-pending-verify`). `SessionStart` surfaces the pending count and nudges once `>= 5` items accumulate.
+- **Verification & Resolution**: alongside the main audit, the Auditor inspects the **latest code state** against each queued item's risk focus and emits an explicit `pass` or `issue` verdict per `pv-xxx` ID. Once passed, Manager clears verified entries via `node "<plugin_root>/scripts/verify-queue.mjs" resolve "<project_dir>" --ids "pv-001,pv-002"` (or `--all`).
+
 ## Layered Pitfall Ledger (L3 Project vs L1 Global)
 
 Persist reproducible, reusable root causes by scope:

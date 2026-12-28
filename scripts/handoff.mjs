@@ -13,6 +13,7 @@ import {loadGuardConfig,globalPath} from './runtime-config.mjs';
 import {buildPreferencesDigest} from './preferences.mjs';
 import {getAdvisorCacheStatus} from './model-advisor.mjs';
 import {resolveLang,t} from './i18n.mjs';
+import {PENDING_VERIFY_REL,readPendingVerifications} from './verify-queue.mjs';
 
 export const STUDIO_REL_DIR = '.agents/noematic-studio';
 export const DEFAULT_HANDOFF_REL = '.agents/noematic-studio/handoff.md';
@@ -134,6 +135,7 @@ export function ensureStudioLayout(projectRoot, settings = loadHandoffSettings(p
       normalizeGitEntry(settings.relativePath, false),
       normalizeGitEntry(settings.historyRelativeDir, true),
       resolveProjectStudioDir(root).rel+'/last-cli-brain.json',
+      PENDING_VERIFY_REL,
       '.codegraph/',
     ].filter(Boolean);
     ensureGitExcludeEntries(root, entries);
@@ -364,7 +366,7 @@ function handleSessionStartHook() {
           ? `、派活异常兜底(Manager自主决策=${Boolean(df.allowManagerDecision)},必须告知用户=${Boolean(df.mustNotifyUser)},保持独立审计=${Boolean(df.preserveAuditIndependence)})`
           : '';
         modelNotices.push(
-          `[Noematic Studio L3 项目契约生效] ${sanitizeInline(contract.project, 80)}（${contract.contractPath}）：${greenLabel}、受保护路径 ${protectedCnt} 条、禁写目录 ${forbidden} 个、允许 push=${Boolean(contract.git?.allowPush)}${roleSummary ? `、锁定角色(${roleSummary})` : ''}${reviewSummary}${fallbackSummary}。`,
+          `[Noematic Studio L3 项目契约生效] ${sanitizeInline(contract.project, 80)}（${contract.contractPath}）：${greenLabel}、受保护路径 ${protectedCnt} 条、禁写目录 ${forbidden} 个、允许 push=${Boolean(contract.git?.allowPush)}${roleSummary ? `、锁定角色(${roleSummary})` : ''}${reviewSummary}${fallbackSummary}；团队按需编组，边界清晰的小改动由 Manager 直接处理无需派 Executor，锁定角色在派发对应角色时生效。`,
         );
       } else {
         const studioInfo = resolveProjectStudioDir(root);
@@ -379,6 +381,28 @@ function handleSessionStartHook() {
               t('handoffContractHint', { project: sanitizeInline(path.basename(path.resolve(root)), 80), studio: studioInfo.rel }, lang),
             );
           }
+        }
+      }
+
+      const pendingQueue = readPendingVerifications(root);
+      if (pendingQueue.items.length > 0) {
+        const latest = pendingQueue.items[pendingQueue.items.length - 1];
+        const latestSummary = sanitizeInline(latest.summary, 100);
+        const projName = sanitizeInline(path.basename(path.resolve(root)), 80);
+        if (lang === 'zh') {
+          const nudge = pendingQueue.items.length >= 5
+            ? `（已积压 ${pendingQueue.items.length} 项，建议尽快安排一次顺带核查并清理）`
+            : '';
+          modelNotices.push(
+            `[Noematic Studio 待顺带核查] ${projName} 有 ${pendingQueue.items.length} 项低风险变更待下次正式审计顺带核查（最新：${latest.id} ${latestSummary}）${nudge}。`,
+          );
+        } else {
+          const nudge = pendingQueue.items.length >= 5
+            ? ` (${pendingQueue.items.length} accumulated — consider running a batch piggyback review soon)`
+            : '';
+          modelNotices.push(
+            `[Noematic Studio Pending Verifications] ${projName} has ${pendingQueue.items.length} low-risk change(s) queued for the next formal audit (latest: ${latest.id} ${latestSummary})${nudge}.`,
+          );
         }
       }
     } catch (error) {

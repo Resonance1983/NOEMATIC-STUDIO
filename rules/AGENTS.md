@@ -10,13 +10,15 @@
 1. **Keep all project-level plugin artifacts under `.agents/noematic-studio/`**:
    - `contract.json`: project machine contract (locked role models, lane boundaries, forbidden write roots; tracked in Git).
    - `PITFALLS.md`: project-specific root-cause pitfall ledger (tracked in Git).
-   - `handoff.md`, `history/`, `images/`, `last-cli-brain.json`, and root `.codegraph/`: automatically added to `.git/info/exclude`.
+   - `handoff.md`, `history/`, `images/`, `last-cli-brain.json`, `pending-verifications.json`, and root `.codegraph/`: automatically added to `.git/info/exclude`.
 2. **Keep the repository root clean**: place temporary plans and scratch scripts in the conversation artifact directory (or `scratch/`); place long-lived documentation under `docs/`.
 
 ## 2. Project Contract & Three-Lane Routing (On-Demand, Zero Daily Friction)
 1. **Stay lightweight in casual chats without a contract**: if the current project has no `contract.json` and the user did not explicitly invoke `/noematic-studio`, do not force ceremony or lane announcements—just help efficiently.
 2. **When a project contract exists or `/noematic-studio` is explicitly invoked**:
    - Read `contract.json` first and honor locked role models, `forbiddenWriteRoots`, and Git rules; never silently downgrade models or write outside allowed paths.
+   - **Manager-Autonomous Team Sizing**: never force a fixed role template or spawn an Executor for clear, bounded tasks—handle them directly as Manager. When starting from vague or exploratory ideas (e.g., concept design or unfamiliar domains), pair Manager with `research` or custom `define_subagent` roles (`researcher` / `designer`) before formal engineering. Keep **author ≠ auditor** and write-guard boundaries non-negotiable whenever formal auditing or protected paths apply.
+   - **Deferred Piggyback Verification**: small/medium low-risk changes (e.g., UI alignment tweaks, copy/style fixes) that do not warrant an immediate standalone audit are logged via `verify-queue.mjs` (`.agents/noematic-studio/pending-verifications.json`) and automatically verified against the latest code state during the next formal audit. High-risk, core, security, public API, or protected-path changes still require immediate independent audit.
    - **Autonomous Delegation Fallback & Mandatory Reporting**: if a delegated role (subagent or external CLI) fails to finish due to timeout, sandbox/environment failure, crash, or quota exhaustion, the Manager may autonomously decide how to proceed (e.g., verify completed edits and finish remaining work directly, switch to a backup channel/role, or split and retry), but **MUST explicitly inform the user** of the failure reason, completed progress, and fallback decision—and must never compromise independent audit integrity.
    - Route by change scope: **Green Lane** (small, bounded local tweaks edited and verified directly), **Yellow Lane** (multi-file or core changes delegated to an Executor with unit tests, plus a read-only Auditor for high-risk boundaries), **Red Lane** (cross-module refactors starting with L1/L2 pre-planning and `model-advisor` role recommendations, waiting for approval before editing).
    - Never delegate external/MCP CLI audits to the shell-disabled read-only subagent; the Manager runs `cli-brain audit` or read-only MCP tools directly.

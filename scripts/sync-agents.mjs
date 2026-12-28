@@ -238,7 +238,7 @@ function getTargets(includeGemini = false, home) {
   return targets;
 }
 
-function normalizeTargets(targets) {
+function normalizeTargets(targets, lang = resolveLang()) {
   if (targets == null) return null;
   const aliases = new Map([
     ['codex', 'codex-cli'], ['codex-cli', 'codex-cli'],
@@ -251,7 +251,7 @@ function normalizeTargets(targets) {
     if (name === 'all') {
       for (const agent of aliases.values()) selected.add(agent);
     } else {
-      if (!aliases.has(name)) throw new Error(`Unknown target: ${target}`);
+      if (!aliases.has(name)) throw new Error(t('sync.unknownTarget', { target }, lang));
       selected.add(aliases.get(name));
     }
   }
@@ -259,7 +259,8 @@ function normalizeTargets(targets) {
 }
 
 export function runSync({dryRun=false,includeGemini=false,targets=null,refreshDefaultPitfalls=false,homeDir=home(),globalDir=globalPath(homeDir),platform=process.platform}={}) {
-  const selected = normalizeTargets(targets);
+  const lang = resolveLang({ globalDir });
+  const selected = normalizeTargets(targets, lang);
   includeGemini = includeGemini || Boolean(selected?.has('gemini-cli'));
   const GLOBAL_AGENTS_DIR=globalDir, GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md');
   const options={globalDir,homeDir,platform};
@@ -270,7 +271,6 @@ export function runSync({dryRun=false,includeGemini=false,targets=null,refreshDe
   const runtime = installGlobalRuntime(dryRun, refreshDefaultPitfalls,options);
   const block = DEFAULT_GLOBAL_PITFALLS;
 
-  const lang = resolveLang({ globalDir });
   const markdownSync = [];
   for (const tTarget of getTargets(includeGemini,homeDir)) {
     if (selected && !selected.has(tTarget.agent)) continue;
@@ -390,7 +390,7 @@ function main() {
   const refreshDefaultPitfalls = args.includes('--refresh-defaults');
   const targetIndex = args.indexOf('--targets');
   if (targetIndex !== -1 && (!args[targetIndex + 1] || args[targetIndex + 1].startsWith('--'))) {
-    throw new Error('--targets requires a comma-separated list or all');
+    throw new Error(t('sync.targetsRequired', {}, resolveLang()));
   }
   const targets = targetIndex === -1 ? null : args[targetIndex + 1].split(',');
   if (cmd === 'sync') {

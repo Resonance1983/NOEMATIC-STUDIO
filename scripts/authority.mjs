@@ -88,4 +88,4 @@ export async function loadFxRate({globalDir=globalPath(),cachePath=path.join(glo
     return {...current,refreshed:false,fallbackReason:'汇率源不可用，沿用本地汇率'};
   }
 }
-if (direct(import.meta.url)) console.log(JSON.stringify(await loadAuthorityMatrix({feedUrl:arg('--feed'),forceRefresh:process.argv.includes('--refresh')}),null,2));
+if (direct(import.meta.url)) console.log(JSON.stringify(await loadAuthorityMatrix({feedUrl:arg('--feed')||DEFAULT_AUTHORITY_FEED_URL,forceRefresh:process.argv.includes('--refresh')}),null,2));

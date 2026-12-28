@@ -300,4 +300,48 @@ test('v1.5.0: bilingual shell-guard (incl. standalone global copy), contract-gua
   // 4. Default authorityFeedUrl points to GitHub raw defaults/authority-models.json
   const defaults = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'defaults', 'guard-config.default.json'), 'utf8'));
   assert.match(defaults.advisor.authorityFeedUrl, /^https:\/\/raw\.githubusercontent\.com\/Resonance1983\/NOEMATIC-STUDIO\/main\/defaults\/authority-models\.json$/);
+
+  // 5. P2-4 boundary assertions: standalone shell-guard reads guard-config.json when NOEMATIC_LANG is unset, and Chinese hooksSyncHint
+  const envNoLang = { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir };
+  delete envNoLang.NOEMATIC_LANG;
+  fs.writeFileSync(path.join(globalDir, 'guard-config.json'), JSON.stringify({
+    advisor: { display: { language: 'en', currency: 'auto' } },
+  }));
+  const shellFromCfgEn = JSON.parse(execFileSync(
+    process.execPath,
+    [standaloneShell, '--hook', 'pre-tool-use'],
+    {
+      env: envNoLang,
+      input: JSON.stringify({ cwd: proj, toolCall: { name: 'run_command', args: { CommandLine: `git -C "${proj}" push origin main` } } }),
+      encoding: 'utf8',
+    },
+  ));
+  assert.match(shellFromCfgEn.reason, /\[Noematic Studio Git Guard\] Project contract \(V15Proj\) forbids git push/);
+
+  fs.writeFileSync(path.join(globalDir, 'guard-config.json'), JSON.stringify({
+    advisor: { display: { language: 'zh', currency: 'auto' } },
+  }));
+  const shellFromCfgZh = JSON.parse(execFileSync(
+    process.execPath,
+    [standaloneShell, '--hook', 'pre-tool-use'],
+    {
+      env: envNoLang,
+      input: JSON.stringify({ cwd: proj, toolCall: { name: 'run_command', args: { CommandLine: `git -C "${proj}" push origin main` } } }),
+      encoding: 'utf8',
+    },
+  ));
+  assert.match(shellFromCfgZh.reason, /\[Noematic Studio Git 守卫\] 项目契约 \(V15Proj\) 明确禁止 git push/);
+
+  // Chinese hooksSyncHint when hooks.json drifts from guard-config.json
+  const envZh = { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir, NOEMATIC_LANG: 'zh' };
+  fs.copyFileSync(path.join(REPO_ROOT, 'hooks.json'), tmpHooks);
+  execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'config-cli.mjs'), '--toggle-image', 'off'], { env: envZh, encoding: 'utf8' });
+  const docDriftZh = JSON.parse(execFileSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'scripts', 'config-cli.mjs'), '--hooks-file', tmpHooks, '--doctor', proj],
+    { env: envZh, encoding: 'utf8' },
+  ));
+  assert.deepEqual(docDriftZh.L2_pluginGuards.hooksOutOfSync, ['noematic-studio-image-guard']);
+  assert.match(docDriftZh.L2_pluginGuards.hooksSyncHint, /检测到已安装插件 hooks\.json 与 guard-config\.json 开关不同步/);
+  assert.match(docDriftZh.L2_pluginGuards.hooksSyncHint, /--sync-hooks/);
 });

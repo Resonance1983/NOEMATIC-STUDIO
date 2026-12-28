@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {loadAuthorityMatrix,loadFxRate,DEFAULT_FX_RATE} from '../scripts/authority.mjs';
-import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown,normalizeModelId,resolveProviders} from '../scripts/model-advisor.mjs';
+import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown,normalizeModelId,resolveProviders,sanitizeProvider,PLAN_POOL_WEIGHTS,HOST_PLAN_SCALE} from '../scripts/model-advisor.mjs';
 import {readCodexLocalQuota,parseAgyUsageJson,readAntigravityCliQuota} from '../scripts/quotas.mjs';
+import {installLocal} from '../scripts/install-local.mjs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
@@ -47,7 +48,7 @@ test('planner quota TTL and independent auditor',async t=>{
  const options={globalDir,nowMs,fxRate:7,probeQuotasImpl,includeFrontend:true,includeTester:true};
  const result=await recommendPlan(options);
  assert.notEqual(result.recommendations.executor.id,result.recommendations.auditor.id);
- assert.equal(Object.keys(result.recommendations).length,6);
+ assert.equal(Object.keys(result.recommendations).length,5);
  await recommendPlan(options);assert.equal(calls,1);
  assert.equal(getAdvisorCacheStatus(options).quotas.stale,false);
  await recommendPlan({...options,forceRefreshQuotas:true});assert.equal(calls,2);
@@ -56,7 +57,14 @@ test('planner quota TTL and independent auditor',async t=>{
 test('quota probes extract numeric fields only',t=>{
  const dir=temp(t);
  fs.writeFileSync(path.join(dir,'a.jsonl'),JSON.stringify({payload:{rate_limits:{primary:{used_percent:25,resets_at:1800000000},secondary:{used_percent:20},plan_type:'plus'},text:'private'}}));
- const q=readCodexLocalQuota({sessionsDir:dir});assert.equal(q.left5h,75);assert.equal(q.leftWeek,80);assert.equal(q.host,'codex');assert.ok(!JSON.stringify(q).includes('private'));
+ const q=readCodexLocalQuota({sessionsDir:dir});
+ assert.equal(q.left5h,75);assert.equal(q.leftWeek,80);assert.equal(q.host,'codex');
+ assert.equal(q.plan,'plus');assert.equal(q.label,'Codex Plus');
+ assert.ok(!JSON.stringify(q).includes('private'));
+ const dirNoPlan=temp(t);
+ fs.writeFileSync(path.join(dirNoPlan,'b.jsonl'),JSON.stringify({payload:{rate_limits:{primary:{used_percent:10}}}}));
+ const q2=readCodexLocalQuota({sessionsDir:dirNoPlan});
+ assert.equal(q2.plan,null);assert.equal(q2.label,'Codex');
 });
 
 test('malformed cache falls back to seed and quota failure is nonblocking',async t=>{
@@ -273,12 +281,12 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
 
  // 6. Subscription Plan A: >=50% gentle throttle (0.35x) vs 20-50% mid-quota early braking (0.65x + label) + leverage protection
  const subHealthy=await recommendPlan({
-  globalDir,nowMs,fxRate:7,task:'standard',budgetMode:'balanced',forceRefreshQuotas:true,
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager','architect','executor','auditor'],budgetMode:'balanced',forceRefreshQuotas:true,
   providers:[{id:'codex',name:'Codex',kind:'subscription',enabled:true,quotaHost:'codex',allowModels:['openai']}],
   probeQuotasImpl:()=>({hosts:{codex:{left5h:80,leftWeek:90}},available:true,warnings:[]}),
  });
  const subMid=await recommendPlan({
-  globalDir,nowMs,fxRate:7,task:'standard',budgetMode:'balanced',forceRefreshQuotas:true,
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager','architect','executor','auditor'],budgetMode:'balanced',forceRefreshQuotas:true,
   providers:[{id:'codex',name:'Codex',kind:'subscription',enabled:true,quotaHost:'codex',allowModels:['openai']}],
   probeQuotasImpl:()=>({hosts:{codex:{left5h:35,leftWeek:80}},available:true,warnings:[]}),
  });
@@ -289,7 +297,7 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
 
  // 7. closeCandidates triggers when >=3 within <=1.0 and is suppressed on locked roles
  const paygStd=await recommendPlan({
-  globalDir,nowMs,fxRate:7,task:'standard',budgetMode:'balanced',includeFrontend:true,includeTester:true,
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager','architect','executor','auditor'],budgetMode:'balanced',includeFrontend:true,includeTester:true,
   channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
   probeQuotasImpl:noProbe,
  });
@@ -304,7 +312,7 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
   schemaVersion:1,project:'LockCloseCheck',roles:{architect:{mode:'subagent',model:'gpt-6.3-astra'}},
  }));
  const lockedArch=await recommendPlan({
-  globalDir,projectRoot,nowMs,fxRate:7,task:'standard',budgetMode:'balanced',
+  globalDir,projectRoot,nowMs,fxRate:7,task:'standard',roles:['manager','architect','executor','auditor'],budgetMode:'balanced',
   channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
   probeQuotasImpl:noProbe,
  });
@@ -432,4 +440,323 @@ test('Stage 2: agy usage JSON parser skips disabled 5h bucket, penalizes 0% week
  const subClaude=resolveProviders({overrideChannels:{claude:'subscription'}});
  assert.equal(subClaude.find(p=>p.id==='claude').enabled,true);
  assert.equal(subClaude.find(p=>p.id==='antigravity-claude').enabled,true);
+});
+
+test('v1.6.0: subscription plan durability, low-quota safety rails, and sanitizeProvider plan/poolWeight',async t=>{
+ const globalDir=temp(t),nowMs=Date.parse('2026-12-23T06:00:00.000Z');
+ assert.equal(PLAN_POOL_WEIGHTS.ultra,4.0);
+ assert.equal(PLAN_POOL_WEIGHTS.plus,1.0);
+
+ // sanitizeProvider keeps valid plan/poolWeight on subscriptions only, clamps poolWeight, strips secrets
+ const cleanSub=sanitizeProvider({id:'agy',kind:'subscription',plan:' Ultra ',poolWeight:12,apiKey:'secret'});
+ assert.equal(cleanSub.plan,'ultra');
+ assert.equal(cleanSub.poolWeight,10);
+ assert.equal('apiKey' in cleanSub,false);
+ const cleanPayg=sanitizeProvider({id:'ds',kind:'payg',plan:'ultra',poolWeight:4});
+ assert.equal('plan' in cleanPayg,false);
+ assert.equal('poolWeight' in cleanPayg,false);
+
+ const subProviders=[
+  {id:'antigravity',name:'Antigravity',kind:'subscription',enabled:true,quotaHost:'antigravity',plan:'ultra',allowModels:['google']},
+  {id:'codex',name:'Codex',kind:'subscription',enabled:true,quotaHost:'codex',allowModels:['openai']},
+ ];
+
+ // Antigravity Ultra at 78% beats Codex Plus (probed plan:'plus') at 98% for manager
+ const durabilityPlan=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:subProviders,
+  probeQuotasImpl:()=>({
+   hosts:{
+    antigravity:{left5h:84.6,leftWeek:78},
+    codex:{plan:'plus',left5h:98,leftWeek:98},
+   },
+   agyCliInstalled:true,available:true,warnings:[],
+  }),
+ });
+ assert.equal(durabilityPlan.recommendations.manager.providerId,'antigravity');
+ assert.equal(durabilityPlan.recommendations.manager.plan,'ultra');
+ assert.equal(durabilityPlan.recommendations.manager.poolWeight,4);
+ assert.equal(durabilityPlan.recommendations.manager.quotaLabel,'Ultra · 84.6/78%');
+ const md=formatPlanMarkdown(durabilityPlan,{lang:'en'});
+ assert.match(md,/antigravity\(Ultra\) 84\.6\/78%/);
+ assert.match(md,/codex\(Plus\) 98\/98%/);
+
+ // Ultra at 45% (headroom 1.8x) is NOT mid-quota throttled, whereas Plus at 45% IS mid-quota throttled
+ const ultraMidCheck=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:[subProviders[0]],
+  probeQuotasImpl:()=>({hosts:{antigravity:{left5h:45,leftWeek:60}},agyCliInstalled:true,available:true,warnings:[]}),
+ });
+ assert.equal(ultraMidCheck.recommendations.manager.quotaLabel,'Ultra · 45/60%');
+
+ const plusMidCheck=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:[subProviders[1]],
+  probeQuotasImpl:()=>({hosts:{codex:{plan:'plus',left5h:45,leftWeek:60}},available:true,warnings:[]}),
+ });
+ assert.match(plusMidCheck.recommendations.manager.quotaLabel,/^Plus · 45\/60%(?:（中水位节流）| \(mid-quota throttle\))$/);
+
+ // Low-quota <20% and <10% hard safety rails still override Ultra
+ const low20Plan=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:subProviders,
+  probeQuotasImpl:()=>({
+   hosts:{antigravity:{left5h:15,leftWeek:60},codex:{plan:'plus',left5h:98,leftWeek:98}},
+   agyCliInstalled:true,available:true,warnings:[],
+  }),
+ });
+ assert.equal(low20Plan.recommendations.manager.providerId,'codex');
+ assert.equal(low20Plan.recommendations.manager.plan,'plus');
+
+ const low10Plan=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:subProviders,
+  probeQuotasImpl:()=>({
+   hosts:{antigravity:{left5h:8,leftWeek:50},codex:{plan:'plus',left5h:98,leftWeek:98}},
+   agyCliInstalled:true,available:true,warnings:[],
+  }),
+ });
+ assert.equal(low10Plan.recommendations.manager.providerId,'codex');
+
+ // Unprobed subscription with explicit plan still gets durability uplift
+ const unprobedUltra=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:[subProviders[0]],
+  probeQuotasImpl:()=>({hosts:{},agyCliInstalled:false,available:false,warnings:[]}),
+ });
+ assert.ok(unprobedUltra.recommendations.manager.quotaAdj>0.8);
+ assert.match(unprobedUltra.recommendations.manager.quotaLabel,/^Ultra · /);
+
+ // 3P Antigravity (Claude) sub-pool scales down (0.2x -> 0.8 under Ultra) vs 1P Claude Code Pro (2.0),
+ // and balanced mode keeps value workhorse (gpt-6.2-sol) as executor while reserving flagships for high-leverage roles
+ assert.equal(HOST_PLAN_SCALE['antigravity-claude'],0.2);
+ const fullQuotaProviders=[
+  {id:'antigravity',name:'Antigravity',kind:'subscription',enabled:true,quotaHost:'antigravity',plan:'ultra',allowModels:['google']},
+  {id:'antigravity-claude',name:'Antigravity (Claude)',kind:'subscription',enabled:true,quotaHost:'antigravity-claude',plan:'ultra',allowModels:['anthropic']},
+  {id:'claude',name:'Claude Code',kind:'subscription',enabled:true,quotaHost:'claude',plan:'pro',allowModels:['anthropic']},
+  {id:'codex',name:'Codex',kind:'subscription',enabled:true,quotaHost:'codex',plan:'plus',allowModels:['openai']},
+ ];
+ const fullHosts={
+  antigravity:{left5h:100,leftWeek:100},
+  'antigravity-claude':{left5h:100,leftWeek:100},
+  claude:{plan:'pro',left5h:100,leftWeek:100},
+  codex:{plan:'plus',left5h:100,leftWeek:100},
+ };
+ const balancedFull=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager','architect','executor','auditor'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:fullQuotaProviders,
+  probeQuotasImpl:()=>({hosts:fullHosts,agyCliInstalled:true,available:true,warnings:[]}),
+ });
+ assert.equal(balancedFull.recommendations.executor.id,'gpt-6.2-sol');
+ assert.equal(balancedFull.recommendations.auditor.id,'claude-opus-5-5');
+ assert.equal(balancedFull.recommendations.auditor.providerId,'claude');
+ assert.equal(balancedFull.recommendations.auditor.poolWeight,2);
+
+ // Antigravity (Claude) alone under Ultra resolves to 0.8 poolWeight, overrideable via explicit poolWeight
+ const agyClaudeOnly=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['architect'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:[fullQuotaProviders[1]],
+  probeQuotasImpl:()=>({hosts:fullHosts,agyCliInstalled:true,available:true,warnings:[]}),
+ });
+ assert.equal(agyClaudeOnly.recommendations.architect.poolWeight,0.8);
+ const agyClaudeOverride=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['architect'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:[{...fullQuotaProviders[1],poolWeight:1.5}],
+  probeQuotasImpl:()=>({hosts:fullHosts,agyCliInstalled:true,available:true,warnings:[]}),
+ });
+ assert.equal(agyClaudeOverride.recommendations.architect.poolWeight,1.5);
+
+ // Quality mode still picks flagship for executor
+ const qualityFull=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['executor'],budgetMode:'quality',forceRefreshQuotas:true,
+  providers:fullQuotaProviders,
+  probeQuotasImpl:()=>({hosts:fullHosts,agyCliInstalled:true,available:true,warnings:[]}),
+ });
+ assert.equal(qualityFull.recommendations.executor.costTier,'flagship');
+});
+
+test('v1.6.0: Manager host-model affinity keeps close rivals, yields on heavy gaps, and disables on low quota',async t=>{
+ const globalDir=temp(t),nowMs=Date.parse('2026-12-23T06:00:00.000Z');
+ const noProbe=()=>({hosts:{},available:false,warnings:[]});
+
+ // 1. --current-model "Gemini Neon (High)" keeps gemini-4-neon over close rival gemini-4-carbon (even under quality/heavy)
+ const keepNeon=await recommendPlan({
+  globalDir,nowMs,fxRate:7,lang:'en',task:'heavy',roles:['manager'],budgetMode:'quality',
+  currentModel:'Gemini Neon (High)',
+  providers:[{id:'antigravity',name:'Antigravity',kind:'payg',enabled:true,allowModels:['google'],multiplier:1}],
+  probeQuotasImpl:noProbe,
+ });
+ assert.equal(keepNeon.currentModel,'gemini-4-neon');
+ assert.equal(keepNeon.recommendations.manager.id,'gemini-4-neon');
+ assert.equal(keepNeon.recommendations.manager.hostAffinityBonus,3.5);
+ assert.match(keepNeon.recommendations.manager.reason,/Current chat model affinity \(\+3\.5\)/);
+
+ // When closeCandidates triggers on manager (>=3 within 1.0pt), active chat badge renders in both en & zh
+ const closeAffinity=await recommendPlan({
+  globalDir,nowMs,fxRate:7,lang:'zh',task:'heavy',roles:['manager'],budgetMode:'quality',
+  currentModel:'Gemini Neon (High)',managerHostAffinityBonus:0.5,
+  providers:[
+   {id:'antigravity',name:'Antigravity',kind:'payg',enabled:true,allowModels:['gemini-4-neon','gemini-4-carbon'],multiplier:1},
+   {id:'claude',name:'Claude',kind:'payg',enabled:true,allowModels:['claude-opus-5-5'],multiplier:1},
+  ],
+  probeQuotasImpl:noProbe,
+ });
+ assert.equal(closeAffinity.closeCandidates.manager?.length,3);
+ const neonClose=closeAffinity.closeCandidates.manager.find(c=>c.id==='gemini-4-neon');
+ assert.ok(neonClose);
+ assert.equal(neonClose.rank,1);
+ assert.equal(neonClose.hostAffinityBonus,0.5);
+ assert.match(formatPlanMarkdown(closeAffinity,{lang:'zh'}),/\+0\.5\(当前对话\)/);
+ assert.match(formatPlanMarkdown(closeAffinity,{lang:'en'}),/\+0\.5\(active chat\)/);
+
+ // 2. Weak current model claude-sonnet-5-5 on heavy still switches to significantly stronger gpt-6.3-astra
+ const switchStronger=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'heavy',roles:['manager'],budgetMode:'balanced',
+  currentModel:'claude-sonnet-5-5',
+  channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
+  probeQuotasImpl:noProbe,
+ });
+ assert.equal(switchStronger.currentModel,'claude-sonnet-5-5');
+ assert.equal(switchStronger.recommendations.manager.id,'gpt-6.3-astra');
+ assert.equal(switchStronger.recommendations.manager.hostAffinityBonus,0);
+
+ // 3. Low quota disables host affinity bonus
+ const lowQuotaAffinity=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager'],budgetMode:'balanced',forceRefreshQuotas:true,
+  currentModel:'Gemini Neon (High)',
+  providers:[
+   {id:'antigravity',name:'Antigravity',kind:'subscription',enabled:true,quotaHost:'antigravity',allowModels:['google']},
+   {id:'codex',name:'Codex',kind:'subscription',enabled:true,quotaHost:'codex',allowModels:['openai']},
+  ],
+  probeQuotasImpl:()=>({
+   hosts:{antigravity:{left5h:12,leftWeek:50},codex:{left5h:90,leftWeek:90}},
+   agyCliInstalled:true,available:true,warnings:[],
+  }),
+ });
+ assert.equal(lowQuotaAffinity.recommendations.manager.providerId,'codex');
+ assert.equal(lowQuotaAffinity.recommendations.manager.hostAffinityBonus,0);
+
+ // 4. CLI --current-model works end-to-end
+ const cliEnv={...process.env,NOEMATIC_GLOBAL_DIR:globalDir,NOEMATIC_OFFLINE:'1'};
+ const cliOut=JSON.parse(execFileSync(process.execPath,[
+  path.join(REPO_ROOT,'scripts','model-advisor.mjs'),
+  'recommend','--task','light','--current-model','Gemini Neon (High)','--json',
+ ],{env:cliEnv,encoding:'utf8'}));
+ assert.equal(cliOut.currentModel,'gemini-4-neon');
+ assert.deepEqual(Object.keys(cliOut.recommendations),['manager']);
+});
+
+test('v1.6.0: dynamic role archetypes, customRole:archetype syntax, task-aware defaults, and P2-1/P2-3 regressions',async t=>{
+ const globalDir=temp(t),nowMs=Date.parse('2026-12-23T06:00:00.000Z');
+ const noProbe=()=>({hosts:{},available:false,warnings:[]});
+ const paygChannels={antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'};
+
+ // 1. Task-aware defaults when roles is omitted
+ const lightDefault=await recommendPlan({globalDir,nowMs,fxRate:7,task:'light',channels:paygChannels,probeQuotasImpl:noProbe});
+ assert.deepEqual(Object.keys(lightDefault.recommendations),['manager']);
+ assert.match(formatPlanMarkdown(lightDefault,{lang:'en'}),/handled directly by Manager in Green Lane/);
+ assert.match(formatPlanMarkdown(lightDefault,{lang:'zh'}),/由主会话 Manager 在绿道直接处理/);
+
+ const stdDefault=await recommendPlan({globalDir,nowMs,fxRate:7,task:'standard',channels:paygChannels,probeQuotasImpl:noProbe});
+ assert.deepEqual(Object.keys(stdDefault.recommendations),['manager','executor','auditor']);
+
+ const heavyDefault=await recommendPlan({globalDir,nowMs,fxRate:7,task:'heavy',channels:paygChannels,probeQuotasImpl:noProbe});
+ assert.deepEqual(Object.keys(heavyDefault.recommendations),['manager','architect','executor','auditor']);
+
+ // 2. Non-coding archetypes & customRole:archetype syntax (ASCII & CJK) + auditor archetype independence
+ const customPlan=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',
+  roles:['researcher','designer','gameplay-researcher:researcher','玩法调研员:researcher','sec-auditor:auditor','bad:nope'],
+  channels:paygChannels,probeQuotasImpl:noProbe,
+ });
+ assert.deepEqual(
+  Object.keys(customPlan.recommendations),
+  ['researcher','designer','gameplay-researcher','玩法调研员','sec-auditor'],
+ );
+ assert.equal(customPlan.recommendations['gameplay-researcher'].archetype,'researcher');
+ assert.equal(customPlan.recommendations['玩法调研员'].archetype,'researcher');
+ assert.equal(customPlan.recommendations['gameplay-researcher'].id,customPlan.recommendations.researcher.id);
+ assert.equal(customPlan.recommendations['sec-auditor'].archetype,'auditor');
+ assert.ok(customPlan.warnings.some(w=>w.includes('bad:nope')));
+
+ // CLI supports customRole:archetype tokens
+ const cliEnv={...process.env,NOEMATIC_GLOBAL_DIR:globalDir,NOEMATIC_OFFLINE:'1'};
+ const cliCustom=JSON.parse(execFileSync(process.execPath,[
+  path.join(REPO_ROOT,'scripts','model-advisor.mjs'),
+  'recommend','--task','standard','--roles','gameplay-researcher:researcher,玩法调研员:researcher','--json',
+ ],{env:cliEnv,encoding:'utf8'}));
+ assert.deepEqual(Object.keys(cliCustom.recommendations),['gameplay-researcher','玩法调研员']);
+
+ // 3. P2-1: authority.mjs CLI entry defaults to DEFAULT_AUTHORITY_FEED_URL
+ const authoritySrc=fs.readFileSync(path.join(REPO_ROOT,'scripts','authority.mjs'),'utf8');
+ assert.match(authoritySrc,/feedUrl:\s*arg\('--feed'\)\s*\|\|\s*DEFAULT_AUTHORITY_FEED_URL/);
+ const cliAuth=JSON.parse(execFileSync(process.execPath,[
+  path.join(REPO_ROOT,'scripts','authority.mjs'),'--refresh',
+ ],{env:cliEnv,encoding:'utf8'}));
+ assert.equal(cliAuth.source,'seed');
+
+ // 4. P2-3: install-local.mjs no longer includes deleted 'presets' in allowed list
+ const installSrc=fs.readFileSync(path.join(REPO_ROOT,'scripts','install-local.mjs'),'utf8');
+ assert.doesNotMatch(installSrc,/'presets'/);
+ const srcDir=temp(t),dstDir=path.join(temp(t),'installed');
+ fs.writeFileSync(path.join(srcDir,'plugin.json'),JSON.stringify({name:'demo'}));
+ fs.mkdirSync(path.join(srcDir,'presets'),{recursive:true});
+ fs.writeFileSync(path.join(srcDir,'presets','legacy.md'),'old');
+ const dry=installLocal({source:srcDir,target:dstDir,dryRun:true});
+ assert.equal(dry.files.some(f=>f.includes('presets')),false);
+});
+
+test('v1.6.0 audit rework: block built-in role override, provider/model prefix, codex edu/unknown plan, legacy unknown plan neutrality',async t=>{
+ const globalDir=temp(t),nowMs=Date.parse('2026-12-23T06:00:00.000Z');
+ const noProbe=()=>({hosts:{},available:false,warnings:[]});
+ const paygChannels={antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'};
+
+ // 1. P1-2: built-in role archetype override (e.g. auditor:executor) is rejected into warnings
+ const overridePlan=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',
+  roles:['executor','auditor:executor','auditor:auditor','sec-auditor:auditor'],
+  channels:paygChannels,probeQuotasImpl:noProbe,
+ });
+ assert.equal('auditor:executor' in overridePlan.recommendations,false);
+ assert.ok(overridePlan.warnings.some(w=>w.includes('auditor:executor')));
+ assert.equal(overridePlan.recommendations.auditor.archetype,'auditor');
+ assert.notEqual(overridePlan.recommendations.auditor.id,overridePlan.recommendations.executor.id);
+ assert.equal(overridePlan.recommendations['sec-auditor'].archetype,'auditor');
+
+ // 2. P2-3: normalizeModelId handles provider/model prefix and still rejects group keys
+ const models=[
+  {id:'claude-sonnet-5-5',officialProvider:'claude',family:'anthropic',scores:{code:90}},
+  {id:'gpt-6.3-astra',officialProvider:'codex',family:'openai',scores:{code:96}},
+ ];
+ assert.equal(normalizeModelId('anthropic/claude-sonnet-5-5',models),'claude-sonnet-5-5');
+ assert.equal(normalizeModelId('openai/gpt-6.3-astra',models),'gpt-6.3-astra');
+ assert.equal(normalizeModelId('openrouter/anthropic/Claude Sonnet 5.5 (High)',models),'claude-sonnet-5-5');
+ assert.equal(normalizeModelId('openai/gpt',models),null);
+
+ // 3. P2-1: readCodexLocalQuota maps plan_type:"unknown" to null and recognizes "edu"
+ assert.equal(PLAN_POOL_WEIGHTS.edu,1.0);
+ const dirUnknown=temp(t);
+ fs.writeFileSync(path.join(dirUnknown,'u.jsonl'),JSON.stringify({payload:{rate_limits:{primary:{used_percent:15},plan_type:'unknown'}}}));
+ const qUnknown=readCodexLocalQuota({sessionsDir:dirUnknown});
+ assert.equal(qUnknown.plan,null);
+ assert.equal(qUnknown.label,'Codex');
+
+ const dirEdu=temp(t);
+ fs.writeFileSync(path.join(dirEdu,'e.jsonl'),JSON.stringify({payload:{rate_limits:{primary:{used_percent:20},plan_type:'edu'}}}));
+ const qEdu=readCodexLocalQuota({sessionsDir:dirEdu});
+ assert.equal(qEdu.plan,'edu');
+ assert.equal(qEdu.label,'Codex Edu');
+
+ // 4. P1-5: unknown legacy plan string does not distort subscription quotaAdj vs unset plan
+ const baseSub=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:[{id:'codex',name:'Codex',kind:'subscription',enabled:true,quotaHost:'codex',allowModels:['openai']}],
+  probeQuotasImpl:()=>({hosts:{codex:{left5h:60,leftWeek:60}},available:true,warnings:[]}),
+ });
+ const legacyPlanSub=await recommendPlan({
+  globalDir,nowMs,fxRate:7,task:'standard',roles:['manager'],budgetMode:'balanced',forceRefreshQuotas:true,
+  providers:[{id:'codex',name:'Codex',kind:'subscription',enabled:true,quotaHost:'codex',plan:'legacy_weird',allowModels:['openai']}],
+  probeQuotasImpl:()=>({hosts:{codex:{left5h:60,leftWeek:60}},available:true,warnings:[]}),
+ });
+ assert.equal(legacyPlanSub.recommendations.manager.quotaAdj,baseSub.recommendations.manager.quotaAdj);
 });

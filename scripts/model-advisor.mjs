@@ -21,13 +21,34 @@ const weights={
   executor:{code:.4,edit:.3,agent:.3},
   tester:{fix:.45,code:.35,agent:.2},
   auditor:{fix:.45,arch:.3,code:.25},
+  researcher:{arch:.4,chat:.35,fix:.25},
+  designer:{chat:.45,arch:.35,ui:.2},
 };
 const HIGH_LEVERAGE_ROLES=new Set(['architect','auditor']);
+const WORKHORSE_CODING_ROLES=new Set(['executor','frontend','tester']);
 const VALID_BUDGET_MODES=new Set(['saver','balanced','quality']);
 const VALID_PROVIDER_KINDS=new Set(['subscription','payg','relay']);
 const VALID_CURRENCIES=new Set(['CNY','USD']);
 const DEFAULT_BASELINE_BLENDED_USD=8.0;
 const DEFAULT_OUTPUT_WEIGHT=0.75;
+const DEFAULT_MANAGER_HOST_AFFINITY_BONUS=3.5;
+
+export const PLAN_POOL_WEIGHTS={
+  free:0.4,
+  starter:0.8,
+  plus:1.0,
+  edu:1.0,
+  pro:2.0,
+  team:2.2,
+  business:2.5,
+  max:4.0,
+  ultra:4.0,
+  enterprise:4.5,
+};
+// Third-party quota sub-pools inside a host plan (e.g. Antigravity's 3P Claude bucket is much tighter than its 1P Gemini pool).
+export const HOST_PLAN_SCALE={
+  'antigravity-claude':0.2,
+};
 
 export const DEFAULT_PROVIDERS=[
   {id:'antigravity',name:'Antigravity',kind:'subscription',enabled:true,quotaHost:'antigravity',allowModels:['google'],multiplier:1,multipliers:{},pricing:{},aliases:{}},
@@ -40,7 +61,7 @@ export const DEFAULT_PROVIDERS=[
 // Single unified log-cost slopes relative to $8/1M blended workhorse baseline (gpt-6.2-sol / claude-sonnet-5-5).
 const OVER_COST_WEIGHT={
   saver:{light:{workhorse:10,leverage:8},standard:{workhorse:7,leverage:3.5},heavy:{workhorse:4,leverage:.5}},
-  balanced:{light:{workhorse:6,leverage:5},standard:{workhorse:4.5,leverage:1},heavy:{workhorse:1,leverage:0}},
+  balanced:{light:{workhorse:6,leverage:5},standard:{workhorse:4.5,leverage:1},heavy:{workhorse:1.5,leverage:0}},
   quality:{light:{workhorse:1.5,leverage:1},standard:{workhorse:.5,leverage:0},heavy:{workhorse:0,leverage:0}},
 };
 const UNDER_COST_BONUS={
@@ -77,6 +98,39 @@ const clampMult=v=>{
   if(!Number.isFinite(n)||n<=0)return null;
   return Math.round(Math.max(0.05,Math.min(10,n))*1000)/1000;
 };
+const sanitizePlan=raw=>{
+  if(typeof raw!=='string')return undefined;
+  const s=raw.trim().toLowerCase();
+  return /^[a-z0-9_-]{1,24}$/.test(s)?s:undefined;
+};
+const sanitizePoolWeight=raw=>{
+  if(raw===null||raw===undefined||raw==='')return undefined;
+  const n=Number(raw);
+  if(!Number.isFinite(n)||n<=0)return undefined;
+  return Math.round(Math.max(0.2,Math.min(10,n))*100)/100;
+};
+const formatPlanName=plan=>plan?plan[0].toUpperCase()+plan.slice(1):'';
+const defaultRolesForTask=task=>task==='light'?['manager']:task==='heavy'?['manager','architect','executor','auditor']:['manager','executor','auditor'];
+const parseRoleToken=raw=>{
+  const token=String(raw||'').trim();
+  if(!token)return null;
+  const colonIdx=token.lastIndexOf(':');
+  if(colonIdx!==-1){
+    const roleName=token.slice(0,colonIdx).trim();
+    const archetype=token.slice(colonIdx+1).trim().toLowerCase();
+    const lowRole=roleName.toLowerCase();
+    if(Object.hasOwn(weights,lowRole)&&lowRole!==archetype){
+      return {key:token.toLowerCase(),archetype:null};
+    }
+    if(roleName&&Object.hasOwn(weights,archetype)){
+      const key=Object.hasOwn(weights,lowRole)?lowRole:roleName;
+      return {key,archetype};
+    }
+    return {key:token.toLowerCase(),archetype:null};
+  }
+  const low=token.toLowerCase();
+  return Object.hasOwn(weights,low)?{key:low,archetype:low}:{key:low,archetype:null};
+};
 const sanitizePricingEntry=raw=>{
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return null;
   const input=Number(raw.input);
@@ -94,6 +148,8 @@ export function sanitizeProvider(raw,defaultKind='payg'){
   const kind=VALID_PROVIDER_KINDS.has(rawKind)?rawKind:defaultKind;
   const enabled=raw.enabled!==false;
   const quotaHost=kind==='subscription'?String(raw.quotaHost||id).trim().toLowerCase():undefined;
+  const plan=kind==='subscription'?sanitizePlan(raw.plan):undefined;
+  const poolWeight=kind==='subscription'?sanitizePoolWeight(raw.poolWeight):undefined;
   const allowModels=Array.isArray(raw.allowModels)?raw.allowModels.map(x=>String(x||'').trim()).filter(Boolean):[];
   const multiplier=clampMult(raw.multiplier)??1;
   const multipliers={};
@@ -124,6 +180,8 @@ export function sanitizeProvider(raw,defaultKind='payg'){
     kind,
     enabled,
     ...(quotaHost?{quotaHost}:{}),
+    ...(plan?{plan}:{}),
+    ...(poolWeight!==undefined?{poolWeight}:{}),
     allowModels,
     multiplier,
     multipliers,
@@ -160,7 +218,11 @@ export function resolveProviders({baseProviders,legacyChannels,legacyRelays,over
         existing.kind=mode;
         existing.enabled=true;
         if(mode==='subscription')existing.quotaHost=existing.quotaHost||host;
-        else delete existing.quotaHost;
+        else{
+          delete existing.quotaHost;
+          delete existing.plan;
+          delete existing.poolWeight;
+        }
       }else{
         const fam=BRAND_FAMILY_ALIASES[host]||host;
         out.push(sanitizeProvider({
@@ -230,17 +292,30 @@ export function normalizeModelId(input,models=[],providers=[]){
     }
   }
   const groupKeys=buildGroupKeys(models);
-  const slug=canonicalSlug(raw);
-  if(!slug||groupKeys.has(slug))return null;
-  const slugHits=models.filter(m=>canonicalSlug(m.id)===slug);
-  if(slugHits.length===1)return slugHits[0].id;
-  const bare=stripVersionDigits(slug);
-  if(bare&&!groupKeys.has(bare)){
-    const bareHits=models.filter(m=>stripVersionDigits(canonicalSlug(m.id))===bare);
-    if(bareHits.length===1)return bareHits[0].id;
+  const matchCandidate=candidate=>{
+    const cLow=candidate.toLowerCase();
+    const cExact=models.find(m=>m.id.toLowerCase()===cLow);
+    if(cExact)return cExact.id;
+    const slug=canonicalSlug(candidate);
+    if(!slug||groupKeys.has(slug))return null;
+    const slugHits=models.filter(m=>canonicalSlug(m.id)===slug);
+    if(slugHits.length===1)return slugHits[0].id;
+    const bare=stripVersionDigits(slug);
+    if(bare&&!groupKeys.has(bare)){
+      const bareHits=models.filter(m=>stripVersionDigits(canonicalSlug(m.id))===bare);
+      if(bareHits.length===1)return bareHits[0].id;
+    }
+    const suffixHits=models.filter(m=>slug.startsWith(canonicalSlug(m.id)+'-'));
+    return suffixHits.length===1?suffixHits[0].id:null;
+  };
+  const directHit=matchCandidate(raw);
+  if(directHit)return directHit;
+  const slashIdx=raw.lastIndexOf('/');
+  if(slashIdx!==-1){
+    const tail=raw.slice(slashIdx+1).trim();
+    if(tail)return matchCandidate(tail);
   }
-  const suffixHits=models.filter(m=>slug.startsWith(canonicalSlug(m.id)+'-'));
-  return suffixHits.length===1?suffixHits[0].id:null;
+  return null;
 }
 
 const modelOfficialHost=m=>String(m?.officialProvider||m?.host||'').toLowerCase();
@@ -376,7 +451,9 @@ export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlHours,
     if(p.kind==='relay')return msg('relaySummary',{name:p.name,rules:p.allowModels.length?msg('ruleCount',{count:p.allowModels.length}):msg('allModels')});
     if(p.kind==='payg')return msg('paygSummary',{name:p.name});
     const q=cache?.quotas?.hosts?.[p.quotaHost||p.id.toLowerCase()];
-    return `${p.name}: `+(q?[q.left5h,q.leftWeek].filter(Number.isFinite).join('/')+'%':msg('unavailable'));
+    const pPlan=p.plan||(q?.plan&&String(q.plan).toLowerCase()!=='unknown'?String(q.plan).toLowerCase():null);
+    const label=pPlan?`${p.name}(${formatPlanName(pPlan)})`:p.name;
+    return `${label}: `+(q?[q.left5h,q.leftWeek].filter(Number.isFinite).join('/')+'%':msg('unavailable'));
   }).join(msg('separator'));
   return {
     budgetMode:resolvedBudget,
@@ -397,9 +474,11 @@ export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlHours,
 
 export async function recommendPlan({
   task='standard',
-  roles=['manager','architect','executor','auditor'],
+  roles,
   includeFrontend=false,
   includeTester=false,
+  currentModel,
+  managerHostAffinityBonus,
   projectRoot='',
   forceRefresh=false,
   forceRefreshAuthority=false,
@@ -435,6 +514,7 @@ export async function recommendPlan({
     authorityFeedUrl:DEFAULT_AUTHORITY_FEED_URL,
     fxFeedUrl:DEFAULT_FX_FEED_URL,
     budgetMode:'balanced',
+    managerHostAffinityBonus:DEFAULT_MANAGER_HOST_AFFINITY_BONUS,
     display:{language:'auto',currency:'auto',fxRate:null},
     ...loadGuardConfig({globalDir}).advisor,
   };
@@ -442,6 +522,10 @@ export async function recommendPlan({
   const effFxHours=resolveFxTtlHours(fxTtlHours,cfg);
   const effQuotaMins=Number.isFinite(Number(quotaTtlMinutes))&&Number(quotaTtlMinutes)>0?Number(quotaTtlMinutes):cfg.quotaTtlMinutes;
   lowQuotaWarnPercent??=cfg.lowQuotaWarnPercent;
+  const rawAffinity=managerHostAffinityBonus!==undefined?managerHostAffinityBonus:cfg.managerHostAffinityBonus;
+  const effHostAffinityBonus=Number.isFinite(Number(rawAffinity))
+    ?Math.round(Math.max(0,Math.min(10,Number(rawAffinity)))*100)/100
+    :DEFAULT_MANAGER_HOST_AFFINITY_BONUS;
   const activeBudget=resolveBudgetMode(budgetMode??cfg.budgetMode);
   const activeLang=resolveLang({language:lang,globalDir});
   const msg=(key,vars)=>t('advisor.'+key,vars,activeLang);
@@ -459,9 +543,22 @@ export async function recommendPlan({
   const activeSubHosts=new Set(activeProviders.filter(p=>p.kind==='subscription').map(p=>(p.quotaHost||p.id).toLowerCase()));
 
   task=/简单|轻|light/i.test(task)?'light':/复杂|重|大型|heavy/i.test(task)?'heavy':'standard';
-  const rawRequested=[...new Set([...(Array.isArray(roles)?roles:[]).map(r=>String(r||'').trim().toLowerCase()).filter(Boolean),...(includeFrontend?['frontend']:[]),...(includeTester?['tester']:[])])];
-  const requested=rawRequested.filter(r=>Boolean(weights[r]));
-  const unknownRoles=rawRequested.filter(r=>!weights[r]);
+  const baseRoles=roles===undefined?defaultRolesForTask(task):(Array.isArray(roles)?roles:[]);
+  const rawTokens=[...baseRoles,...(includeFrontend?['frontend']:[]),...(includeTester?['tester']:[])];
+  const seenRoleKeys=new Set();
+  const requestedEntries=[];
+  const unknownRoles=[];
+  for(const raw of rawTokens){
+    const parsed=parseRoleToken(raw);
+    if(!parsed)continue;
+    if(!parsed.archetype){
+      if(!unknownRoles.includes(parsed.key))unknownRoles.push(parsed.key);
+      continue;
+    }
+    if(seenRoleKeys.has(parsed.key))continue;
+    seenRoleKeys.add(parsed.key);
+    requestedEntries.push(parsed);
+  }
 
   const status=getAdvisorCacheStatus({
     globalDir,
@@ -526,12 +623,13 @@ export async function recommendPlan({
 
   let contract;
   try{if(projectRoot)contract=loadProjectContract(projectRoot);}catch{warnings.push(msg('invalidContract'));}
-  const recommendations={};
-  const closeCandidates={};
+  const normalizedCurrentModel=currentModel?normalizeModelId(currentModel,data.models,activeProviders):null;
+  const recommendationsByKey=new Map();
+  const closeCandidatesByKey=new Map();
   let executor;
 
-  const scoreRouteForModel=(m,role,provider)=>{
-    const roleScore=Object.entries(weights[role]).reduce((n,[k,w])=>n+w*(Number(m.scores?.[k])||0),0);
+  const scoreRouteForModel=(m,role,archetype,provider)=>{
+    const roleScore=Object.entries(weights[archetype]).reduce((n,[k,w])=>n+w*(Number(m.scores?.[k])||0),0);
     const officialPricing=getModelOfficialPricing(m);
     const officialRelCost=blendedUsd(officialPricing,activeFxRate,outputWeight)/baselineBlendedUsd;
     const derivedTier=deriveCostTier(officialRelCost);
@@ -545,6 +643,8 @@ export async function recommendPlan({
     let quotaKnown=false;
     let quotaLabel='';
     let priceHint='';
+    let plan=null;
+    let poolWeight=null;
 
     if(provider.kind==='subscription'){
       const hostKey=(provider.quotaHost||provider.id).toLowerCase();
@@ -552,15 +652,53 @@ export async function recommendPlan({
       const values=[quota?.left5h,quota?.leftWeek].filter(Number.isFinite);
       quotaKnown=values.length>0;
       const minLeft=quotaKnown?Math.min(...values):Infinity;
+      const probedPlan=quota?.plan&&String(quota.plan).toLowerCase()!=='unknown'?String(quota.plan).toLowerCase():null;
+      const effectivePlan=provider.plan||probedPlan||null;
+      const knownPlanWeight=effectivePlan&&Object.prototype.hasOwnProperty.call(PLAN_POOL_WEIGHTS,effectivePlan)?PLAN_POOL_WEIGHTS[effectivePlan]:undefined;
+      const hostScale=Object.prototype.hasOwnProperty.call(HOST_PLAN_SCALE,hostKey)?HOST_PLAN_SCALE[hostKey]:1.0;
+      const scaledPlanWeight=knownPlanWeight!==undefined?Math.round(Math.max(0.2,Math.min(10,knownPlanWeight*hostScale))*100)/100:undefined;
+      const effectivePoolWeight=provider.poolWeight??scaledPlanWeight??1.0;
+      const hasExplicitPlanOrWeight=Boolean(scaledPlanWeight!==undefined||provider.poolWeight!==undefined);
+      plan=effectivePlan;
+      poolWeight=effectivePoolWeight;
       penalty=minLeft<10?18:minLeft<lowQuotaWarnPercent?10:0;
-      quotaAdj=penalty?-penalty:(quotaKnown?1.5:0.8);
-      const midQuota=quotaKnown&&minLeft<50;
-      const subScale=activeBudget==='saver'?(midQuota?1.0:0.75):(midQuota?0.65:0.35);
-      costAdj=calcCostAdj(officialRelCost,role,task,activeBudget,subScale);
-      quotaLabel=quotaKnown
+      const isWorkhorseSub=WORKHORSE_CODING_ROLES.has(archetype);
+      let midQuota=false;
+      const calcSubScale=isMid=>{
+        if(activeBudget==='saver')return isMid?1.0:0.75;
+        if(activeBudget==='balanced'&&isWorkhorseSub)return isMid?0.95:0.75;
+        return isMid?0.65:0.35;
+      };
+      let subScale=calcSubScale(false);
+      if(penalty>0){
+        quotaAdj=-penalty;
+        midQuota=quotaKnown&&minLeft<50;
+        subScale=calcSubScale(midQuota);
+      }else if(quotaKnown){
+        const effectiveHeadroom=(minLeft/100)*effectivePoolWeight;
+        if(hasExplicitPlanOrWeight){
+          // Gentle tie-breaker: favors more durable pools on comparable models without overriding quality/value.
+          const durabilityDelta=Math.max(-0.8,Math.min(1.2,Math.log2(Math.max(0.15,effectiveHeadroom))*0.55));
+          quotaAdj=Number((1.5+durabilityDelta).toFixed(2));
+        }else{
+          quotaAdj=1.5;
+        }
+        midQuota=minLeft<30||(minLeft<50&&effectiveHeadroom<0.85);
+        subScale=calcSubScale(midQuota);
+      }else{
+        if(hasExplicitPlanOrWeight){
+          quotaAdj=Number((0.8+Math.max(-0.35,Math.min(0.6,Math.log2(Math.max(0.2,effectivePoolWeight))*0.3))).toFixed(2));
+        }else{
+          quotaAdj=0.8;
+        }
+        subScale=calcSubScale(false);
+      }
+      costAdj=calcCostAdj(officialRelCost,archetype,task,activeBudget,subScale);
+      const rawQuotaLabel=quotaKnown
         ?values.join('/')+'%'+(penalty?msg('lowQuota'):midQuota?msg('midQuota'):'')
         :(['antigravity','antigravity-claude'].includes(hostKey)&&quotas?.agyCliInstalled===false
           ?msg('subscriptionNeedsAgy'):msg('subscriptionUnknown'));
+      quotaLabel=effectivePlan?`${formatPlanName(effectivePlan)} · ${rawQuotaLabel}`:rawQuotaLabel;
     }else{
       const customPrice=resolveProviderPricingOverride(provider,m,data.models);
       let effectivePricing;
@@ -576,7 +714,7 @@ export async function recommendPlan({
         };
       }
       effectiveRelCost=blendedUsd(effectivePricing,activeFxRate,outputWeight)/baselineBlendedUsd;
-      costAdj=calcCostAdj(effectiveRelCost,role,task,activeBudget,1);
+      costAdj=calcCostAdj(effectiveRelCost,archetype,task,activeBudget,1);
       priceHint=formatPriceHint(effectivePricing,activeCurrency,activeFxRate);
       if(provider.kind==='relay'){
         quotaLabel=customPrice
@@ -592,8 +730,16 @@ export async function recommendPlan({
     }
 
     const execFamily=executor?.family||null;
-    const crossFamilyBonus=role==='auditor'&&execFamily&&m.family!==execFamily?3:0;
-    const score=roleScore+costAdj+quotaAdj+crossFamilyBonus;
+    const crossFamilyBonus=archetype==='auditor'&&execFamily&&m.family!==execFamily?3:0;
+    const hostAffinityBonus=archetype==='manager'&&normalizedCurrentModel&&m.id===normalizedCurrentModel&&penalty===0?effHostAffinityBonus:0;
+    const score=roleScore+costAdj+quotaAdj+crossFamilyBonus+hostAffinityBonus;
+    const reason=hostAffinityBonus>0
+      ?(provider.kind==='relay'
+        ?msg('relayReasonAffinity',{name:provider.name,score:score.toFixed(1),bonus:hostAffinityBonus})
+        :msg('reasonAffinity',{score:score.toFixed(1),bonus:hostAffinityBonus}))
+      :(provider.kind==='relay'
+        ?msg('relayReason',{name:provider.name,score:score.toFixed(1)})
+        :msg('reason',{score:score.toFixed(1)}));
     return {
       ...m,
       host:modelOfficialHost(m),
@@ -607,6 +753,9 @@ export async function recommendPlan({
       relayName:provider.kind==='relay'?provider.name:null,
       multiplier,
       role,
+      archetype,
+      plan,
+      poolWeight,
       billingMode:provider.kind,
       quotaKnown,
       effectiveRelCost:Number(effectiveRelCost.toFixed(3)),
@@ -615,18 +764,25 @@ export async function recommendPlan({
       costAdj,
       quotaAdj,
       crossFamilyBonus,
+      hostAffinityBonus,
       penalty,
       quotaLabel,
       costHint:priceHint||quotaLabel,
       locked:false,
-      reason:provider.kind==='relay'
-        ?msg('relayReason',{name:provider.name,score:score.toFixed(1)})
-        :msg('reason',{score:score.toFixed(1)}),
+      reason,
     };
   };
 
-  for(const role of [...(requested.includes('executor')||requested.includes('auditor')?['executor']:[]),...requested.filter(r=>r!=='executor'&&r!=='auditor'),...(requested.includes('auditor')?['auditor']:[])]){
-    if(!weights[role])continue;
+  const execEntries=requestedEntries.filter(e=>e.archetype==='executor');
+  const auditorEntries=requestedEntries.filter(e=>e.archetype==='auditor');
+  const otherEntries=requestedEntries.filter(e=>e.archetype!=='executor'&&e.archetype!=='auditor');
+  const syntheticExec=execEntries.length===0&&auditorEntries.length>0?[{key:'executor',archetype:'executor',synthetic:true}]:[];
+  const evalOrder=[...execEntries,...syntheticExec,...otherEntries,...auditorEntries];
+
+  for(const entry of evalOrder){
+    const role=entry.key;
+    const archetype=entry.archetype;
+    if(!weights[archetype])continue;
     const spec=contract?.roles?.[role];
     const lock=spec?.model&&spec.model!=='inherit'?spec.model:spec?.hostModel&&spec.hostModel!=='inherit'?spec.hostModel:null;
     const execIds=new Set([executor?.id,executor?.canonicalId].filter(Boolean).map(s=>s.toLowerCase()));
@@ -636,7 +792,7 @@ export async function recommendPlan({
       // Same-model precedence: non-alert subscription always beats extra-spend payg/relay;
       // once subscription enters low-quota alert (penalty > 0), relay competes freely and takes over.
       const isUsableSub=r=>r.billingMode==='subscription'&&r.penalty===0;
-      const scored=matched.map(p=>scoreRouteForModel(m,role,p)).sort((a,b)=>{
+      const scored=matched.map(p=>scoreRouteForModel(m,role,archetype,p)).sort((a,b)=>{
         const au=isUsableSub(a),bu=isUsableSub(b);
         if(au!==bu)return au?-1:1;
         if(au&&bu&&a.quotaKnown!==b.quotaKnown)return a.quotaKnown?-1:1;
@@ -645,7 +801,7 @@ export async function recommendPlan({
       return scored[0];
     };
     const candidates=data.models
-      .filter(m=>role!=='auditor'||!execIds.has(m.id.toLowerCase()))
+      .filter(m=>archetype!=='auditor'||!execIds.has(m.id.toLowerCase()))
       .map(bestForModel)
       .filter(Boolean)
       .sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
@@ -653,7 +809,7 @@ export async function recommendPlan({
     let chosen;
     if(lock){
       const mappedId=normalizeModelId(lock,data.models,activeProviders);
-      const isSelfAudit=role==='auditor'&&(execIds.has(lock.toLowerCase())||(mappedId&&execIds.has(mappedId.toLowerCase())));
+      const isSelfAudit=archetype==='auditor'&&(execIds.has(lock.toLowerCase())||(mappedId&&execIds.has(mappedId.toLowerCase())));
       if(isSelfAudit){warnings.push(msg('conflict'));chosen=null;}
       else{
         const known=mappedId?data.models.find(m=>m.id===mappedId):null;
@@ -682,19 +838,20 @@ export async function recommendPlan({
           quotaLabel:hit?.quotaLabel||fallbackLabel,
           billingMode:lockBilling,
           role,
+          archetype,
           locked:true,
           reason:msg('locked')+aliasNote,
         };
       }
     }else chosen=candidates[0]||null;
-    if(role==='executor')executor=chosen;
-    if(requested.includes(role)){
-      recommendations[role]=chosen;
+    if(!executor&&archetype==='executor')executor=chosen;
+    if(!entry.synthetic){
+      recommendationsByKey.set(role,chosen);
       if(!lock&&candidates.length>=3){
         const topScore=candidates[0].score;
         const close=candidates.filter(c=>topScore-c.score<=1+1e-9);
         if(close.length>=3){
-          closeCandidates[role]=close.map((c,idx)=>({
+          closeCandidatesByKey.set(role,close.map((c,idx)=>({
             rank:idx+1,
             id:c.id,
             displayId:c.displayId||c.id,
@@ -705,18 +862,26 @@ export async function recommendPlan({
             costAdj:Number(c.costAdj.toFixed(2)),
             quotaAdj:Number(c.quotaAdj.toFixed(2)),
             crossFamilyBonus:c.crossFamilyBonus||0,
+            hostAffinityBonus:c.hostAffinityBonus||0,
             score:Number(c.score.toFixed(2)),
             delta:Number((c.score-topScore).toFixed(2)),
             costHint:c.quotaLabel||c.costHint||'',
-          }));
+          })));
         }
       }
+      if(chosen?.penalty)warnings.push(msg('warningLowQuota',{role,model:chosen.id}));
     }
-    if(chosen?.penalty)warnings.push(msg('warningLowQuota',{role,model:chosen.id}));
+  }
+  const recommendations={};
+  const closeCandidates={};
+  for(const entry of requestedEntries){
+    recommendations[entry.key]=recommendationsByKey.get(entry.key)??null;
+    if(closeCandidatesByKey.has(entry.key))closeCandidates[entry.key]=closeCandidatesByKey.get(entry.key);
   }
   return {
     task,
     budgetMode:activeBudget,
+    currentModel:normalizedCurrentModel||null,
     display:{language:activeLang,currency:activeCurrency,fxRate:activeFxRate,fxSource:fxMeta.source},
     ttl:{authorityHours:effAuthHours,fxHours:effFxHours,quotaMinutes:effQuotaMins},
     providers:resolvedProviders,
@@ -734,11 +899,16 @@ export function formatPlanMarkdown(result,{lang}={}) {
   const msg=(key,vars)=>t('advisor.'+key,vars,activeLang);
   const authority=result.authorityMeta||{};
   const quota=result.quotaMeta||{};
-  const pools=[...new Set((result.providers||[]).filter(p=>p.enabled&&p.kind==='subscription').map(p=>p.quotaHost||p.id))].map(host=>{
+  const subProviders=(result.providers||[]).filter(p=>p.enabled&&p.kind==='subscription');
+  const pools=[...new Set(subProviders.map(p=>p.quotaHost||p.id))].map(host=>{
     const q=quota.hosts?.[host];
+    const p=subProviders.find(sp=>(sp.quotaHost||sp.id)===host);
+    const pPlan=p?.plan||(q?.plan&&String(q.plan).toLowerCase()!=='unknown'?String(q.plan).toLowerCase():null);
+    const hostLabel=pPlan?`${host}(${formatPlanName(pPlan)})`:host;
     const values=[q?.left5h,q?.leftWeek].filter(Number.isFinite);
-    return `${host} ${values.length?values.join('/')+'%':(['antigravity','antigravity-claude'].includes(host)&&quota.agyCliInstalled===false?msg('needsAgyShort'):msg('unavailable'))}`;
+    return `${hostLabel} ${values.length?values.join('/')+'%':(['antigravity','antigravity-claude'].includes(host)&&quota.agyCliInstalled===false?msg('needsAgyShort'):msg('unavailable'))}`;
   });
+  const recEntries=Object.entries(result.recommendations||{});
   const lines=[
     msg('statusBanner',{
       source:authority.source||msg('unknown'),
@@ -752,12 +922,15 @@ export function formatPlanMarkdown(result,{lang}={}) {
     '',
     msg('tableHeader'),
     '| --- | --- | --- | --- | --- |',
-    ...Object.entries(result.recommendations).map(([role,r])=>{
+    ...recEntries.map(([role,r])=>{
       const modelText=r?(r.displayId&&r.displayId!==r.canonicalId&&!r.locked?`${r.displayId} (${r.canonicalId})`:r.displayId||r.id):msg('noModel');
       const routeText=r?[r.channelLabel||r.host,r.costTier].filter(Boolean).join('/'):'—';
       return '| '+[role,modelText,routeText,r?.quotaLabel||'—',r?.reason||msg('resolveConflict')].join(' | ')+' |';
     }),
   ];
+  if(result.task==='light'&&recEntries.length===1&&recEntries[0][0]==='manager'){
+    lines.push('',msg('lightDirectNote'));
+  }
   const closeMap=result.closeCandidates||{};
   for(const [role,list] of Object.entries(closeMap)){
     if(!Array.isArray(list)||list.length<3)continue;
@@ -771,6 +944,7 @@ export function formatPlanMarkdown(result,{lang}={}) {
       const extraParts=[];
       if(c.quotaAdj)extraParts.push((c.quotaAdj>0?'+':'')+c.quotaAdj.toFixed(2));
       if(c.crossFamilyBonus)extraParts.push(`+${c.crossFamilyBonus}(${msg('crossFamily')})`);
+      if(c.hostAffinityBonus)extraParts.push(`+${c.hostAffinityBonus}(${msg('activeChat')})`);
       const extraText=extraParts.length?extraParts.join(' / '):'0';
       const deltaText=c.rank===1?'0.00':c.delta.toFixed(2);
       lines.push('| '+[c.rank,`\`${modelText}\``,routeText,c.roleScore.toFixed(2),costText,extraText,`**${c.score.toFixed(2)}**`,deltaText,c.costHint||'—'].join(' | ')+' |');
@@ -780,7 +954,7 @@ export function formatPlanMarkdown(result,{lang}={}) {
   return lines.join('\n');
 }
 
-const parseRolesArg=raw=>raw?String(raw).split(/[,\s]+/).map(s=>s.trim().toLowerCase()).filter(Boolean):undefined;
+const parseRolesArg=raw=>raw?String(raw).split(/[,\s]+/).map(s=>s.trim()).filter(Boolean):undefined;
 if(direct(import.meta.url)){
   const has=x=>process.argv.includes(x);
   const sub=process.argv[2];
@@ -797,6 +971,7 @@ if(direct(import.meta.url)){
       :await recommendPlan({
         task:arg('--task'),
         budgetMode:arg('--budget'),
+        currentModel:arg('--current-model'),
         currency:arg('--currency'),
         lang:arg('--lang'),
         ...(parsedRoles?{roles:parsedRoles}:{}),

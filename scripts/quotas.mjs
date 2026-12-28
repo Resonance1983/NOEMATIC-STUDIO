@@ -74,10 +74,10 @@ export function readCodexLocalQuota({homeDir=home(),sessionsDir=path.join(homeDi
         const leftWeek=secondary&&Number.isFinite(secondary.used_percent)?clampPct(100-secondary.used_percent):null;
         if(left5h===null&&leftWeek===null) continue;
         const ts=Date.parse(obj.timestamp??'')||f.mtime;
-        const plan=typeof rl.plan_type==='string'&&/^(?:free|plus|pro|team|business|enterprise|edu|unknown)$/i.test(rl.plan_type)?rl.plan_type:null;
+        const plan=typeof rl.plan_type==='string'&&/^(?:free|plus|pro|team|business|enterprise|edu)$/i.test(rl.plan_type)?rl.plan_type.toLowerCase():null;
         return {
           host:'codex',
-
+          plan,
           label:plan?`Codex ${plan[0].toUpperCase()+plan.slice(1)}`:'Codex',
           left5h,
           reset5h:formatResetEpoch(primary?.resets_at,false,lang),

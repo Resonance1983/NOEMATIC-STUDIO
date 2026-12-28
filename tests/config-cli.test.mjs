@@ -141,3 +141,107 @@ test('Stage 2: non-image read_file hook fast-path allows and config-cli --sync-h
   assert.equal(omittedNameImg.status, 0);
   assert.equal(JSON.parse(omittedNameImg.stdout).decision, 'deny');
 });
+
+test('v1.6.0: config-cli --set-plan, --set-pool-weight, same-command --set-language + --doctor refresh, and P2-2 localized errors', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'noematic-v16-cfg-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const globalDir = path.join(dir, 'global');
+  const baseEnv = { ...process.env, NOEMATIC_HOME_DIR: dir, NOEMATIC_GLOBAL_DIR: globalDir };
+  delete baseEnv.NOEMATIC_LANG;
+
+  const runCfg = (args, extraEnv = {}) => spawnSync(
+    process.execPath,
+    [path.join(scripts, 'config-cli.mjs'), ...args],
+    { env: { ...baseEnv, ...extraEnv }, cwd: dir, encoding: 'utf8', timeout: 15000 },
+  );
+
+  // 1. --set-plan and --set-pool-weight (both id=val and two-token forms, plus reset)
+  const setPlan = runCfg(['--set-plan', 'antigravity=ultra', '--set-plan', 'codex', 'plus', '--set-pool-weight', 'antigravity=4.5', '--set-pool-weight', 'codex', '1.5'], { NOEMATIC_LANG: 'en' });
+  assert.equal(setPlan.status, 0, setPlan.stderr);
+  const st1 = JSON.parse(setPlan.stdout);
+  const agy1 = st1.advisor.providers.find((p) => p.id === 'antigravity');
+  const codex1 = st1.advisor.providers.find((p) => p.id === 'codex');
+  assert.equal(agy1.plan, 'ultra');
+  assert.equal(agy1.poolWeight, 4.5);
+  assert.equal(codex1.plan, 'plus');
+  assert.equal(codex1.poolWeight, 1.5);
+
+  const resetPlan = runCfg(['--set-plan', 'codex=none', '--set-pool-weight', 'antigravity', 'auto'], { NOEMATIC_LANG: 'en' });
+  assert.equal(resetPlan.status, 0, resetPlan.stderr);
+  const st2 = JSON.parse(resetPlan.stdout);
+  assert.equal('poolWeight' in st2.advisor.providers.find((p) => p.id === 'antigravity'), false);
+  assert.equal('plan' in st2.advisor.providers.find((p) => p.id === 'codex'), false);
+
+  // Validation errors (localized in EN and ZH)
+  const nonSubEn = runCfg(['--set-plan', 'deepseek=ultra'], { NOEMATIC_LANG: 'en' });
+  assert.equal(nonSubEn.status, 1);
+  assert.match(nonSubEn.stderr, /not a subscription provider/);
+  const nonSubZh = runCfg(['--set-pool-weight', 'deepseek=2'], { NOEMATIC_LANG: 'zh' });
+  assert.equal(nonSubZh.status, 1);
+  assert.match(nonSubZh.stderr, /不是订阅制渠道/);
+  const badWeight = runCfg(['--set-pool-weight', 'antigravity=99'], { NOEMATIC_LANG: 'en' });
+  assert.equal(badWeight.status, 1);
+  assert.match(badWeight.stderr, /between 0\.2 and 10/);
+  const badPlan = runCfg(['--set-plan', 'antigravity=bad plan!'], { NOEMATIC_LANG: 'zh' });
+  assert.equal(badPlan.status, 1);
+  assert.match(badPlan.stderr, /无效订阅套餐名/);
+
+  // P1-5: typos and unknown plan names fail with localized error listing supported plans; edu succeeds
+  const typoPlanEn = runCfg(['--set-plan', 'antigravity=ulrta'], { NOEMATIC_LANG: 'en' });
+  assert.equal(typoPlanEn.status, 1);
+  assert.match(typoPlanEn.stderr, /Invalid subscription plan: ulrta/);
+  assert.match(typoPlanEn.stderr, /edu/);
+  assert.match(typoPlanEn.stderr, /ultra/);
+  const unknownPlanZh = runCfg(['--set-plan', 'antigravity=unknown'], { NOEMATIC_LANG: 'zh' });
+  assert.equal(unknownPlanZh.status, 1);
+  assert.match(unknownPlanZh.stderr, /无效订阅套餐名: unknown/);
+  assert.match(unknownPlanZh.stderr, /edu/);
+  assert.match(unknownPlanZh.stderr, /ultra/);
+  const eduPlan = runCfg(['--set-plan', 'codex=edu'], { NOEMATIC_LANG: 'en' });
+  assert.equal(eduPlan.status, 0, eduPlan.stderr);
+  assert.equal(JSON.parse(eduPlan.stdout).advisor.providers.find((p) => p.id === 'codex').plan, 'edu');
+
+  // Help mentions --set-plan and --set-pool-weight
+  const helpOut = runCfg(['--help'], { NOEMATIC_LANG: 'en' });
+  assert.equal(helpOut.status, 0);
+  assert.match(helpOut.stdout, /--set-plan/);
+  assert.match(helpOut.stdout, /--set-pool-weight/);
+
+  // 2. P2-2: --set-language + --doctor updates language immediately in the same command
+  const tmpHooks = path.join(dir, 'hooks.json');
+  fs.copyFileSync(path.join(scripts, '..', 'hooks.json'), tmpHooks);
+  assert.equal(runCfg(['--set-language', 'zh', '--toggle-image', 'off']).status, 0);
+  const docEn = runCfg(['--set-language', 'en', '--hooks-file', tmpHooks, '--doctor', dir]);
+  assert.equal(docEn.status, 0, docEn.stderr);
+  assert.match(JSON.parse(docEn.stdout).L2_pluginGuards.hooksSyncHint, /Installed hooks\.json differs from guard-config\.json/);
+  const docZh = runCfg(['--set-language', 'zh', '--hooks-file', tmpHooks, '--doctor', dir]);
+  assert.equal(docZh.status, 0, docZh.stderr);
+  assert.match(JSON.parse(docZh.stdout).L2_pluginGuards.hooksSyncHint, /检测到已安装插件 hooks\.json 与 guard-config\.json 开关不同步/);
+
+  // 3. P2-2: localized remaining 4 error strings in config-cli.mjs and sync-agents.mjs
+  const missingHooksArgZh = runCfg(['--hooks-file'], { NOEMATIC_LANG: 'zh' });
+  assert.equal(missingHooksArgZh.status, 1);
+  assert.match(missingHooksArgZh.stderr, /--hooks-file 需要传入文件路径/);
+
+  const badHooksFile = path.join(dir, 'broken-hooks.json');
+  fs.writeFileSync(badHooksFile, JSON.stringify({}));
+  const missingGroupZh = runCfg(['--sync-hooks', '--hooks-file', badHooksFile], { NOEMATIC_LANG: 'zh' });
+  assert.equal(missingGroupZh.status, 1);
+  assert.match(missingGroupZh.stderr, /缺少 Hook 分组/);
+
+  const syncBadTargetZh = spawnSync(
+    process.execPath,
+    [path.join(scripts, 'sync-agents.mjs'), 'dry-run', '--targets', 'bogus'],
+    { env: { ...baseEnv, NOEMATIC_LANG: 'zh' }, cwd: dir, encoding: 'utf8', timeout: 15000 },
+  );
+  assert.equal(syncBadTargetZh.status, 1);
+  assert.match(syncBadTargetZh.stderr, /未知同步目标: bogus/);
+
+  const syncMissingTargetsZh = spawnSync(
+    process.execPath,
+    [path.join(scripts, 'sync-agents.mjs'), 'dry-run', '--targets'],
+    { env: { ...baseEnv, NOEMATIC_LANG: 'zh' }, cwd: dir, encoding: 'utf8', timeout: 15000 },
+  );
+  assert.equal(syncMissingTargetsZh.status, 1);
+  assert.match(syncMissingTargetsZh.stderr, /--targets 需要传入逗号分隔的目标列表或 all/);
+});
