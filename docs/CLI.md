@@ -36,12 +36,16 @@ node "<plugin_root>/scripts/config-cli.mjs" --doctor "<abs_project_path>"
 node "<plugin_root>/scripts/model-advisor.mjs" status
 
 # Generate role & model recommendations (emits Close Candidates table when >=3 models are within <=1.0 pt of #1)
-# --task: light | standard | heavy
+# --task: light (defaults to manager only) | standard (manager,executor,auditor) | heavy (full team)
 # --budget: saver | balanced | quality
-# --roles: comma-separated role subset (e.g. manager,executor or manager,frontend,auditor)
+# --roles: comma-separated roles, including custom archetypes (researcher, designer, or customRole:archetype)
+# --current-model: active host chat model for Manager current-chat affinity (+3.5 default)
 # Optional: --currency auto|CNY|USD --lang auto|en|zh --frontend --tester --refresh --refresh-quotas --refresh-authority --refresh-fx --json
-node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --project "<project_dir>"
-node "<plugin_root>/scripts/model-advisor.mjs" recommend --task light --roles manager,executor
+node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --project "<project_dir>" --current-model "Gemini Neon (High)"
+node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --roles "manager,gameplay-researcher:researcher,systems-designer:designer"
+
+# Declare subscription tier or custom pool weight (e.g., free|starter|plus|edu|pro|team|business|max|ultra|enterprise|none)
+node "<plugin_root>/scripts/config-cli.mjs" --set-plan antigravity=ultra --set-pool-weight antigravity-claude=0.8
 
 # Budget mode, display language, currency & FX rate
 # language=auto follows system locale (or NOEMATIC_LANG=en|zh); currency=auto resolves to USD (en) / CNY (zh)
@@ -105,7 +109,25 @@ node "<plugin_root>/scripts/config-cli.mjs" --help
 
 ---
 
-## 5. Testing & Packaging
+## 5. Deferred Piggyback Verification Queue (`verify-queue.mjs`)
+
+```bash
+# Queue a small/medium low-risk change for automatic piggyback verification in the next formal audit
+# (On Windows PowerShell 5.1, prefer --from-file "<item.json>")
+node "<plugin_root>/scripts/verify-queue.mjs" add "<project_dir>" --summary "Fix navbar button alignment" --files "src/Navbar.css" --risk "Check narrow viewport and dark mode"
+
+# Inspect queued items or preview the auto-attached audit block
+node "<plugin_root>/scripts/verify-queue.mjs" list "<project_dir>"
+node "<plugin_root>/scripts/verify-queue.mjs" prompt "<project_dir>"
+
+# Clear verified items after the next formal audit passes
+node "<plugin_root>/scripts/verify-queue.mjs" resolve "<project_dir>" --ids "pv-001"
+node "<plugin_root>/scripts/verify-queue.mjs" clear "<project_dir>"
+```
+
+---
+
+## 6. Testing & Packaging
 
 ```bash
 # Run deterministic test suite under both English and Chinese locales (zero network, isolated temp dirs)
