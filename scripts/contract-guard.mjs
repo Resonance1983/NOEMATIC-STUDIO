@@ -1,53 +1,25 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
-  discoverContracts,
-  findContractForPath,
-  getLatestUserStepIndex,
-  isSameOrInside,
-  isSubagentForExemption,
-  loadGlobalPolicy,
-  matchAnyGlob,
-  normalizeComparePath,
-  normalizePosix,
-  readJsonSafe,
-  rememberActiveProject,
-  resolveProjectStudioDir,
-  writeJsonAtomic,
-} from './contract.mjs';
-import { loadGuardConfig } from './runtime-config.mjs';
+  direct, emitJson, inspectPreWorkGate, isSameOrInside, isSubagentForExemption, loadGuardConfig,
+  matchAnyGlob, normalizeComparePath, normalizePosix, readStdinJson, resolveProjectStudioDir,
+} from './core.mjs';
+import { discoverContracts, loadGlobalPolicy, rememberActiveProject } from './contract.mjs';
 import { resolveLang, t } from './i18n.mjs';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const PLUGIN_ROOT = path.resolve(__dirname, '..');
-
 const STRAY_ROOT_FILES = new Set(['handoff.md', 'pitfalls.md']);
+const DECISION_RANK = { allow: 0, ask: 1, force_ask: 2, deny: 3 };
 
-function loadGuardSettings(raw = loadGuardConfig()) {
+export function loadGuardSettings(raw = loadGuardConfig()) {
   const cg = raw.contractGuard || {};
   return {
     enabled: cg.enabled !== false,
-    laneGuardEnabled: cg.laneGuardEnabled !== false,
+    preWorkGateEnabled: cg.preWorkGateEnabled !== false,
+    protectedPathsEnabled: cg.protectedPathsEnabled !== false,
     forbiddenRootsEnabled: cg.forbiddenRootsEnabled !== false,
     rootArtifactHygieneEnabled: cg.rootArtifactHygieneEnabled !== false,
   };
-}
-
-function readStdinJson() {
-  try {
-    const raw = fs.readFileSync(0, 'utf8').trim();
-    if (!raw) return {};
-    return JSON.parse(raw);
-  } catch {
-    return {};
-  }
-}
-
-function emitJson(obj) {
-  process.stdout.write(`${JSON.stringify(obj)}\n`);
 }
 
 function isLazyApplyEdits(toolName, args) {
@@ -56,7 +28,7 @@ function isLazyApplyEdits(toolName, args) {
   return nestedTool === 'apply_edits' || nestedTool === 'mcp_agy-fast_fast_apply_edits';
 }
 
-function extractTargetPaths(toolName, args, fallbackCwd) {
+function extractTargetPaths(toolName, args, payload) {
   let effectiveTool = toolName;
   let effectiveArgs = args;
   if (toolName === 'call_mcp_tool') {
@@ -72,7 +44,7 @@ function extractTargetPaths(toolName, args, fallbackCwd) {
     }
   }
 
-  const baseCwd = effectiveArgs?.cwd || fallbackCwd || process.cwd();
+  const baseCwd = effectiveArgs?.cwd || payload?.cwd || payload?.workspacePaths?.[0] || process.cwd();
   const resolveOne = (p) => {
     if (!p || typeof p !== 'string') return '';
     return path.isAbsolute(p) ? path.resolve(p) : path.resolve(baseCwd, p);
@@ -119,179 +91,108 @@ function formatExecutorHint(contract, lang) {
 function handlePreToolUse(payload) {
   const rawCfg = loadGuardConfig();
   const settings = loadGuardSettings(rawCfg);
-  if (!settings.enabled) {
-    emitJson({ decision: 'allow' });
-    return;
-  }
+  const allow = { decision: 'allow' };
+  if (!settings.enabled) return allow;
   const lang = resolveLang({ configLanguage: rawCfg.advisor?.display?.language });
+  const artifactDir = payload?.artifactDirectoryPath;
+  const targets = extractTargetPaths(payload?.toolCall?.name, payload?.toolCall?.args, payload)
+    .filter((target) => !isSameOrInside(target, artifactDir));
+  if (!targets.length) return allow;
 
-  const toolName = payload?.toolCall?.name || '';
-  const args = payload?.toolCall?.args || {};
-  const targetPaths = extractTargetPaths(toolName, args, payload?.cwd);
-  if (targetPaths.length === 0) {
-    emitJson({ decision: 'allow' });
-    return;
-  }
-
-  // Never block writes inside Antigravity artifact dir or scratch
-  const artifactDir = payload?.artifactDirectoryPath || '';
-  const nonArtifactTargets = targetPaths.filter((p) => !artifactDir || !isSameOrInside(p, artifactDir));
-  if (nonArtifactTargets.length === 0) {
-    emitJson({ decision: 'allow' });
-    return;
-  }
-
-  const contracts = discoverContracts({ payload, extraPaths: nonArtifactTargets });
+  const canonicalTargets = targets.map(normalizeComparePath);
+  const contracts = discoverContracts({ payload, extraPaths: [...targets, ...canonicalTargets] });
   const globalPolicy = loadGlobalPolicy();
-  if(!contracts.length&&!globalPolicy.forbiddenWriteRoots.length){emitJson({decision:'allow'});return;}
 
-  // Remember active contract project when target falls inside one
-  for (const tp of nonArtifactTargets) {
-    const owned = findContractForPath(tp);
-    if (owned && artifactDir) {
-      rememberActiveProject(artifactDir, owned.projectRoot);
-      break;
+  // Pick the nearest containing contract for each target, including nested projects.
+  const nearestFirst = contracts.map((contract) => ({ contract, root: normalizeComparePath(contract.projectRoot) }))
+    .sort((a, b) => b.root.length - a.root.length);
+  const ownedTargets = [];
+  for (const [index, target] of canonicalTargets.entries()) {
+    const owner = nearestFirst.find(({ root }) => target === root || target.startsWith(`${root}/`));
+    if (owner) {
+      ownedTargets.push({
+        contract: owner.contract,
+        rel: target.slice(owner.root.length + 1),
+        lexicalRel: normalizePosix(path.relative(owner.contract.projectRoot, targets[index])),
+      });
     }
   }
+  rememberActiveProject(artifactDir, ownedTargets[0]?.contract.projectRoot);
 
-  // 1. Forbidden write roots (applies to BOTH Manager AND Subagents!)
   if (settings.forbiddenRootsEnabled) {
-    const forbiddenEntries = [];
-    for (const root of globalPolicy.forbiddenWriteRoots) {
-      forbiddenEntries.push({ root, source: t('contractGuard.globalPolicySource', {}, lang) });
-    }
-    for (const c of contracts) {
-      for (const root of c.boundaries?.forbiddenWriteRoots || []) {
-        const resolvedRoot = path.isAbsolute(root) ? root : path.resolve(c.projectRoot, root);
-        forbiddenEntries.push({ root: resolvedRoot, source: t('contractGuard.projectContractSource', { project: c.project }, lang) });
+    const forbiddenEntries = globalPolicy.forbiddenWriteRoots.map((root) => ({
+      root, source: t('contractGuard.globalPolicySource', {}, lang),
+    }));
+    for (const contract of contracts) {
+      const source = t('contractGuard.projectContractSource', { project: contract.project }, lang);
+      for (const forbidden of contract.boundaries.forbiddenWriteRoots) {
+        forbiddenEntries.push({ root: path.resolve(contract.projectRoot, forbidden), source });
       }
     }
-    for (const tp of nonArtifactTargets) {
-      for (const entry of forbiddenEntries) {
-        if (isSameOrInside(tp, entry.root)) {
-          emitJson({
-            decision: 'deny',
-            reason: t('contractGuard.forbiddenWrite', { target: tp, source: entry.source, root: entry.root }, lang),
-          });
-          return;
-        }
-      }
-    }
-  }
-
-  // 2. Stray root artifact hygiene (only blocks writing root handoff/pitfalls files in repos using .agents/noematic-studio)
-  if (
-    settings.rootArtifactHygieneEnabled &&
-    (toolName === 'edit_file' || toolName === 'write_file' || toolName === 'mcp_agy-fast_fast_apply_edits' || isLazyApplyEdits(toolName, args))
-  ) {
-    for (const tp of nonArtifactTargets) {
-      const parent = path.dirname(tp);
-      const baseLower = path.basename(tp).toLowerCase();
-      const parentStudio = resolveProjectStudioDir(parent).dir;
-      if (STRAY_ROOT_FILES.has(baseLower) && fs.existsSync(parentStudio)) {
-        emitJson({
+    for (const target of targets) {
+      const entry = forbiddenEntries.find(({ root }) => isSameOrInside(target, root));
+      if (entry) {
+        return {
           decision: 'deny',
-          reason: t('contractGuard.strayRoot', { file: path.basename(tp), expected: path.join(parentStudio, path.basename(tp)) }, lang),
-        });
-        return;
+          reason: t('contractGuard.forbiddenWrite', { target, ...entry }, lang),
+        };
       }
     }
   }
 
-  // 3. Lane guardrails (Main Manager session ONLY — never block Executor subagents!)
-  if (!settings.laneGuardEnabled || isSubagentForExemption(payload)) {
-    emitJson({ decision: 'allow' });
-    return;
-  }
-
-  const statePath = artifactDir
-    ? path.join(artifactDir, 'scratch', '.noematic_studio_lane_state.json')
-    : null;
-  const convId = payload?.conversationId || 'default';
-  const userStep = getLatestUserStepIndex(payload?.transcriptPath || payload?.transcript_path);
-  const turnKey = `${convId}#u${userStep}`;
-  const allState = statePath ? readJsonSafe(statePath, {}) || {} : {};
-
-  // Group edited source files per project contract
-  const byProject = new Map();
-  for (const tp of nonArtifactTargets) {
-    const contract = findContractForPath(tp);
-    if (!contract || !contract.lanes?.enabled) continue;
-    const rel = normalizePosix(path.relative(contract.projectRoot, tp));
-    if (!rel || rel.startsWith('..')) continue;
-
-    // 3a. Protected path check (takes precedence over ignorePaths!)
-    const hitPattern = matchAnyGlob(rel, contract.lanes.protectedPaths);
-    if (hitPattern && contract.lanes.onProtectedPath !== 'allow') {
-      const rawDecision = contract.lanes.onProtectedPath || 'deny';
-      const decision = ['deny', 'ask', 'force_ask', 'allow'].includes(rawDecision) ? rawDecision : 'deny';
-      emitJson({
-        decision,
-        reason: t('contractGuard.protectedPath', { rel, pattern: hitPattern, hint: formatExecutorHint(contract, lang) }, lang),
-      });
-      return;
-    }
-
-    if (matchAnyGlob(rel, contract.lanes.ignorePaths)) continue;
-
-    const pKey = normalizeComparePath(contract.projectRoot);
-    if (!byProject.has(pKey)) {
-      byProject.set(pKey, { contract, files: new Set() });
-    }
-    byProject.get(pKey).files.add(rel);
-  }
-
-  // 3b. Green-lane max file count check (per turn, per project)
-  let stateDirty = false;
-  for (const [pKey, entry] of byProject.entries()) {
-    const { contract, files } = entry;
-    const maxFiles = Math.max(1, Number(contract.lanes.greenMaxFiles || 3));
-    const bucketKey = `${turnKey}::${pKey}`;
-    const prevList = Array.isArray(allState[bucketKey]) ? allState[bucketKey] : [];
-    const merged = new Set(prevList);
-    for (const f of files) merged.add(f);
-
-    if (merged.size > maxFiles && contract.lanes.onExceedGreenMaxFiles !== 'allow') {
-      const rawDecision = contract.lanes.onExceedGreenMaxFiles || 'deny';
-      const decision = ['deny', 'ask', 'force_ask', 'allow'].includes(rawDecision) ? rawDecision : 'deny';
-      emitJson({
-        decision,
-        reason: t('contractGuard.exceedGreenMax', {
-          count: merged.size,
-          max: maxFiles,
-          files: [...merged].slice(0, 6).join(', '),
-          hint: formatExecutorHint(contract, lang),
-        }, lang),
-      });
-      return;
-    }
-
-    allState[bucketKey] = [...merged];
-    stateDirty = true;
-  }
-
-  if (stateDirty && statePath) {
-    // Keep state compact (retain last 20 turn buckets)
-    const keys = Object.keys(allState);
-    if (keys.length > 20) {
-      for (const k of keys.slice(0, keys.length - 20)) delete allState[k];
-    }
-    try {
-      writeJsonAtomic(statePath, allState);
-    } catch {
-      // non-fatal
+  if (settings.rootArtifactHygieneEnabled) {
+    for (const target of targets) {
+      const file = path.basename(target);
+      if (!STRAY_ROOT_FILES.has(file.toLowerCase())) continue;
+      const studioDir = resolveProjectStudioDir(path.dirname(target)).dir;
+      if (fs.existsSync(studioDir)) {
+        return {
+          decision: 'deny',
+          reason: t('contractGuard.strayRoot', { file, expected: path.join(studioDir, file) }, lang),
+        };
+      }
     }
   }
 
-  emitJson({ decision: 'allow' });
+  if (!ownedTargets.length || isSubagentForExemption(payload)) return allow;
+
+  if (settings.preWorkGateEnabled) {
+    const transcriptPath = payload?.transcriptPath || payload?.transcript_path;
+    const gates = new Map();
+    for (const { contract, rel } of ownedTargets) {
+      const { enabled, marker, ignorePaths } = contract.preWorkGate;
+      if (!enabled || matchAnyGlob(rel, ignorePaths)) continue;
+      if (!gates.has(marker)) gates.set(marker, inspectPreWorkGate(transcriptPath, { marker }));
+      const gate = gates.get(marker);
+      if (gate.available && !gate.confirmed) {
+        const key = gate.reason === 'declined_option' ? 'contractGuard.preWorkGateDeclined' : 'contractGuard.preWorkGateBlocked';
+        return { decision: 'deny', reason: t(key, { marker, rel }, lang) };
+      }
+    }
+  }
+
+  let strictest = allow;
+  if (settings.protectedPathsEnabled) {
+    for (const { contract, rel, lexicalRel } of ownedTargets) {
+      const { protectedPaths, onProtectedPath } = contract.boundaries;
+      if (DECISION_RANK[onProtectedPath] <= DECISION_RANK[strictest.decision]) continue;
+      const pattern = matchAnyGlob(rel, protectedPaths) || matchAnyGlob(lexicalRel, protectedPaths);
+      if (!pattern) continue;
+      strictest = {
+        decision: onProtectedPath,
+        reason: t('contractGuard.protectedPath', { rel, pattern, hint: formatExecutorHint(contract, lang) }, lang),
+      };
+      if (onProtectedPath === 'deny') return strictest;
+    }
+  }
+
+  return strictest;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+if (direct(import.meta.url)) {
   try {
-    const args = process.argv.slice(2);
-    if (args.includes('--hook')) {
-      const payload = readStdinJson();
-      handlePreToolUse(payload);
+    if (process.argv.includes('--hook')) {
+      emitJson(handlePreToolUse(readStdinJson()));
     } else {
       process.stdout.write(`${JSON.stringify(loadGuardSettings(), null, 2)}\n`);
     }

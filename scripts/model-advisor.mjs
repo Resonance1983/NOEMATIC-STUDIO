@@ -1,6 +1,8 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import {readJsonSafe,writeJsonAtomic,loadProjectContract} from './contract.mjs';
-import {root,globalPath,loadGuardConfig,direct,arg} from './runtime-config.mjs';
+import {readJsonSafe,writeJsonAtomic,loadGuardConfig,globalDir as resolveGlobalDir,pluginRoot,direct,arg} from './core.mjs';
+import {loadProjectContract,resolveContractPath} from './contract.mjs';
+import {withLock} from './lock.mjs';
 import {
   DEFAULT_AUTHORITY_TTL_HOURS,
   DEFAULT_AUTHORITY_FEED_URL,
@@ -10,6 +12,7 @@ import {
   resolveBestAuthority,
   getCachedFxStatus,
   loadFxRate,
+  writeAdvisorCache,
 } from './authority.mjs';
 import {probeLocalQuotas} from './quotas.mjs';
 import {resolveLang,resolveDefaultCurrency,t} from './i18n.mjs';
@@ -28,6 +31,7 @@ const HIGH_LEVERAGE_ROLES=new Set(['architect','auditor']);
 const WORKHORSE_CODING_ROLES=new Set(['executor','frontend','tester']);
 const VALID_BUDGET_MODES=new Set(['saver','balanced','quality']);
 const VALID_PROVIDER_KINDS=new Set(['subscription','payg','relay']);
+const HOST_TIERS=new Set(['pro','flash','flash_lite']);
 const VALID_CURRENCIES=new Set(['CNY','USD']);
 const DEFAULT_BASELINE_BLENDED_USD=8.0;
 const DEFAULT_OUTPUT_WEIGHT=0.75;
@@ -189,71 +193,10 @@ export function sanitizeProvider(raw,defaultKind='payg'){
     aliases,
   };
 }
-export function resolveProviders({baseProviders,legacyChannels,legacyRelays,overrideProviders,overrideChannels,overrideRelays}={}){
-  const seedList=Array.isArray(overrideProviders)
-    ?overrideProviders
-    :Array.isArray(baseProviders)&&baseProviders.length>0
-      ?baseProviders
-      :DEFAULT_PROVIDERS;
-  const out=seedList.map(p=>sanitizeProvider(p,p?.kind||'payg')).filter(Boolean);
-  const applyChannels=map=>{
-    if(!map||typeof map!=='object'||Array.isArray(map))return;
-    for(const [k,v] of Object.entries(map)){
-      const host=String(k||'').trim().toLowerCase();
-      const mode=String(v||'').trim().toLowerCase();
-      if(!host||!['subscription','payg','disabled'].includes(mode))continue;
-      const existing=out.find(p=>p.id.toLowerCase()===host||(p.kind==='subscription'&&p.quotaHost===host));
-      const explicitAgyClaude=Object.prototype.hasOwnProperty.call(map,'antigravity-claude');
-      if(host==='antigravity'&&!explicitAgyClaude&&(mode==='disabled'||mode==='payg')){
-        const agyClaude=out.find(p=>p.id.toLowerCase()==='antigravity-claude');
-        if(agyClaude)agyClaude.enabled=false;
-      }
-      if(host==='claude'&&!explicitAgyClaude&&(mode==='disabled'||mode==='payg')){
-        const agyClaude=out.find(p=>p.id.toLowerCase()==='antigravity-claude');
-        if(agyClaude)agyClaude.enabled=false;
-      }
-      if(mode==='disabled'){
-        if(existing)existing.enabled=false;
-      }else if(existing){
-        existing.kind=mode;
-        existing.enabled=true;
-        if(mode==='subscription')existing.quotaHost=existing.quotaHost||host;
-        else{
-          delete existing.quotaHost;
-          delete existing.plan;
-          delete existing.poolWeight;
-        }
-      }else{
-        const fam=BRAND_FAMILY_ALIASES[host]||host;
-        out.push(sanitizeProvider({
-          id:host,
-          name:host,
-          kind:mode,
-          enabled:true,
-          quotaHost:mode==='subscription'?host:undefined,
-          allowModels:[fam],
-          multiplier:1,
-        },mode));
-      }
-    }
-  };
-  const applyRelays=list=>{
-    if(!Array.isArray(list))return;
-    for(const raw of list){
-      const clean=sanitizeProvider({...raw,kind:'relay'},'relay');
-      if(!clean)continue;
-      const idx=out.findIndex(p=>p.id.toLowerCase()===clean.id.toLowerCase());
-      if(idx>=0)out[idx]=clean;
-      else out.push(clean);
-    }
-  };
-  if(!Array.isArray(overrideProviders)){
-    applyChannels(legacyChannels);
-    applyRelays(legacyRelays);
-  }
-  applyChannels(overrideChannels);
-  applyRelays(overrideRelays);
-  return out;
+export function resolveProviders({baseProviders,overrideProviders}={}){
+  const providers=overrideProviders===undefined?baseProviders:overrideProviders;
+  const list=providers===undefined?DEFAULT_PROVIDERS:providers;
+  return Array.isArray(list)?list.map(provider=>sanitizeProvider(provider)).filter(Boolean):[];
 }
 
 const buildGroupKeys=models=>{
@@ -400,13 +343,11 @@ const calcCostAdj=(relCost,role,task,activeBudget,scale=1)=>{
 };
 
 const cacheFile=dir=>path.join(dir,'advisor-cache.json');
-const seed=()=>readJsonSafe(path.join(root,'defaults','authority-models.json'));
+const seed=()=>readJsonSafe(path.join(pluginRoot(),'defaults','authority-models.json'));
 const age=(now,time,unit)=>time?(now-Date.parse(time))/unit:Infinity;
-const resolveAuthorityTtlHours=(overrideHours,overrideDays,cfg)=>{
+const resolveAuthorityTtlHours=(overrideHours,cfg)=>{
   if(Number.isFinite(Number(overrideHours))&&Number(overrideHours)>0)return Number(overrideHours);
-  if(Number.isFinite(Number(overrideDays))&&Number(overrideDays)>0)return Number(overrideDays)*24;
   if(Number.isFinite(Number(cfg?.authorityTtlHours))&&Number(cfg.authorityTtlHours)>0)return Number(cfg.authorityTtlHours);
-  if(Number.isFinite(Number(cfg?.authorityTtlDays))&&Number(cfg.authorityTtlDays)>0)return Number(cfg.authorityTtlDays)*24;
   return DEFAULT_AUTHORITY_TTL_HOURS;
 };
 const resolveFxTtlHours=(overrideHours,cfg)=>{
@@ -415,11 +356,11 @@ const resolveFxTtlHours=(overrideHours,cfg)=>{
   return DEFAULT_FX_TTL_HOURS;
 };
 
-export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlHours,authorityTtlDays,fxTtlHours,quotaTtlMinutes,budgetMode,currency,lang,fxRate,providers,channels,relays,nowMs=Date.now()}={}) {
+export function getAdvisorCacheStatus({globalDir=resolveGlobalDir(),authorityTtlHours,fxTtlHours,quotaTtlMinutes,budgetMode,currency,lang,fxRate,providers,nowMs=Date.now()}={}) {
   const cfg=loadGuardConfig({globalDir}).advisor||{};
   const activeLang=resolveLang({language:lang,globalDir});
   const msg=(key,vars)=>t('advisor.'+key,vars,activeLang);
-  const effAuthHours=resolveAuthorityTtlHours(authorityTtlHours,authorityTtlDays,cfg);
+  const effAuthHours=resolveAuthorityTtlHours(authorityTtlHours,cfg);
   const effFxHours=resolveFxTtlHours(fxTtlHours,cfg);
   const effQuotaMins=Number.isFinite(Number(quotaTtlMinutes))&&Number(quotaTtlMinutes)>0
     ?Number(quotaTtlMinutes)
@@ -427,14 +368,7 @@ export function getAdvisorCacheStatus({globalDir=globalPath(),authorityTtlHours,
   const resolvedBudget=resolveBudgetMode(budgetMode??cfg.budgetMode);
   const resolvedCurrency=resolveDefaultCurrency({currency:currency??cfg.display?.currency,lang:activeLang,globalDir});
   const lockedFx=fxRate!==undefined?fxRate:(cfg.display?.fxRate??null);
-  const resolvedProviders=resolveProviders({
-    baseProviders:cfg.providers,
-    legacyChannels:cfg.channels,
-    legacyRelays:cfg.relays,
-    overrideProviders:providers,
-    overrideChannels:channels,
-    overrideRelays:relays,
-  });
+  const resolvedProviders=resolveProviders({baseProviders:cfg.providers,overrideProviders:providers});
   const cache=readJsonSafe(cacheFile(globalDir),{});
   const seedData=seed();
   const {authority,source}=resolveBestAuthority(cache?.authority,seedData);
@@ -484,9 +418,8 @@ export async function recommendPlan({
   forceRefreshAuthority=false,
   forceRefreshQuotas=false,
   forceRefreshFx=false,
-  globalDir=globalPath(),
+  globalDir=resolveGlobalDir(),
   authorityTtlHours,
-  authorityTtlDays,
   fxTtlHours,
   quotaTtlMinutes,
   lowQuotaWarnPercent,
@@ -495,8 +428,6 @@ export async function recommendPlan({
   lang,
   fxRate,
   providers,
-  channels,
-  relays,
   feedUrl,
   fxFeedUrl,
   probeQuotasImpl=probeLocalQuotas,
@@ -518,7 +449,7 @@ export async function recommendPlan({
     display:{language:'auto',currency:'auto',fxRate:null},
     ...loadGuardConfig({globalDir}).advisor,
   };
-  const effAuthHours=resolveAuthorityTtlHours(authorityTtlHours,authorityTtlDays,cfg);
+  const effAuthHours=resolveAuthorityTtlHours(authorityTtlHours,cfg);
   const effFxHours=resolveFxTtlHours(fxTtlHours,cfg);
   const effQuotaMins=Number.isFinite(Number(quotaTtlMinutes))&&Number(quotaTtlMinutes)>0?Number(quotaTtlMinutes):cfg.quotaTtlMinutes;
   lowQuotaWarnPercent??=cfg.lowQuotaWarnPercent;
@@ -531,14 +462,7 @@ export async function recommendPlan({
   const msg=(key,vars)=>t('advisor.'+key,vars,activeLang);
   const activeCurrency=resolveDefaultCurrency({currency:currency??cfg.display?.currency,lang:activeLang,globalDir});
   const lockedFx=fxRate!==undefined?fxRate:(cfg.display?.fxRate??null);
-  const resolvedProviders=resolveProviders({
-    baseProviders:cfg.providers,
-    legacyChannels:cfg.channels,
-    legacyRelays:cfg.relays,
-    overrideProviders:providers,
-    overrideChannels:channels,
-    overrideRelays:relays,
-  });
+  const resolvedProviders=resolveProviders({baseProviders:cfg.providers,overrideProviders:providers});
   const activeProviders=resolvedProviders.filter(p=>p.enabled);
   const activeSubHosts=new Set(activeProviders.filter(p=>p.kind==='subscription').map(p=>(p.quotaHost||p.id).toLowerCase()));
 
@@ -572,7 +496,9 @@ export async function recommendPlan({
     providers:resolvedProviders,
     nowMs,
   });
-  const [{data,...authorityMeta},fxMeta]=await Promise.all([
+  const cachePath=cacheFile(globalDir);
+  const warnings=[];
+  const [authorityRes,fxRes]=await Promise.all([
     loadAuthorityMatrix({
       globalDir,
       ttlHours:effAuthHours,
@@ -581,6 +507,8 @@ export async function recommendPlan({
       timeoutMs:cfg.networkTimeoutMs,
       fetchImpl:fetchAuthorityImpl??globalThis.fetch,
       nowMs,
+      writeCache:false,
+      lang:activeLang,
     }),
     loadFxRate({
       globalDir,
@@ -591,28 +519,43 @@ export async function recommendPlan({
       timeoutMs:cfg.networkTimeoutMs,
       fetchImpl:fetchFxImpl??globalThis.fetch,
       nowMs,
+      writeCache:false,
+      lang:activeLang,
     }),
   ]);
+  const combinedPatch={...(authorityRes.cachePatch||{}),...(fxRes.cachePatch||{})};
+  if(Object.keys(combinedPatch).length){
+    try{await writeAdvisorCache(cachePath,combinedPatch);}
+    catch{warnings.push(t('Failed to write advisor cache',{},activeLang));}
+  }
+  const {data,cachePatch:_authorityPatch,...authorityMeta}=authorityRes;
+  const {cachePatch:_fxPatch,...fxMeta}=fxRes;
   const activeFxRate=fxMeta.rate;
   const outputWeight=Number(data?.pricingBasis?.outputWeight)||DEFAULT_OUTPUT_WEIGHT;
   const baselineBlendedUsd=Number(data?.pricingBasis?.baselineBlendedUsd)||DEFAULT_BASELINE_BLENDED_USD;
 
   const hasSubscription=activeSubHosts.size>0;
-  let quotas=readJsonSafe(cacheFile(globalDir),{})?.quotas;
-  const warnings=[];
+  let quotas=readJsonSafe(cachePath,{})?.quotas;
   if(unknownRoles.length)warnings.push(msg('unknownRoles',{roles:unknownRoles.join(', ')}));
   if(!hasSubscription){
     quotas={fetchedAt:new Date(nowMs).toISOString(),hosts:{},available:false,skipped:true,warnings:[]};
   }else if(!quotas||status.quotas.stale||forceRefresh||forceRefreshQuotas){
     try{quotas=await probeQuotasImpl({timeoutMs:cfg.quotaTimeoutMs,lang:activeLang,globalDir});quotas={...quotas,fetchedAt:new Date(nowMs).toISOString()};}
     catch{quotas={fetchedAt:new Date(nowMs).toISOString(),hosts:{},available:false,warnings:[msg('quotaFailed')]};}
-    try{writeJsonAtomic(cacheFile(globalDir),{...readJsonSafe(cacheFile(globalDir),{}),schemaVersion:2,quotas});}catch{warnings.push(msg('quotaCacheFailed'));}
+    try{
+      fs.mkdirSync(globalDir,{recursive:true});
+      await withLock(`${cachePath}.lock`,{staleMs:30000,waitMs:1500},()=>{
+        writeJsonAtomic(cachePath,{...readJsonSafe(cachePath,{}),schemaVersion:2,quotas});
+      });
+    }catch{warnings.push(msg('quotaCacheFailed'));}
   }
   if(Array.isArray(quotas?.warnings)){
     for(const w of quotas.warnings){
-      const m=String(w||'').match(/^([a-z0-9_-]+)\s+(?:配额未探测|quota unavailable)$/i);
-      if(m&&!activeSubHosts.has(m[1].toLowerCase()))continue;
-      warnings.push(m?t('quota.unavailable',{host:m[1]},activeLang):w===t('advisor.quotaFailed',{},'zh')||w===t('advisor.quotaFailed',{},'en')?msg('quotaFailed'):w);
+      const host=String(w||'').match(/^([a-z0-9_-]+)\s/i)?.[1];
+      const isHostWarning=host&&['en','zh'].some(language=>w===t('quota.unavailable',{host},language));
+      if(isHostWarning&&!activeSubHosts.has(host.toLowerCase()))continue;
+      const isProbeFailure=['en','zh'].some(language=>w===t('advisor.quotaFailed',{},language));
+      warnings.push(isHostWarning?t('quota.unavailable',{host},activeLang):isProbeFailure?msg('quotaFailed'):w);
     }
   }
   if(authorityMeta.fallbackReason){authorityMeta.fallbackReason=msg('authorityFallback');warnings.push(authorityMeta.fallbackReason);}
@@ -622,7 +565,8 @@ export async function recommendPlan({
   if(fxMeta.fallbackReason){fxMeta.fallbackReason=msg('fxFallback');if(forceRefresh||forceRefreshFx)warnings.push(fxMeta.fallbackReason);}
 
   let contract;
-  try{if(projectRoot)contract=loadProjectContract(projectRoot);}catch{warnings.push(msg('invalidContract'));}
+  try{if(projectRoot)contract=loadProjectContract(projectRoot);}
+  catch{warnings.push(`${msg('invalidContract')} (${resolveContractPath(projectRoot)})`);}
   const normalizedCurrentModel=currentModel?normalizeModelId(currentModel,data.models,activeProviders):null;
   const recommendationsByKey=new Map();
   const closeCandidatesByKey=new Map();
@@ -784,7 +728,10 @@ export async function recommendPlan({
     const archetype=entry.archetype;
     if(!weights[archetype])continue;
     const spec=contract?.roles?.[role];
-    const lock=spec?.model&&spec.model!=='inherit'?spec.model:spec?.hostModel&&spec.hostModel!=='inherit'?spec.hostModel:null;
+    const explicitModel=spec?.model&&spec.model!=='inherit'?spec.model:null;
+    const hostTier=!explicitModel&&['host','subagent'].includes(spec?.mode)&&HOST_TIERS.has(spec.hostModel)
+      ?spec.hostModel:null;
+    const lock=hostTier?`host/${hostTier}`:explicitModel||(spec?.hostModel&&spec.hostModel!=='inherit'?spec.hostModel:null);
     const execIds=new Set([executor?.id,executor?.canonicalId].filter(Boolean).map(s=>s.toLowerCase()));
     const bestForModel=m=>{
       const matched=activeProviders.filter(p=>providerAllowsModel(p,m,data.models));
@@ -807,7 +754,19 @@ export async function recommendPlan({
       .sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
 
     let chosen;
-    if(lock){
+    if(hostTier){
+      chosen={
+        id:lock,
+        displayId:lock,
+        canonicalId:lock,
+        host:'host',
+        hostModel:hostTier,
+        role,
+        archetype,
+        locked:true,
+        reason:msg('locked'),
+      };
+    }else if(lock){
       const mappedId=normalizeModelId(lock,data.models,activeProviders);
       const isSelfAudit=archetype==='auditor'&&(execIds.has(lock.toLowerCase())||(mappedId&&execIds.has(mappedId.toLowerCase())));
       if(isSelfAudit){warnings.push(msg('conflict'));chosen=null;}

@@ -1,54 +1,16 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { inspectProjectContract, resolveProjectStudioDir, readJsonSafe, writeJsonAtomic } from './contract.mjs';
-import { hasCodegraphIndex } from './codegraph-index.mjs';
-import { loadGuardConfig, globalPath, direct, root, home } from './runtime-config.mjs';
-import { resolveThresholds, resolveInboxDir } from './context-guard.mjs';
+import {
+  loadGuardConfig, globalDir, guardConfigPath, pluginRoot, homeDir, direct, readJsonSafe,
+  writeJsonAtomic, resolveThresholds, resolveInboxDir, hasCodegraphIndex, resolveProjectStudioDir, PENDING_VERIFY_REL,
+} from './core.mjs';
+import { inspectProjectContract } from './contract.mjs';
+import { ensureStudioLayout, ensureGitExcludeEntries, loadHandoffSettings } from './handoff.mjs';
 import { resolveLang, t } from './i18n.mjs';
 
-const PLUGIN_ROOT = root;
-const CONFIG_PATH = path.join(globalPath(), 'guard-config.json');
+const PLUGIN_ROOT = pluginRoot();
 const HOOKS_PATH = path.join(PLUGIN_ROOT, 'hooks.json');
-
-function normalizeEntry(relPath, isDir) {
-  const clean = String(relPath || '')
-    .replace(/\\/g, '/')
-    .replace(/^\.\/+/, '')
-    .replace(/\/+$/, '');
-  if (!clean) return '';
-  return isDir ? `${clean}/` : clean;
-}
-
-async function ensureWorkspaceInbox(workspacePath, cfg) {
-  const ig = cfg.imageGuard;
-  if (!workspacePath) return null;
-  try {
-    if (!fs.existsSync(workspacePath)) return null;
-    const inboxDir = resolveInboxDir(workspacePath, ig.inboxRelativeDir);
-    if (!inboxDir) return null;
-    fs.mkdirSync(inboxDir, { recursive: true });
-    if (ig.autoIgnoreInGitExclude) {
-      const { ensureGitExcludeEntries } = await import('./handoff.mjs');
-      const entries = [
-        !path.isAbsolute(ig.inboxRelativeDir) ? normalizeEntry(path.relative(workspacePath,inboxDir), true) : '',
-        cfg.handoff?.autoIgnoreInGitExclude && !path.isAbsolute(cfg.handoff.relativePath)
-          ? normalizeEntry(cfg.handoff.relativePath, false)
-          : '',
-        cfg.handoff?.autoIgnoreInGitExclude && !path.isAbsolute(cfg.handoff.historyRelativeDir)
-          ? normalizeEntry(cfg.handoff.historyRelativeDir, true)
-          : '',
-        resolveProjectStudioDir(workspacePath).rel+'/last-cli-brain.json',
-        '.codegraph/',
-      ].filter(Boolean);
-      ensureGitExcludeEntries(workspacePath, entries);
-    }
-    return inboxDir;
-  } catch {
-    return null;
-  }
-}
-
 
 function parseDurationArg(raw, targetUnit = 'hours', lang = resolveLang()) {
   const s = String(raw || '').trim().toLowerCase();
@@ -80,24 +42,45 @@ function parseTokensArg(raw, { allowZero = false, lang = resolveLang() } = {}) {
   throw new Error(t('config.invalidTokens', { raw }, lang));
 }
 
-function desiredHookStates(cfg) {
+export function desiredHookStates(cfg) {
   return {
     // PreInvocation serves both context budget warnings and image inbox scanning
     'noematic-studio-context-budget': cfg.contextBudget.enabled === true || cfg.imageGuard.enabled === true,
     'noematic-studio-image-guard': cfg.imageGuard.enabled === true,
     // SessionStart is always kept enabled because it also delivers L3 contract, L1 sync, pitfalls, and preferences
     'noematic-studio-handoff': true,
-    'noematic-studio-auto-accelerate': cfg.autoAccelerate.enabled === true,
+    'noematic-studio-auto-accelerate': cfg.autoAccelerate.enabled === true || (cfg.contractGuard.enabled === true && cfg.contractGuard.preWorkGateEnabled === true),
     'noematic-studio-contract-guard': cfg.contractGuard.enabled === true,
     'noematic-studio-shell-guard': cfg.shellGuard.enabled === true,
   };
 }
 
-function configSummary(cfg) {
+export function syncInstalledHooks(cfg, hooksFile) {
+  const lang = resolveLang({ configLanguage: cfg.advisor?.display?.language });
+  const hooks = readJsonSafe(hooksFile);
+  const states = desiredHookStates(cfg);
+  for (const [id, enabled] of Object.entries(states)) {
+    const group = hooks?.[id];
+    if (!group || typeof group !== 'object' || Array.isArray(group)) {
+      throw new Error(t('config.missingHookGroup', { id }, lang));
+    }
+    group.enabled = enabled;
+  }
+  writeJsonAtomic(hooksFile, hooks);
+  return { hooksFile, enabled: states };
+}
+
+function presetLabel(thresholds, lang) {
+  const preset = thresholds.presetName.split(' ')[0];
+  const key = { A: 'ctxPresetA', B: 'ctxPresetB', C: 'ctxPresetC', custom: 'ctxPresetCustom' }[preset];
+  return key ? t(key, {}, lang) : preset;
+}
+
+function configSummary(cfg, lang) {
   return {
     core: {
       advisor: cfg.advisor,
-      contextBudget: { enabled: cfg.contextBudget.enabled, activePreset: resolveThresholds(cfg).presetName },
+      contextBudget: { enabled: cfg.contextBudget.enabled, activePreset: presetLabel(resolveThresholds(cfg), lang) },
       handoff: { enabled: cfg.handoff.enabled },
       contractGuard: cfg.contractGuard,
       shellGuard: cfg.shellGuard,
@@ -112,16 +95,16 @@ function configSummary(cfg) {
   };
 }
 
-function printStatus(cfg) {
-  const t = resolveThresholds(cfg);
+function printStatus(cfg, configPath, lang) {
+  const thresholds = resolveThresholds(cfg);
   const out = {
-    configPath: CONFIG_PATH,
+    configPath,
     hooksPath: HOOKS_PATH,
     contextBudget: {
       enabled: cfg.contextBudget.enabled,
-      activePreset: t.presetName,
-      softWarnTokens: t.soft,
-      hardWarnTokens: t.hard,
+      activePreset: presetLabel(thresholds, lang),
+      softWarnTokens: thresholds.soft,
+      hardWarnTokens: thresholds.hard,
       warnOnInlineImage: cfg.contextBudget.warnOnInlineImage,
       availablePresets: cfg.contextBudget.presets,
     },
@@ -153,14 +136,17 @@ function printStatus(cfg) {
     contractGuard: cfg.contractGuard,
     shellGuard: cfg.shellGuard,
     advisor: cfg.advisor,
-    ...configSummary(cfg),
+    ...configSummary(cfg, lang),
   };
   process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
 }
 
 export async function runConfigCli(args) {
-  const cfg = loadGuardConfig();
-  const overrides = readJsonSafe(CONFIG_PATH, {}) || {};
+  const configDir = globalDir();
+  const configPath = guardConfigPath(configDir);
+  const cfg = loadGuardConfig({ globalDir: configDir });
+  const rawOverrides = readJsonSafe(configPath);
+  const overrides = rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides) ? rawOverrides : {};
   const setOverride = (section, key, value) => {
     cfg[section] = cfg[section] || {};
     cfg[section][key] = value;
@@ -174,7 +160,7 @@ export async function runConfigCli(args) {
   let dirty = false;
   let action = 'status';
   let actionArg = '';
-  let hooksFile = path.join(home(), '.gemini', 'config', 'plugins', 'noematic-studio', 'hooks.json');
+  let hooksFile = path.join(homeDir(), '.gemini', 'config', 'plugins', 'noematic-studio', 'hooks.json');
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--help' || a === '-h') {
@@ -243,10 +229,11 @@ export async function runConfigCli(args) {
       if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
       setOverride('contractGuard', 'enabled', v === 'on' || v === 'true');
       dirty = true;
-    } else if (a === '--toggle-lane-guard') {
+    } else if (a === '--toggle-prework-gate' || a === '--toggle-protected-paths') {
       const v = String(args[++i] || '').toLowerCase();
-      if (!['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
-      setOverride('contractGuard', 'laneGuardEnabled', v === 'on' || v === 'true');
+      if (!['on', 'off'].includes(v)) throw new Error(t('config.invalidToggle', {}, lang));
+      const key = a === '--toggle-prework-gate' ? 'preWorkGateEnabled' : 'protectedPathsEnabled';
+      setOverride('contractGuard', key, v === 'on');
       dirty = true;
     } else if (a === '--toggle-shell-guard') {
       const v = String(args[++i] || '').toLowerCase();
@@ -313,7 +300,6 @@ export async function runConfigCli(args) {
       if (kind === 'authority' || kind === 'models') {
         const hours = parseDurationArg(dur, 'hours', lang);
         setOverride('advisor', 'authorityTtlHours', hours);
-        if (overrides.advisor && 'authorityTtlDays' in overrides.advisor) delete overrides.advisor.authorityTtlDays;
       } else if (kind === 'fx' || kind === 'rate') {
         setOverride('advisor', 'fxTtlHours', parseDurationArg(dur, 'hours', lang));
       } else if (kind === 'quota' || kind === 'quotas') {
@@ -321,31 +307,6 @@ export async function runConfigCli(args) {
       } else {
         throw new Error(t('config.invalidTtlKind', { kind: kind || '(empty)' }, lang));
       }
-      dirty = true;
-    } else if (a === '--set-channel') {
-      const raw = String(args[++i] || '').trim();
-      let host = '';
-      let mode = '';
-      if (raw.includes('=')) {
-        [host, mode] = raw.split('=').map((s) => s.trim().toLowerCase());
-      } else {
-        host = raw.toLowerCase();
-        mode = String(args[++i] || '').trim().toLowerCase();
-      }
-      if (!host || !/^[a-z0-9_-]+$/.test(host)) {
-        throw new Error(t('config.invalidChannel', { host: host || '(empty)' }, lang));
-      }
-      if (!['subscription', 'payg', 'disabled'].includes(mode)) {
-        throw new Error(t('config.invalidChannelMode', { mode }, lang));
-      }
-      const { resolveProviders } = await import('./model-advisor.mjs');
-      const nextProviders = resolveProviders({
-        baseProviders: cfg.advisor?.providers,
-        legacyChannels: cfg.advisor?.channels,
-        legacyRelays: cfg.advisor?.relays,
-        overrideChannels: { [host]: mode },
-      });
-      setOverride('advisor', 'providers', nextProviders);
       dirty = true;
     } else if (a === '--set-plan') {
       const raw = String(args[++i] || '').trim();
@@ -363,11 +324,7 @@ export async function runConfigCli(args) {
       }
       if (!id || !plan) throw new Error(t('config.planUsage', {}, lang));
       const { resolveProviders, PLAN_POOL_WEIGHTS } = await import('./model-advisor.mjs');
-      const list = resolveProviders({
-        baseProviders: cfg.advisor?.providers,
-        legacyChannels: cfg.advisor?.channels,
-        legacyRelays: cfg.advisor?.relays,
-      });
+      const list = resolveProviders({ baseProviders: cfg.advisor?.providers });
       const target = list.find((p) => p.id.toLowerCase() === id);
       if (!target) throw new Error(t('config.providerNotFound', { id }, lang));
       if (target.kind !== 'subscription') throw new Error(t('config.planSubscriptionOnly', { id }, lang));
@@ -397,11 +354,7 @@ export async function runConfigCli(args) {
       }
       if (!id || !weightRaw) throw new Error(t('config.poolWeightUsage', {}, lang));
       const { resolveProviders } = await import('./model-advisor.mjs');
-      const list = resolveProviders({
-        baseProviders: cfg.advisor?.providers,
-        legacyChannels: cfg.advisor?.channels,
-        legacyRelays: cfg.advisor?.relays,
-      });
+      const list = resolveProviders({ baseProviders: cfg.advisor?.providers });
       const target = list.find((p) => p.id.toLowerCase() === id);
       if (!target) throw new Error(t('config.providerNotFound', { id }, lang));
       if (target.kind !== 'subscription') throw new Error(t('config.poolWeightSubscriptionOnly', { id }, lang));
@@ -416,9 +369,8 @@ export async function runConfigCli(args) {
       }
       setOverride('advisor', 'providers', list);
       dirty = true;
-    } else if (a === '--upsert-provider' || a === '--upsert-provider-file' || a === '--upsert-relay' || a === '--upsert-relay-file') {
+    } else if (a === '--upsert-provider' || a === '--upsert-provider-file') {
       const isFile = a.endsWith('-file');
-      const isRelayFlag = a.includes('-relay');
       const src = args[++i];
       if (!src) throw new Error(t('config.providerArgRequired', { flag: a }, lang));
       const parsed = isFile
@@ -428,39 +380,27 @@ export async function runConfigCli(args) {
         throw new Error(t('config.providerMustBeObject', {}, lang));
       }
       const { sanitizeProvider, resolveProviders } = await import('./model-advisor.mjs');
-      const clean = sanitizeProvider(isRelayFlag ? { ...parsed, kind: 'relay' } : parsed, isRelayFlag ? 'relay' : 'payg');
+      const clean = sanitizeProvider(parsed);
       if (!clean) throw new Error(t('config.providerNeedsId', {}, lang));
-      const list = resolveProviders({
-        baseProviders: cfg.advisor?.providers,
-        legacyChannels: cfg.advisor?.channels,
-        legacyRelays: cfg.advisor?.relays,
-      });
+      const list = resolveProviders({ baseProviders: cfg.advisor?.providers });
       const idx = list.findIndex((p) => p.id.toLowerCase() === clean.id.toLowerCase());
       if (idx >= 0) list[idx] = clean;
       else list.push(clean);
       setOverride('advisor', 'providers', list);
       dirty = true;
-    } else if (a === '--remove-provider' || a === '--remove-relay') {
+    } else if (a === '--remove-provider') {
       const id = String(args[++i] || '').trim().toLowerCase();
       if (!id) throw new Error(t('config.providerIdRequired', { flag: a }, lang));
       const { resolveProviders } = await import('./model-advisor.mjs');
-      const list = resolveProviders({
-        baseProviders: cfg.advisor?.providers,
-        legacyChannels: cfg.advisor?.channels,
-        legacyRelays: cfg.advisor?.relays,
-      }).filter((p) => p.id.toLowerCase() !== id);
+      const list = resolveProviders({ baseProviders: cfg.advisor?.providers }).filter((p) => p.id.toLowerCase() !== id);
       setOverride('advisor', 'providers', list);
       dirty = true;
-    } else if (a === '--toggle-provider' || a === '--toggle-relay') {
+    } else if (a === '--toggle-provider') {
       const id = String(args[++i] || '').trim().toLowerCase();
       const v = String(args[++i] || '').trim().toLowerCase();
       if (!id || !['on', 'off', 'true', 'false'].includes(v)) throw new Error(t('config.toggleProviderUsage', { flag: a }, lang));
       const { resolveProviders } = await import('./model-advisor.mjs');
-      const list = resolveProviders({
-        baseProviders: cfg.advisor?.providers,
-        legacyChannels: cfg.advisor?.channels,
-        legacyRelays: cfg.advisor?.relays,
-      });
+      const list = resolveProviders({ baseProviders: cfg.advisor?.providers });
       const target = list.find((p) => p.id.toLowerCase() === id);
       if (!target) throw new Error(t('config.providerNotFound', { id }, lang));
       target.enabled = v === 'on' || v === 'true';
@@ -468,10 +408,6 @@ export async function runConfigCli(args) {
       dirty = true;
     } else if (a === '--list-providers') {
       action = 'list-providers';
-    } else if (a === '--list-relays') {
-      action = 'list-relays';
-    } else if (a === '--toggle-auto-inbox') {
-      throw new Error(t('config.autoInboxRemoved', {}, lang));
     } else if (a === '--init-inbox') {
       action = 'init-inbox';
       actionArg = args[++i] || '';
@@ -486,15 +422,15 @@ export async function runConfigCli(args) {
   lang = resolveLang({ configLanguage: cfg.advisor?.display?.language });
 
   if (dirty) {
-    overrides.schemaVersion = overrides.schemaVersion || 1;
-    writeJsonAtomic(CONFIG_PATH, overrides);
+    overrides.schemaVersion = 2;
+    writeJsonAtomic(configPath, overrides);
   }
 
   if (action === 'help') {
     process.stdout.write(
       [
         t('config.helpUsage', {}, lang),
-        '  --status | --doctor ["<dir>"] | --list-providers | --list-relays | --init-inbox "<dir>"',
+        '  --status | --doctor ["<dir>"] | --list-providers | --init-inbox "<dir>"',
         '  --help | -h',
         '  --sync-hooks [--hooks-file "<path>"]',
         '  --set-preset A|B|C | --set-custom <softK> <hardK>',
@@ -503,39 +439,34 @@ export async function runConfigCli(args) {
         t('config.helpTtl', {}, lang),
         t('config.helpPlan', {}, lang),
         '  --upsert-provider-file "<json>" | --upsert-provider \'<json>\' | --toggle-provider <id> on|off | --remove-provider <id>',
-        t('config.helpAliases', {}, lang),
-        '  --toggle-context|image|cleanup|handoff|accelerate|codegraph-auto|ponytail-auto|contract-guard|lane-guard|shell-guard|contract-inject on|off',
+        t('config.helpPreWorkGate', {}, lang),
+        t('config.helpProtectedPaths', {}, lang),
+        '  --toggle-context|image|cleanup|handoff|accelerate|codegraph-auto|ponytail-auto|contract-guard|shell-guard|contract-inject on|off',
       ].join('\n') + '\n',
     );
     return;
   }
 
   if (action === 'sync-hooks') {
-    const hooks = JSON.parse(fs.readFileSync(hooksFile, 'utf8').replace(/^\uFEFF/, ''));
-    const hookStates = desiredHookStates(cfg);
-    const enabled = {};
-    for (const [id, nextEnabled] of Object.entries(hookStates)) {
-      if (!hooks[id] || typeof hooks[id] !== 'object' || Array.isArray(hooks[id])) throw new Error(t('config.missingHookGroup', { id }, lang));
-      enabled[id] = hooks[id].enabled = nextEnabled;
-    }
-    writeJsonAtomic(hooksFile, hooks);
-    process.stdout.write(`${JSON.stringify({ hooksFile, enabled }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(syncInstalledHooks(cfg, hooksFile), null, 2)}\n`);
     return;
   }
-  if (action === 'list-providers' || action === 'list-relays') {
+  if (action === 'list-providers') {
     const { resolveProviders } = await import('./model-advisor.mjs');
-    const all = resolveProviders({
-      baseProviders: cfg.advisor?.providers,
-      legacyChannels: cfg.advisor?.channels,
-      legacyRelays: cfg.advisor?.relays,
-    });
-    const out = action === 'list-relays' ? all.filter((p) => p.kind === 'relay') : all;
-    process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+    const providers = resolveProviders({ baseProviders: cfg.advisor?.providers });
+    process.stdout.write(`${JSON.stringify(providers, null, 2)}\n`);
     return;
   }
   if (action === 'init-inbox') {
-    const created = await ensureWorkspaceInbox(actionArg, cfg);
-    process.stdout.write(`${JSON.stringify({ inboxDir: created, ok: Boolean(created) })}\n`);
+    let inboxDir = null;
+    if (actionArg && !actionArg.startsWith('--') && fs.statSync(actionArg, { throwIfNoEntry: false })?.isDirectory()) {
+      const settings = loadHandoffSettings();
+      if (resolveInboxDir(actionArg, settings.imagesRelativeDir)) {
+        inboxDir = ensureStudioLayout(actionArg, settings).imagesDir;
+        if (!settings.autoIgnoreInGitExclude) ensureGitExcludeEntries(actionArg, [PENDING_VERIFY_REL]);
+      }
+    }
+    process.stdout.write(`${JSON.stringify({ inboxDir, ok: Boolean(inboxDir) })}\n`);
     return;
   }
   if (action === 'doctor') {
@@ -562,7 +493,7 @@ export async function runConfigCli(args) {
     const contract = contractStatus.contract;
     const handoff = inspectHandoff(absProject);
     const report = {
-      ...configSummary(cfg),
+      ...configSummary(cfg, lang),
       pluginVersion: readJsonSafe(path.join(PLUGIN_ROOT, 'plugin.json'), {})?.version || 'unknown',
       projectDir: absProject,
       L1_globalCrossAgent: l1,
@@ -570,7 +501,7 @@ export async function runConfigCli(args) {
         hooksEnabled,
         hooksOutOfSync,
         hooksSyncHint,
-        contextBudgetPreset: resolveThresholds(cfg).presetName,
+        contextBudgetPreset: presetLabel(resolveThresholds(cfg), lang),
         imageGuardEnabled: cfg.imageGuard.enabled,
         autoAccelerateEnabled: cfg.autoAccelerate.enabled,
         contractAutoInject: cfg.autoAccelerate.contractAutoInject,
@@ -593,7 +524,7 @@ export async function runConfigCli(args) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     return;
   }
-  printStatus(cfg);
+  printStatus(cfg, configPath, lang);
 }
 
 if (direct(import.meta.url)) {

@@ -5,11 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { installLocal } from './install-local.mjs';
-import { readJsonSafe } from './contract.mjs';
-import { root, direct, arg } from './runtime-config.mjs';
+import { pluginRoot, readJsonSafe, direct, arg } from './core.mjs';
 import { resolveLang, t } from './i18n.mjs';
 
-export function packagePlugin({ source = root, outDir = path.join(source, 'dist'), filename = '' } = {}) {
+export function packagePlugin({ source = pluginRoot(), outDir = path.join(source, 'dist'), filename = '' } = {}) {
   const absSource = path.resolve(source);
   const manifest = readJsonSafe(path.join(absSource, 'plugin.json'), {}) || {};
   const version = String(manifest.version || '0.0.0').trim();
@@ -22,7 +21,7 @@ export function packagePlugin({ source = root, outDir = path.join(source, 'dist'
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'noematic-pkg-'));
   const stageDir = path.join(tmpRoot, 'noematic-studio');
   try {
-    const staged = installLocal({ source: absSource, target: stageDir, force: true, noBackup: true });
+    const staged = installLocal({ source: absSource, target: stageDir, force: true, noBackup: true, applyHookSettings: false });
     fs.mkdirSync(absOutDir, { recursive: true });
     if (fs.existsSync(zipPath)) fs.rmSync(zipPath, { force: true });
 
@@ -59,11 +58,11 @@ export function packagePlugin({ source = root, outDir = path.join(source, 'dist'
 
 if (direct(import.meta.url)) {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
-    console.log(t('package.help', {}, resolveLang()));
+    console.log(t('package.help', {}, resolveLang({ language: arg('--lang') })));
   } else {
     try {
       const res = packagePlugin({
-        outDir: arg('--out-dir') || path.join(root, 'dist'),
+        outDir: arg('--out-dir') || path.join(pluginRoot(), 'dist'),
         filename: arg('--name') || '',
       });
       console.log(JSON.stringify(res, null, 2));

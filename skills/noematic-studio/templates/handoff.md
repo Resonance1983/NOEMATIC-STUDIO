@@ -27,7 +27,7 @@ next_action: "<single-sentence first action after resuming>"
 
 | Role | Model / CLI Command | Responsibilities & Permissions |
 | --- | --- | --- |
-| Manager | `<model>` | Planning, Green-Lane tweaks, dispatch, integration, graph sync |
+| Manager | `<model>` | Planning, deferred low-risk tweaks, dispatch, integration, graph sync |
 | Executor | `<model or CLI command>` | Scoped implementation and module unit tests |
 | Auditor | `<model or CLI command>` | Strictly read-only, independent evidence-based verdict |
 

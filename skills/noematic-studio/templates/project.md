@@ -1,38 +1,30 @@
 # Engineering Pre-Plan & Stage Ledger
 
-Reuse existing project docs or conversation artifacts. Scale the number of stages to actual complexity. Write contents in the user's conversation language.
+Use the user's conversation language. Scale the plan and team to the work. Keep this ledger in existing project docs or conversation artifacts.
 
 ## Pre-Plan
 
-- Engineering goals & scope
-- Complexity rating & rationale
-- L1: core capabilities, overall architecture, technical constraints, design principles, quality bar, final acceptance criteria
-- L2: stages, goals, tasks, dependencies, deliverables, acceptance criteria, required roles
-- Team & responsibilities, role/model recommendations & rationale, collaboration mode (Subagents / native workflow / Swarm), parallelism & file ownership
-- Key technical risks, verification cost, environment limitations
-- Version control status, recommended strategy & rationale, alternatives, parallel collaboration impact
-- Deferred L3 items, CodeGraph indexing scope & timing (if enabled)
-- Plan audit findings & blocking questions to resolve
+- Goal, scope, architecture, constraints, and final acceptance criteria.
+- Stages, dependencies, deliverables, essential roles, and non-overlapping file ownership.
+- Risks, environment limitations, verification cost, and Git baseline.
+- Open decisions and any read-only plan review findings.
 
-## Launch Approval
+## Pre-Work Confirmation
 
-- Collaboration mode, rationale, and fallback path
-- Team table (split rows when models differ; state inheritance source explicitly):
+Summarize scope, impact and risk, execution approach, and immediate audit or deferred piggyback verification in 3–5 lines. Before any write in a contract-enabled project, use one `ask_question` card with a marked question such as `▶ Confirm starting work with this plan?`, a marked `▶ Confirm and start` option, and unmarked `Adjust the plan` and `Hold` options. Use no marker on clarification cards. Wait for the marked option. Each new user chat message re-locks the gate, and independent contract and Git boundaries apply.
 
-| Role / Group | Count | Responsibilities & Scope | Model / Host Tier | Rationale |
-| --- | --- | --- | --- | --- |
-| Manager | 1 | Planning, coordination, approval & verification | Current session model | State basis |
-| Fill per project | Count | Delivery or audit scope | Model, tier, or inherited | State basis |
-
-- Plan revision or artifact link
-- Verbatim user approval or reference message covering team, models, collaboration mode, and launch scope
-- Approved boundaries: project scope, roles/models, VCS actions, acceptance criteria, audit rounds, and optional score threshold
-- Subsequent major-change approvals and effective revisions
+Record the plan revision, approved scope, roles and locked models, Git permissions, and the user's confirmation reference. Get fresh approval if scope changes.
 
 ## Stage Ledger
 
-| Stage & Dependencies | Owner & Deliverables | Baseline / Target Revision | Acceptance IDs, Evidence & Verdict | Status & Next Step |
+| Stage and dependencies | Owners and deliverables | Baseline and target | Acceptance evidence and verdict | Status and next action |
 | --- | --- | --- | --- | --- |
-| Fill per stage | Authors & independent Auditor | Commit hash or artifact ID | Link checklist, audit JSON, and tests | Failed / Re-review / Passed |
+| Fill per stage | Authors and independent Auditor, when required | Commit or artifact revision | Required check IDs, results, and evidence links | Pending, failed, or passed |
 
-Assign stable IDs to acceptance criteria, mark required vs optional, and state how each is verified. Map approved criteria to [Approved Stage Sample](approved-stage.json) when computing formal verdicts. On resume, verify approval and target revision before continuing.
+Assign stable acceptance IDs and identify which checks are required. Record the actual Auditor, authors, assessed revision, and evidence for each check. On resume, verify the current revision and approved scope before planning further work.
+
+Record confirmed project pitfalls with:
+
+```text
+node "<plugin_root>/scripts/handoff.mjs" pitfall "<project_dir>" --title "..." --symptom "..." --cause "..." --fix "..." [--prevention "..."] [--files "..."]
+```

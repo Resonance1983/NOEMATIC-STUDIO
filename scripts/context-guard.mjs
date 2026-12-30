@@ -1,56 +1,20 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-let findContractForPath, isMainSessionForInjection, isSameOrInside, isSubagentForExemption,
-  normalizeComparePath, normalizePosix, readFileTailUtf8, readJsonSafe, writeJsonAtomic;
+import {
+  direct, emitJson, isMainSessionForInjection, isSameOrInside, isSubagentForExemption, loadGuardConfig,
+  normalizeComparePath, normalizePosix, readFileTailUtf8, readJsonSafe, readStdinJson,
+  resolveInboxDir, resolveThresholds, writeJsonAtomic,
+} from './core.mjs';
+import { findContractForPath } from './contract.mjs';
+import { resolveLang, t } from './i18n.mjs';
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']);
 const BASELINE_TOKENS = 45000;
 
-const FALLBACK_PRESET_B = { label: '均衡档（默认推荐）', softWarnTokens: 150000, hardWarnTokens: 220000 };
-
-export function resolveThresholds(cfg) {
-  const cb = cfg.contextBudget;
-  if (
-    cb.preset === 'custom' &&
-    Number.isFinite(cb.custom?.softWarnTokens) &&
-    Number.isFinite(cb.custom?.hardWarnTokens) &&
-    cb.custom.softWarnTokens > 0 &&
-    cb.custom.hardWarnTokens >= cb.custom.softWarnTokens
-  ) {
-    return {
-      presetName: 'custom (自定义)',
-      soft: Math.round(cb.custom.softWarnTokens),
-      hard: Math.round(cb.custom.hardWarnTokens),
-    };
-  }
-  const key = cb.presets?.[cb.preset] ? cb.preset : 'B';
-  const entry = cb.presets[key];
-  const validEntry =
-    entry &&
-    Number.isFinite(Number(entry.softWarnTokens)) &&
-    Number.isFinite(Number(entry.hardWarnTokens)) &&
-    Number(entry.softWarnTokens) > 0 &&
-    Number(entry.hardWarnTokens) >= Number(entry.softWarnTokens);
-  const safeEntry = validEntry ? entry : FALLBACK_PRESET_B;
-  return {
-    presetName: `${validEntry ? key : 'B'} (${safeEntry.label || key})`,
-    soft: Math.round(Number(safeEntry.softWarnTokens)),
-    hard: Math.round(Number(safeEntry.hardWarnTokens)),
-  };
-}
-
 function isImagePath(filePath) {
   if (!filePath || typeof filePath !== 'string') return false;
   return IMAGE_EXTS.has(path.extname(filePath).toLowerCase());
-}
-
-export function resolveInboxDir(workspacePath, inboxRelativeDir) {
-  if (!workspacePath) return null;
-  if (path.isAbsolute(inboxRelativeDir)) return inboxRelativeDir;
-  return path.join(workspacePath, inboxRelativeDir);
 }
 
 function normalizeLexical(p) {
@@ -156,26 +120,11 @@ function inspectTranscript(transcriptPath, { needHistory = true, historyAboveTok
   }
 }
 
-function readStdinJson() {
-  try {
-    const raw = fs.readFileSync(0, 'utf8').trim();
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function emitJson(obj) {
-  process.stdout.write(`${JSON.stringify(obj)}\n`);
-}
-
 function formatK(tokens) {
   return `${Math.round(tokens / 1000)}k`;
 }
 
-function handlePreInvocation(payload, cfg, lang, t) {
+function handlePreInvocation(payload, cfg, lang) {
   if (Number(payload.invocationNum || 0) !== 0 || !isMainSessionForInjection(payload)) {
     emitJson({});
     return;
@@ -184,9 +133,8 @@ function handlePreInvocation(payload, cfg, lang, t) {
   const userMarkdownNotices = [];
   const { presetName, soft, hard } = resolveThresholds(cfg);
   const [presetKey] = presetName.split(' ');
-  const preset = presetKey === 'custom' ? t('ctxPresetCustom', {}, lang)
-    : ['A', 'B', 'C'].includes(presetKey) && /[省均宽]/.test(presetName)
-      ? t(`ctxPreset${presetKey}`, {}, lang) : presetName;
+  const presetKeys = { A: 'ctxPresetA', B: 'ctxPresetB', C: 'ctxPresetC', custom: 'ctxPresetCustom' };
+  const preset = t(presetKeys[presetKey] ?? 'ctxPresetB', {}, lang);
   const transcriptPath = payload?.transcriptPath || payload?.transcript_path || '';
   const metrics = cfg.contextBudget.enabled
     ? inspectTranscript(transcriptPath, { needHistory: true, historyAboveTokens: soft })
@@ -261,14 +209,11 @@ function handlePreInvocation(payload, cfg, lang, t) {
     const newItems = pending.filter((item) => !prevSigSet.has(item.sig));
     next.notifiedInboxSigs = pending.map((item) => item.sig);
     if (newItems.length > 0) {
-      const cleanupNote = cfg.imageGuard.autoCleanupInbox
-        ? '已开启读取后自动清理，子代理读取完成后 Hook 会自动删除原图，无需手动删除。'
-        : '自动清理当前已关闭，识别后保留原图。';
-      const previewList = newItems.slice(0, 5).map((item) => item.path).join(', ');
-      const suffix = newItems.length > 5 ? ` 等共 ${newItems.length} 张` : '';
-      modelNotices.push(
-        `[Noematic Studio 图片收件箱] 检测到 ${cfg.imageGuard.inboxRelativeDir}/ 中新增 ${newItems.length} 张待识别图片：${previewList}${suffix}。若本轮需要看图，禁止主会话直接 read_file 读图，请派一个轻量 research Subagent 读取并返回纯文字结论；${cleanupNote}`,
-      );
+      const cleanup = cfg.imageGuard.autoCleanupInbox ? t('ctxDenyCleanup', {}, lang) : '';
+      const files = newItems.slice(0, 5).map((item) => item.path).join(', ');
+      modelNotices.push(t('ctxInboxPending', {
+        inbox: cfg.imageGuard.inboxRelativeDir, count: newItems.length, files, cleanup,
+      }, lang));
     }
   }
 
@@ -308,7 +253,7 @@ function handlePreInvocation(payload, cfg, lang, t) {
   emitJson({ injectSteps });
 }
 
-function handlePreToolUse(payload, cfg, lang, t) {
+function handlePreToolUse(payload, cfg, lang) {
   if (!cfg.imageGuard.enabled) {
     emitJson({ decision: 'allow' });
     return;
@@ -374,7 +319,7 @@ function handlePostToolUse(payload, cfg) {
     return;
   }
 
-  const baseCwd = payload?.cwd || process.cwd();
+  const baseCwd = payload?.cwd || payload?.workspacePaths?.[0] || process.cwd();
   const resolvedTarget = path.isAbsolute(targetPath) ? path.resolve(targetPath) : path.resolve(baseCwd, targetPath);
 
   let lst;
@@ -435,7 +380,7 @@ function handlePostToolUse(payload, cfg) {
   emitJson({});
 }
 
-async function runCli(args) {
+function runCli(args) {
   if (args.includes('--hook')) {
     const mode = args[args.indexOf('--hook') + 1];
     const payload = readStdinJson();
@@ -462,30 +407,34 @@ async function runCli(args) {
       }
     }
     if (!['pre-invocation', 'pre-tool-use', 'post-tool-use'].includes(mode)) return emitJson({});
-    ({ findContractForPath, isMainSessionForInjection, isSameOrInside, isSubagentForExemption,
-      normalizeComparePath, normalizePosix, readFileTailUtf8, readJsonSafe, writeJsonAtomic } = await import('./contract.mjs'));
-    const { loadGuardConfig } = await import('./runtime-config.mjs');
-    const { resolveLang, t } = await import('./i18n.mjs');
     const cfg = loadGuardConfig();
     const lang = resolveLang({ configLanguage: cfg.advisor?.display?.language });
-    if (mode === 'pre-invocation') return handlePreInvocation(payload, cfg, lang, t);
-    if (mode === 'pre-tool-use') return handlePreToolUse(payload, cfg, lang, t);
+    if (mode === 'pre-invocation') return handlePreInvocation(payload, cfg, lang);
+    if (mode === 'pre-tool-use') return handlePreToolUse(payload, cfg, lang);
     if (mode === 'post-tool-use') return handlePostToolUse(payload, cfg);
     emitJson({});
     return;
   }
-  const { runConfigCli } = await import('./config-cli.mjs');
-  await runConfigCli(args);
+  const config = loadGuardConfig();
+  if (args.includes('--status')) {
+    const { contextBudget, imageGuard } = config;
+    process.stdout.write(`${JSON.stringify({ contextBudget, imageGuard }, null, 2)}\n`);
+    return;
+  }
+  const lang = resolveLang({ configLanguage: config.advisor?.display?.language });
+  process.stdout.write(`${t('ctxConfigHint', {}, lang)}\n`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  runCli(process.argv.slice(2)).catch((err) => {
+if (direct(import.meta.url)) {
+  try {
+    runCli(process.argv.slice(2));
+  } catch (error) {
     if (process.argv.includes('--hook')) {
       const mode = process.argv[process.argv.indexOf('--hook') + 1];
       emitJson(mode === 'pre-tool-use' ? { decision: 'allow' } : {});
-      process.exit(0);
+    } else {
+      process.stderr.write(`${error.message}\n`);
+      process.exitCode = 1;
     }
-    process.stderr.write(`${err?.message || String(err)}\n`);
-    process.exit(1);
-  });
+  }
 }

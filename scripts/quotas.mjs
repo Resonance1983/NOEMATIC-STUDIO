@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {home,direct} from './runtime-config.mjs';
+import {findAgyBin,homeDir,globalDir,direct,arg} from './core.mjs';
 import {resolveLang,t} from './i18n.mjs';
 const now=()=>new Date().toISOString();
 
@@ -56,7 +56,7 @@ function newestJsonlFiles(dir,limit=8) {
 
 // Read ONLY numeric rate_limits metadata from the latest Codex rollout jsonl tail.
 // Never reads auth tokens and never retains conversation text.
-export function readCodexLocalQuota({homeDir=home(),sessionsDir=path.join(homeDir,'.codex','sessions'),lang=resolveLang()}={}) {
+export function readCodexLocalQuota({homeDir:h=homeDir(),sessionsDir=path.join(h,'.codex','sessions'),lang=resolveLang()}={}) {
   const files=newestJsonlFiles(sessionsDir,8);
   for(const f of files) {
     let tail='';
@@ -119,26 +119,26 @@ export function parseAgyUsageJson(rawOrObj,nowIso,lang=resolveLang()) {
   return result;
 }
 
-export function readAntigravityCliQuota({timeoutMs=12000,agyBin,execFileSyncImpl=execFileSync,homeDir=home(),localAppData=process.env.LOCALAPPDATA,lang=resolveLang()}={}) {
+export function readAntigravityCliQuota({timeoutMs=12000,agyBin,execFileSyncImpl=execFileSync,homeDir:h=homeDir(),lang=resolveLang()}={}) {
   if(process.env.NOEMATIC_OFFLINE==='1'&&!agyBin&&execFileSyncImpl===execFileSync) return {installed:false,antigravity:null,antigravityClaude:null};
-  const localBin=process.platform==='win32'?(localAppData&&path.join(localAppData,'agy','bin','agy.exe')):path.join(homeDir,'.local','bin','agy');
-  const bin=agyBin||(localBin&&fs.existsSync(localBin)?localBin:'agy');
   const result={installed:false,antigravity:null,antigravityClaude:null};
+  const bin=agyBin||findAgyBin({homeDir:h});
+  if(!bin)return result;
   try {
     const raw=execFileSyncImpl(bin,['usage','--json'],{encoding:'utf8',timeout:timeoutMs,windowsHide:true,stdio:['ignore','pipe','pipe']});
     return {installed:true,...parseAgyUsageJson(String(raw),now(),lang)};
   } catch(error) {
-    return {...result,installed:bin!=='agy' ? fs.existsSync(bin)||error?.code!=='ENOENT' : error?.code!=='ENOENT'};
+    return {...result,installed:fs.existsSync(bin)||error?.code!=='ENOENT'};
   }
 }
 
 export function probeLocalQuotas(options={}) {
-  const lang=resolveLang({language:options.lang,globalDir:options.globalDir});
+  const lang=resolveLang({language:options.lang,globalDir:options.globalDir??globalDir()});
   let codex=null;
   try {codex=readCodexLocalQuota({...options,lang});} catch {}
   const agy=readAntigravityCliQuota({...options,lang});
   const hosts={codex,antigravity:agy.antigravity,'antigravity-claude':agy.antigravityClaude,claude:null};
   return {fetchedAt:now(),hosts,agyCliInstalled:agy.installed,available:Object.values(hosts).some(Boolean),warnings:Object.keys(hosts).filter(h=>!hosts[h]&&(agy.installed||!h.startsWith('antigravity'))).map(host=>t('quota.unavailable',{host},lang))};
 }
-if(direct(import.meta.url))console.log(JSON.stringify(probeLocalQuotas(),null,2));
+if(direct(import.meta.url))console.log(JSON.stringify(probeLocalQuotas({lang:arg('--lang')}),null,2));
 

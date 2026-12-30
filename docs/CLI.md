@@ -1,139 +1,114 @@
-# CLI & Advanced Configuration Reference
+# Noematic Studio v2.0.0 CLI Reference
 
-For everyday use, simply use slash commands (`/noematic-studio`, `/noematic-studio-init`, `/noematic-studio-prefs`, `/noematic-studio-guard`) or natural conversation. This reference is for terminal-first users and automation scripts.
+Commands use `<plugin_root>` for the installed plugin folder, typically `~/.gemini/config/plugins/noematic-studio`. Personal overrides live in `~/.agents/global/guard-config.json`. Run setup, sync, and other commands that write only after the corresponding approval.
 
-All commands assume `<plugin_root>` is your installed plugin path (typically `~/.gemini/config/plugins/noematic-studio`). Personal overrides are stored incrementally in `~/.agents/global/guard-config.json` without modifying the plugin directory.
+## Install, Sync, and Diagnostics
 
-Configuration and diagnostics use `scripts/config-cli.mjs` (`scripts/context-guard.mjs` remains backward-compatible).
-
----
-
-## 1. Install, Sync & Doctor
-
-```bash
-# Install or update locally from the source repo (add --dry-run to preview)
+```text
+node scripts/install-local.mjs --dry-run
 node scripts/install-local.mjs --force
-
-# Preview or sync L1 cross-agent layer (defaults to detected agents; use --targets to scope)
-node "<plugin_root>/scripts/sync-agents.mjs" dry-run
+node "<plugin_root>/scripts/sync-agents.mjs" status
+node "<plugin_root>/scripts/sync-agents.mjs" dry-run --targets codex,claude
 node "<plugin_root>/scripts/sync-agents.mjs" sync --targets codex,claude
-
-# Initialize a project directory & default contract (--dry-run previews onboarding snapshot;
-# --global-only initializes only ~/.agents/global/; --with-graph builds CodeGraph)
-node "<plugin_root>/scripts/init-project.mjs" "<abs_project_path>" --dry-run
-node "<plugin_root>/scripts/init-project.mjs" "<abs_project_path>"
-
-# Full L1 / L2 / L3 doctor report (includes Core / Extras summary)
-node "<plugin_root>/scripts/config-cli.mjs" --doctor "<abs_project_path>"
+node "<plugin_root>/scripts/init-project.mjs" "<project_dir>" --dry-run
+node "<plugin_root>/scripts/init-project.mjs" "<project_dir>"
+node "<plugin_root>/scripts/config-cli.mjs" --doctor "<project_dir>"
 ```
 
----
+Global sync updates managed preference and pitfall blocks for selected agents. The six-file standalone runtime under `~/.agents/global/` contains `core.mjs`, `i18n.mjs`, `contract.mjs`, `verify-queue.mjs`, `cli-brain.mjs`, and `shell-guard.mjs`. It can attach the shell guard to Claude Code's Bash hook and installs `cli-brain` launchers. Use `--targets gemini` to select Gemini CLI explicitly.
 
-## 2. Model Advisor, Language/Currency & Custom TTLs
+Project setup supports `--with-graph`, `--graph-dir "<subdir>"`, `--skip-prepare`, `--skip-contract`, `--no-global`, and `--global-only`. Use these commands to inspect or initialize a contract:
 
-```bash
-# Inspect authority scores, FX rate, provider routes, and TTL cache status
+```text
+node "<plugin_root>/scripts/contract.mjs" show "<project_dir>"
+node "<plugin_root>/scripts/contract.mjs" validate "<project_dir>"
+node "<plugin_root>/scripts/contract.mjs" init "<project_dir>"
+```
+
+## Pre-Work Gate and Other Guards
+
+Before a contract-enabled project write, the Manager presents a 3–5 line assessment and opens a dedicated `▶` confirmation card. Mark both the question and confirm option. Keep adjust, hold, and clarification unmarked. Confirmation covers the current user turn and adds no gate-generated Allow/Deny popup. A new user message closes the gate. Protected paths, forbidden roots, root hygiene, and Git restrictions keep their own checks.
+
+```text
+node "<plugin_root>/scripts/config-cli.mjs" --status
+node "<plugin_root>/scripts/config-cli.mjs" --help
+node "<plugin_root>/scripts/config-cli.mjs" --toggle-prework-gate on
+node "<plugin_root>/scripts/config-cli.mjs" --toggle-protected-paths on
+node "<plugin_root>/scripts/config-cli.mjs" --toggle-contract-guard on --toggle-shell-guard on
+node "<plugin_root>/scripts/config-cli.mjs" --set-preset B
+node "<plugin_root>/scripts/config-cli.mjs" --set-custom 140k 200k
+node "<plugin_root>/scripts/config-cli.mjs" --init-inbox "<project_dir>"
+node "<plugin_root>/scripts/config-cli.mjs" --toggle-image off --sync-hooks
+```
+
+Other `on|off` switches include `--toggle-context`, `--toggle-cleanup`, `--toggle-handoff`, `--toggle-accelerate`, `--toggle-contract-inject`, `--toggle-codegraph-auto`, and `--toggle-ponytail-auto`. Tune the inbox with `--set-inbox <dir>` and `--set-image-threshold <tokens>`, and use `--set-ponytail-mode compact|full` for injected guidance. Use `--sync-hooks` to apply changes to installed hook entries.
+
+## Model Advisor and Providers
+
+```text
 node "<plugin_root>/scripts/model-advisor.mjs" status
-
-# Generate role & model recommendations (emits Close Candidates table when >=3 models are within <=1.0 pt of #1)
-# --task: light (defaults to manager only) | standard (manager,executor,auditor) | heavy (full team)
-# --budget: saver | balanced | quality
-# --roles: comma-separated roles, including custom archetypes (researcher, designer, or customRole:archetype)
-# --current-model: active host chat model for Manager current-chat affinity (+3.5 default)
-# Optional: --currency auto|CNY|USD --lang auto|en|zh --frontend --tester --refresh --refresh-quotas --refresh-authority --refresh-fx --json
-node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --project "<project_dir>" --current-model "Gemini Neon (High)"
-node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --roles "manager,gameplay-researcher:researcher,systems-designer:designer"
-
-# Declare subscription tier or custom pool weight (e.g., free|starter|plus|edu|pro|team|business|max|ultra|enterprise|none)
-node "<plugin_root>/scripts/config-cli.mjs" --set-plan antigravity=ultra --set-pool-weight antigravity-claude=0.8
-
-# Budget mode, display language, currency & FX rate
-# language=auto follows system locale (or NOEMATIC_LANG=en|zh); currency=auto resolves to USD (en) / CNY (zh)
+node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --project "<project_dir>" --roles manager,executor,auditor --current-model "<active_model>"
 node "<plugin_root>/scripts/config-cli.mjs" --set-budget saver --set-language auto --set-currency auto --set-fx-rate auto
-
-# Customize refresh TTLs (defaults: authority=3d / fx=12h / quota=30m; units: m / h / d)
 node "<plugin_root>/scripts/config-cli.mjs" --set-ttl authority=3d --set-ttl fx=12h --set-ttl quota=30m
+node "<plugin_root>/scripts/config-cli.mjs" --set-plan antigravity=ultra --set-pool-weight antigravity-claude=0.8
 ```
 
----
+Use `--task light|standard|heavy` and a comma-separated `--roles` list. Custom roles accept `name:archetype`, such as `gameplay-researcher:researcher`. Use `--refresh` for all caches or `--refresh-authority`, `--refresh-fx`, or `--refresh-quotas` individually. `--lang auto|en|zh` and `--currency auto|CNY|USD` control a single recommendation. In auto mode, Chinese uses CNY and English uses USD. TTLs accept minutes, hours, or days with `m`, `h`, or `d`.
 
-## 3. Unified Provider Configuration (Subscriptions / PAYG / API Gateways)
+Configure subscriptions, PAYG APIs, and gateways through `advisor.providers[]`. Use `kind` values `subscription`, `payg`, or `relay` for a gateway. A gateway entry can include `allowModels`, `multipliers`, `pricing`, and `aliases`. Provide only non-secret metadata.
 
-The shared catalog (`defaults/authority-models.json`) stores only objective 7-dimension scores and official list prices. Your personal subscriptions, PAYG APIs, and custom gateways (OpenRouter, LiteLLM, corporate proxies) live in `~/.agents/global/guard-config.json` under `advisor.providers[]` (strict whitelist—unconfigured vendors never enter recommendations). Only non-secret fields `{ id, name, kind, enabled, quotaHost, allowModels, multiplier, multipliers, pricing, aliases }` are kept; `apiKey`, `token`, `baseUrl`, `url`, and `headers` are stripped automatically.
+Example `provider.json`:
 
-```bash
-# Quick channel billing switch (updates providers[] underneath)
-node "<plugin_root>/scripts/config-cli.mjs" --set-channel antigravity=payg --set-channel claude=disabled
-
-# Example: register a custom API gateway with multipliers, direct pricing override, and model alias
-cat <<'EOF' > provider-openrouter.json
+```json
 {
   "id": "openrouter",
   "name": "OpenRouter",
   "kind": "relay",
-  "allowModels": ["claude-sonnet-5-5", "gpt-6.2-sol", "deepseek-v4.1-flash"],
-  "multipliers": { "anthropic": 1.0, "default": 1.0 },
-  "pricing": { "claude-sonnet-5-5": { "input": 3, "output": 15, "currency": "USD" } },
-  "aliases": { "claude-sonnet-5-5": "anthropic/claude-sonnet-5.5" }
+  "allowModels": ["gpt-6.2-sol"],
+  "multiplier": 1,
+  "aliases": { "gpt-6.2-sol": "openai/gpt-6.2-sol" }
 }
-EOF
-node "<plugin_root>/scripts/config-cli.mjs" --upsert-provider-file provider-openrouter.json
+```
 
-# List, toggle, or remove providers (legacy --list-relays / --toggle-relay / --remove-relay still supported)
+```text
+node "<plugin_root>/scripts/config-cli.mjs" --upsert-provider-file "provider.json"
 node "<plugin_root>/scripts/config-cli.mjs" --list-providers
 node "<plugin_root>/scripts/config-cli.mjs" --toggle-provider openrouter off
 node "<plugin_root>/scripts/config-cli.mjs" --remove-provider openrouter
 ```
 
----
+Use `--upsert-provider '<json>'` for inline JSON where shell quoting is reliable. Prefer a file on Windows PowerShell 5.1.
 
-## 4. Personal Preferences & Guard Switches
+## Handoffs, Pitfalls, and Review
 
-```bash
-# Personal preference notebook (~/.agents/global/PREFERENCES.md)
+```text
+node "<plugin_root>/scripts/handoff.mjs" status "<project_dir>"
+node "<plugin_root>/scripts/handoff.mjs" write "<project_dir>" --from-file "<handoff.md>"
+node "<plugin_root>/scripts/handoff.mjs" pitfall "<project_dir>" --title "..." --symptom "..." --cause "..." --fix "..." [--prevention "..."] [--files "..."]
+node "<plugin_root>/scripts/sync-agents.mjs" add-pitfall "<global pitfall>"
 node "<plugin_root>/scripts/preferences.mjs" list
 node "<plugin_root>/scripts/preferences.mjs" validate
-node "<plugin_root>/scripts/preferences.mjs" add --category "Communication & Reporting Style" --text "Lead with conclusions and keep tables compact"
-
-# Context budget presets (A Saver / B Balanced / C Relaxed / custom)
-node "<plugin_root>/scripts/config-cli.mjs" --set-preset B
-node "<plugin_root>/scripts/config-cli.mjs" --set-custom 140k 200k
-
-# Toggle individual guards (on | off); add --sync-hooks to update installed hooks.json for zero overhead when off
-node "<plugin_root>/scripts/config-cli.mjs" --toggle-context on --toggle-image on --toggle-cleanup on --toggle-shell-guard on
-node "<plugin_root>/scripts/config-cli.mjs" --toggle-image off --sync-hooks
-
-# Show all flags (localized via NOEMATIC_LANG / language config)
-node "<plugin_root>/scripts/config-cli.mjs" --help
 ```
 
----
+For eligible low-risk work that passed local checks, queue an item for the next formal audit. Use `--from-file "<item.json>"` if needed for quoting. Resolve only items the Auditor verified.
 
-## 5. Deferred Piggyback Verification Queue (`verify-queue.mjs`)
-
-```bash
-# Queue a small/medium low-risk change for automatic piggyback verification in the next formal audit
-# (On Windows PowerShell 5.1, prefer --from-file "<item.json>")
-node "<plugin_root>/scripts/verify-queue.mjs" add "<project_dir>" --summary "Fix navbar button alignment" --files "src/Navbar.css" --risk "Check narrow viewport and dark mode"
-
-# Inspect queued items or preview the auto-attached audit block
+```text
+node "<plugin_root>/scripts/verify-queue.mjs" add "<project_dir>" --summary "Fix navbar alignment" --files "src/Navbar.css" --risk "Check narrow screens"
 node "<plugin_root>/scripts/verify-queue.mjs" list "<project_dir>"
 node "<plugin_root>/scripts/verify-queue.mjs" prompt "<project_dir>"
-
-# Clear verified items after the next formal audit passes
 node "<plugin_root>/scripts/verify-queue.mjs" resolve "<project_dir>" --ids "pv-001"
-node "<plugin_root>/scripts/verify-queue.mjs" clear "<project_dir>"
 ```
 
----
+## Testing and Packaging
 
-## 6. Testing & Packaging
+Run the deterministic tests in both locales. In Windows PowerShell:
 
-```bash
-# Run deterministic test suite under both English and Chinese locales (zero network, isolated temp dirs)
-NOEMATIC_LANG=en node --test tests/*.test.mjs
-NOEMATIC_LANG=zh node --test tests/*.test.mjs
-
-# Build clean release zip and SHA256SUMS.txt into dist/
+```powershell
+$env:NOEMATIC_LANG = 'en'
+node --test 'tests/*.test.mjs'
+$env:NOEMATIC_LANG = 'zh'
+node --test 'tests/*.test.mjs'
 node scripts/package-plugin.mjs
 ```
+
+Packaging creates the release archive and `SHA256SUMS.txt` under `dist/`.

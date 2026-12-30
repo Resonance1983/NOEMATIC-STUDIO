@@ -1,26 +1,16 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  readJsonSafe, readStdinJson, emitJson, loadGuardConfig, globalDir, homeDir, pluginRoot, direct,
+  hasCodegraphIndex, inspectPreWorkGate, isSubagentForExemption, STUDIO_DIR_REL, PENDING_VERIFY_REL,
+} from './core.mjs';
 import { discoverContracts, extractPathsFromText, rememberActiveProject } from './contract.mjs';
-import { hasCodegraphIndex } from './codegraph-index.mjs';
 import { buildPiggybackAuditBlock, PENDING_VERIFY_MARKER } from './verify-queue.mjs';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const PLUGIN_ROOT = path.resolve(__dirname, '..');
-import {loadGuardConfig,globalPath} from './runtime-config.mjs';
-const DATA_DIR = path.resolve(
-  process.env.NOEMATIC_STUDIO_DATA ||
-    process.env.PLUGIN_DATA ||
-    globalPath(),
-);
-const PONYTAIL_CACHE_PATH = path.join(DATA_DIR, 'ponytail.json');
+import { resolveLang, t } from './i18n.mjs';
 
 const PONYTAIL_MARKER = '[Noematic Studio Ponytail]';
-const INJECT_PONYTAIL_TAG = '[INJECT-PONYTAIL]';
-const NO_PONYTAIL_TAG = '[NO-PONYTAIL]';
 const CODEGRAPH_MARKER = '[Noematic Studio CodeGraph]';
 const CONTRACT_MARKER = '[Noematic Studio Contract]';
 
@@ -48,17 +38,7 @@ const DEFAULT_AUTO_ACCELERATE = {
   contractAutoInject: true,
 };
 
-function readJsonSafe(filePath, fallback = null) {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    return fallback;
-  }
-}
-
-export function loadAutoAccelerateConfig() {
-  const raw = loadGuardConfig();
+export function loadAutoAccelerateConfig(raw = loadGuardConfig()) {
   const aa = raw.autoAccelerate || {};
   return {
     ...DEFAULT_AUTO_ACCELERATE,
@@ -76,23 +56,18 @@ function stripFrontmatter(markdown) {
     .trim();
 }
 
-export function buildPonytailBlock(mode = 'compact') {
-  const cache = readJsonSafe(PONYTAIL_CACHE_PATH, null);
+export function buildPonytailBlock(mode = 'compact', lang = resolveLang()) {
+  const dataDir = process.env.NOEMATIC_STUDIO_DATA || process.env.PLUGIN_DATA || globalDir();
+  const cache = readJsonSafe(path.join(dataDir, 'ponytail.json'));
   const rev = typeof cache?.revision === 'string' && cache.revision.length >= 7 ? cache.revision.slice(0, 7) : '';
-  const revTag = rev ? ` (upstream ${rev})` : '';
+  const revTag = rev ? t('autoAccelerate.ponytailRevision', { rev }, lang) : '';
   const rawDoc = cache?.docs?.['skills/ponytail/SKILL.md'];
 
   if (mode === 'full' && typeof rawDoc === 'string' && rawDoc.trim().length > 0) {
     return `${PONYTAIL_MARKER}${revTag}\n${stripFrontmatter(rawDoc)}`;
   }
 
-  return [
-    `${PONYTAIL_MARKER}${revTag} 最小完整改动铁律：`,
-    '1. 选型顺位：无需存在则不写 → 复用本项目已有实现/模式 → 标准库或平台原生能力 → 已有依赖 → 最小完整实现。',
-    '2. 绝不缩水范围：改前查全受影响调用方/测试/夹具/配置/导出并同步修齐；绝不削减边界校验、防丢数错误处理与用户明确需求。',
-    '3. 拒绝过度工程：不加无需求抽象、多余包装、预设开关或“以防万一”代码；仅在代码看不出原因处写单行注释；新增非平凡逻辑须补最小单测或断言自检。',
-    '4. 交付末尾附 1–2 行：明确列出跳过的检查项与需知风险。',
-  ].join('\n');
+  return t('autoAccelerate.ponytailCompact', { marker: PONYTAIL_MARKER, revision: revTag }, lang);
 }
 
 function findCodegraphProject(payload) {
@@ -103,7 +78,7 @@ function findCodegraphProject(payload) {
       if (wp) candidates.push(wp);
     }
   }
-  const home = path.resolve(homedir());
+  const home = path.resolve(homeDir());
   const seen = new Set();
   for (const raw of candidates) {
     let cur = path.resolve(raw);
@@ -124,12 +99,10 @@ function findCodegraphProject(payload) {
   return null;
 }
 
-function buildCodegraphBlock(projectRoot, isReadOnlyAuditor) {
-  const scriptPath = path.join(PLUGIN_ROOT, 'scripts', 'upstreams.mjs');
-  if (isReadOnlyAuditor) {
-    return `${CODEGRAPH_MARKER} 已检测到本地代码图谱（projectPath: ${projectRoot}）。核对调用方与影响面时，优先调用 MCP 工具 codegraph_explore（传入 projectPath），再用 read_file 核实具体行号。`;
-  }
-  return `${CODEGRAPH_MARKER} 已检测到本地代码图谱（projectPath: ${projectRoot}）。改公共接口、重构或查调用方影响面时，优先用 codegraph_explore（无 MCP 时运行：node "${scriptPath}" graph explore "${projectRoot}" "<查询>"），再用 read_file 核对原文件。`;
+function buildCodegraphBlock(projectRoot, isReadOnlyAuditor, lang) {
+  const script = path.join(pluginRoot(), 'scripts', 'upstreams.mjs');
+  const key = isReadOnlyAuditor ? 'autoAccelerate.codegraphAuditor' : 'autoAccelerate.codegraph';
+  return t(key, { marker: CODEGRAPH_MARKER, projectRoot, script }, lang);
 }
 
 function findRootFromCandidates(candidates, requireQueueFile = false) {
@@ -151,12 +124,12 @@ function findRootFromCandidates(candidates, requireQueueFile = false) {
       const key = process.platform === 'win32' ? cur.toLowerCase() : cur;
       if (seen.has(key)) break;
       seen.add(key);
-      const hasQueue = fs.existsSync(path.join(cur, '.agents', 'noematic-studio', 'pending-verifications.json'));
+      const hasQueue = fs.existsSync(path.join(cur, PENDING_VERIFY_REL));
       if (requireQueueFile) {
         if (hasQueue) return cur;
       } else if (
         hasQueue ||
-        fs.existsSync(path.join(cur, '.agents', 'noematic-studio')) ||
+        fs.existsSync(path.join(cur, STUDIO_DIR_REL)) ||
         fs.existsSync(path.join(cur, '.git'))
       ) {
         return cur;
@@ -181,56 +154,34 @@ function findTargetProjectRoot(primaryContract, payload, prompt) {
   return findRootFromCandidates(extractPathsFromText(prompt).filter(Boolean), true);
 }
 
-function readStdinJson() {
-  try {
-    const raw = fs.readFileSync(0, 'utf8').trim();
-    if (!raw) return {};
-    return JSON.parse(raw);
-  } catch {
-    return {};
-  }
-}
-
-function emitJson(obj) {
-  process.stdout.write(`${JSON.stringify(obj)}\n`);
-}
-
-function buildContractBlock(contract, roleKey, { hostPreaudit = false } = {}) {
-  // Note: contract.manager.* policies are Manager-only and MUST NEVER be injected into subagents.
-  const roleSpec = roleKey ? contract?.roles?.[roleKey] : null;
-  const lines = [`${CONTRACT_MARKER} 项目 ${contract.project}（${contract.projectRoot}）硬契约：`];
+function buildContractBlock(contract, roleKey, { hostPreaudit, lang }) {
+  const roleSpec = roleKey ? contract.roles?.[roleKey] : null;
+  const { project, projectRoot } = contract;
+  const lines = [t('autoAccelerate.contractHeader', { marker: CONTRACT_MARKER, project, projectRoot }, lang)];
   if (hostPreaudit) {
-    lines.push(
-      '1. 当前为 [HOST-PREAUDIT-ONLY] 宿主只读初审模式：本子代理无 Shell 权限，仅按契约边界执行静态核查，最终裁决仍由 Manager 按契约外部/MCP 大脑完成。',
-    );
+    lines.push(t('autoAccelerate.contractHostPreaudit', {}, lang));
   } else if (roleSpec?.mode === 'external_cli') {
-    const cliBrainScript = path.join(PLUGIN_ROOT, 'scripts', 'cli-brain.mjs');
-    const subCmd = roleKey === 'auditor' ? 'audit' : 'exec';
-    const ioFlag = subCmd === 'audit' ? '--input "<bundle.txt>"' : '--prompt-file "<task.md>"';
-    lines.push(
-      `1. 已批准真实大脑：必须通过统一包装器调用外部 CLI ${roleSpec.cli}，锁定模型 ${roleSpec.model}（严禁静默降级或绕开直接由宿主模型替代）。`,
-      `2. 唯一安全调用命令：cli-brain ${subCmd} --project "${contract.projectRoot}" ${ioFlag}（若 PATH 未生效则运行：node "${cliBrainScript}" ${subCmd} --project "${contract.projectRoot}" ${ioFlag}）。`,
-      '3. 禁止使用 PowerShell 管道向 claude/codex 传大文本，禁止对 claude -p 使用 --permission-mode plan；外部 CLI 不可用时必须暂停向 Manager 报备。',
-    );
+    const script = path.join(pluginRoot(), 'scripts', 'cli-brain.mjs');
+    const subcommand = roleKey === 'auditor' ? 'audit' : 'exec';
+    const ioFlag = subcommand === 'audit' ? '--input "<bundle.txt>"' : '--prompt-file "<task.md>"';
+    const command = `${subcommand} --project "${projectRoot}" ${ioFlag}`;
+    lines.push(t('autoAccelerate.contractExternal', { cli: roleSpec.cli, model: roleSpec.model, script, command }, lang));
   } else if (roleSpec?.mode === 'mcp_cli') {
-    lines.push(
-      `1. 已批准真实大脑（mcp_cli）：锁定模型 ${roleSpec.model}（严禁静默降级）。`,
-      `2. 指定调用方式：优先调用对应只读 MCP 工具或执行命令：${roleSpec.command}；不可用时须向 Manager 报备。`,
-    );
+    lines.push(t('autoAccelerate.contractMcp', { model: roleSpec.model, command: roleSpec.command }, lang));
   } else if (roleSpec?.hostModel) {
-    lines.push(`1. 已批准模型档位：${roleSpec.hostModel}。`);
+    lines.push(t('autoAccelerate.contractHostModel', { model: roleSpec.hostModel }, lang));
   }
-  const forbidden = contract?.boundaries?.forbiddenWriteRoots || [];
-  if (forbidden.length > 0) {
-    lines.push(`- 严禁写入以下只读保护目录：${forbidden.join('、')}。`);
+  const forbidden = contract.boundaries?.forbiddenWriteRoots ?? [];
+  if (forbidden.length) {
+    lines.push(t('autoAccelerate.contractForbidden', { roots: forbidden.join(', ') }, lang));
   }
-  if (contract?.git?.allowPush === false) {
-    lines.push('- 禁止执行 git push。');
+  if (contract.git?.allowPush === false) {
+    lines.push(t('autoAccelerate.contractNoPush', {}, lang));
   }
   return lines.length > 1 ? lines.join('\n') : '';
 }
 
-function prepareSubagent(args, payload, cfg) {
+function prepareSubagent(args, payload, cfg, guardSubagents, lang) {
   const typeName = String(args.TypeName || args.typeName || '').trim();
   const promptKey = Object.prototype.hasOwnProperty.call(args, 'Prompt')
     ? 'Prompt'
@@ -240,12 +191,31 @@ function prepareSubagent(args, payload, cfg) {
   const prompt = String(args[promptKey] || '');
 
   const normType = typeName.toLowerCase();
-  if (!typeName || !prompt || NON_ENGINEERING_SUBAGENTS.has(normType)) {
+  if (!typeName || NON_ENGINEERING_SUBAGENTS.has(normType)) {
     return {};
   }
 
   const roleKey = ROLE_BY_TYPENAME[normType] || (/(?:audit|review)/i.test(typeName) ? 'auditor' : '');
-  const primaryContract = (discoverContracts({ text: prompt })[0] || discoverContracts({ payload })[0]) ?? null;
+  const promptContract = discoverContracts({ text: prompt })[0];
+  const sessionContract = discoverContracts({ payload })[0];
+  const primaryContract = promptContract || sessionContract;
+
+  const readOnly = /(?:audit|review|research|architect)/i.test(typeName);
+  if (guardSubagents && !readOnly) {
+    // A project mentioned in a prompt cannot waive the invoking session's gate.
+    const markers = new Set();
+    for (const contract of [sessionContract, promptContract]) {
+      const gateConfig = contract?.preWorkGate;
+      if (gateConfig?.enabled === true && gateConfig.guardSubagents !== false) markers.add(gateConfig.marker || '▶');
+    }
+    for (const marker of markers) {
+      const gate = inspectPreWorkGate(payload?.transcriptPath || payload?.transcript_path, { marker });
+      if (gate.available && !gate.confirmed) {
+        return { reason: t('autoAccelerate.preWorkGateSubagentBlocked', { typeName, marker }, lang) };
+      }
+    }
+  }
+  if (!cfg.enabled || !prompt) return {};
 
   const hostPreaudit = /\[HOST-PREAUDIT-ONLY\]/i.test(prompt);
 
@@ -257,14 +227,16 @@ function prepareSubagent(args, payload, cfg) {
     (auditorSpec?.mode === 'external_cli' || auditorSpec?.mode === 'mcp_cli') &&
     !hostPreaudit
   ) {
-    if (auditorSpec.mode === 'external_cli') {
-      const cliBrainScript = path.join(PLUGIN_ROOT, 'scripts', 'cli-brain.mjs');
-      return {
-        reason: `[Noematic Studio 契约拦截] 项目 ${primaryContract.project} 锁定独立审计大脑为外部 CLI（${auditorSpec.cli} / ${auditorSpec.model}），但 noematic-studio-auditor 子代理禁用 Shell 无法调用外部 CLI。请由 Manager 直接运行：cli-brain audit --project "${primaryContract.projectRoot}" --input "<审计包文件>"（或 node "${cliBrainScript}" audit ...）；若仅需宿主辅助初审，请在 Prompt 中注明 [HOST-PREAUDIT-ONLY]。`,
-      };
-    }
+    const key = auditorSpec.mode === 'external_cli' ? 'autoAccelerate.auditorExternalMisroute' : 'autoAccelerate.auditorMcpMisroute';
     return {
-      reason: `[Noematic Studio 契约拦截] 项目 ${primaryContract.project} 锁定独立审计大脑为 mcp_cli（${auditorSpec.model}），但 noematic-studio-auditor 子代理禁用 Shell 无法运行命令行：${auditorSpec.command}。请由 Manager 直接调用对应只读 MCP 工具或运行该命令；若仅需宿主辅助初审，请在 Prompt 中注明 [HOST-PREAUDIT-ONLY]。`,
+      reason: t(key, {
+        project: primaryContract.project,
+        projectRoot: primaryContract.projectRoot,
+        cli: auditorSpec.cli,
+        model: auditorSpec.model,
+        command: auditorSpec.command,
+        script: path.join(pluginRoot(), 'scripts', 'cli-brain.mjs'),
+      }, lang),
     };
   }
 
@@ -278,7 +250,7 @@ function prepareSubagent(args, payload, cfg) {
   const additions = [];
   if (cfg.contractAutoInject !== false && primaryContract && !cleanedPrompt.includes(CONTRACT_MARKER)) {
     const block = buildContractBlock(primaryContract, roleKey, {
-      hostPreaudit: hostPreaudit && roleKey === 'auditor',
+      hostPreaudit: hostPreaudit && roleKey === 'auditor', lang,
     });
     if (block) additions.push(block);
   }
@@ -286,21 +258,21 @@ function prepareSubagent(args, payload, cfg) {
     forceInjectPonytail ||
     (cfg.ponytailAutoInject && cfg.ponytailTargetTypes.some((t) => String(t).toLowerCase() === normType));
   if (!skipPonytail && wantPonytail && !cleanedPrompt.includes(PONYTAIL_MARKER)) {
-    additions.push(buildPonytailBlock(cfg.ponytailInjectMode));
+    additions.push(buildPonytailBlock(cfg.ponytailInjectMode, lang));
   }
   if (cfg.codegraphHintAutoInject && !cleanedPrompt.includes(CODEGRAPH_MARKER)) {
     const cgProject = (primaryContract && hasCodegraphIndex(primaryContract.projectRoot))
       ? primaryContract.projectRoot
       : findCodegraphProject(payload);
     if (cgProject) {
-      additions.push(buildCodegraphBlock(cgProject, roleKey === 'auditor'));
+      additions.push(buildCodegraphBlock(cgProject, roleKey === 'auditor', lang));
     }
   }
   if (roleKey === 'auditor' && !cleanedPrompt.includes(PENDING_VERIFY_MARKER)) {
     try {
       const targetProjectRoot = findTargetProjectRoot(primaryContract, payload, prompt);
       if (targetProjectRoot) {
-        const piggybackBlock = buildPiggybackAuditBlock(targetProjectRoot);
+        const piggybackBlock = buildPiggybackAuditBlock(targetProjectRoot, { lang });
         if (piggybackBlock) additions.push(piggybackBlock);
       }
     } catch {
@@ -334,15 +306,21 @@ function prepareSubagent(args, payload, cfg) {
 }
 
 function handlePreToolUse(payload) {
-  const cfg = loadAutoAccelerateConfig();
-  if (!cfg.enabled || payload?.toolCall?.name !== 'invoke_subagent') {
+  if (payload?.toolCall?.name !== 'invoke_subagent') {
     emitJson({ decision: 'allow' });
     return;
   }
+  const rawCfg = loadGuardConfig();
+  const cfg = loadAutoAccelerateConfig(rawCfg);
+  const lang = resolveLang({ configLanguage: rawCfg.advisor?.display?.language });
+  const guardSubagents = rawCfg.contractGuard?.enabled !== false &&
+    rawCfg.contractGuard?.preWorkGateEnabled !== false && !isSubagentForExemption(payload);
+  if (!cfg.enabled && !guardSubagents) return emitJson({ decision: 'allow' });
+
   const args = payload.toolCall.args || {};
   const batchKey = ['Subagents', 'subagents'].find((key) => Array.isArray(args[key]));
   const specs = batchKey ? args[batchKey] : [args];
-  const results = specs.map((spec) => spec && typeof spec === 'object' ? prepareSubagent(spec, payload, cfg) : {});
+  const results = specs.map((spec) => spec && typeof spec === 'object' ? prepareSubagent(spec, payload, cfg, guardSubagents, lang) : {});
   const blocked = results.find((result) => result.reason);
   if (blocked) {
     emitJson({ decision: 'deny', reason: blocked.reason });
@@ -361,16 +339,7 @@ function handlePreToolUse(payload) {
   emitJson({ decision: 'allow', overwrite });
 }
 
-function isDirectCli() {
-  if (!process.argv[1]) return false;
-  try {
-    return path.resolve(process.argv[1]) === path.resolve(__filename);
-  } catch {
-    return false;
-  }
-}
-
-if (isDirectCli()) {
+if (direct(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
     if (args.includes('--hook')) {

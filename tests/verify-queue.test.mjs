@@ -14,6 +14,7 @@ import {
   resolvePendingVerifications,
   resolveVerifyQueuePath,
 } from '../scripts/verify-queue.mjs';
+import { runSync } from '../scripts/sync-agents.mjs';
 import { ensureStudioLayout } from '../scripts/handoff.mjs';
 import { buildInvocation, parseArgs } from '../scripts/cli-brain.mjs';
 
@@ -34,6 +35,14 @@ function initFakeGitDir(projectRoot) {
   fs.mkdirSync(path.join(gitDir, 'info'), { recursive: true });
   fs.writeFileSync(path.join(gitDir, 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
   return path.join(gitDir, 'info', 'exclude');
+}
+
+function testEnv(homeDir) {
+  const globalDir = path.join(homeDir, '.agents', 'global');
+  return {
+    ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: globalDir,
+    NOEMATIC_STUDIO_DATA: globalDir, NOEMATIC_OFFLINE: '1',
+  };
 }
 
 function makeFakeCliEnv(t, baseDir) {
@@ -59,7 +68,7 @@ function makeFakeCliEnv(t, baseDir) {
     else process.env.NOEMATIC_CODEX_BIN = prevCodex;
   });
   return {
-    ...process.env,
+    ...testEnv(baseDir),
     PATH: pathWithBin,
     NOEMATIC_CODEX_BIN: codexBin,
   };
@@ -151,7 +160,7 @@ test('verify-queue CLI: --from-file, list, prompt, resolve, clear, --help', (t) 
     'utf8',
   );
 
-  const helpOut = execFileSync(process.execPath, [VERIFY_QUEUE_SCRIPT, '--help'], { encoding: 'utf8' });
+  const helpOut = execFileSync(process.execPath, [VERIFY_QUEUE_SCRIPT, '--help'], { env: testEnv(proj), encoding: 'utf8' });
   assert.match(helpOut, /verify-queue\.mjs/);
 
   const addOut = JSON.parse(
@@ -209,6 +218,7 @@ test('auto-accelerate PreToolUse injects piggyback block only for auditor when n
   const runHook = (typeName, prompt) =>
     JSON.parse(
       execFileSync(process.execPath, [AUTO_ACCELERATE_SCRIPT, '--hook', 'pre-tool-use'], {
+        env: testEnv(proj),
         input: JSON.stringify({
           cwd: proj,
           toolCall: { name: 'invoke_subagent', args: { TypeName: typeName, Prompt: prompt } },
@@ -345,10 +355,9 @@ test('cli-brain attaches pending verifications in audit mode and skips with --no
   );
   assert.equal(dryRunExec.pendingVerifyAttached, false);
 
-  // 6. Standalone synced copy (only contract.mjs + cli-brain.mjs, matching ~/.agents/global) works without verify-queue.mjs
+  // The standalone runtime ships the queue helper and attaches the same pending item.
   const standaloneDir = makeTempDir(t, 'noematic-global-standalone-');
-  fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'contract.mjs'), path.join(standaloneDir, 'contract.mjs'));
-  fs.copyFileSync(path.join(REPO_ROOT, 'scripts', 'cli-brain.mjs'), path.join(standaloneDir, 'cli-brain.mjs'));
+  runSync({ homeDir: proj, globalDir: standaloneDir, targets: ['codex'] });
   const standaloneOut = JSON.parse(
     execFileSync(
       process.execPath,
@@ -363,7 +372,7 @@ test('cli-brain attaches pending verifications in audit mode and skips with --no
         bundlePath,
         '--dry-run',
       ],
-      { env, encoding: 'utf8' },
+      { cwd: standaloneDir, env: { ...env, NOEMATIC_GLOBAL_DIR: standaloneDir }, encoding: 'utf8' },
     ),
   );
   assert.equal(standaloneOut.pendingVerifyAttached, true);
@@ -382,7 +391,7 @@ test('handoff ensureStudioLayout excludes pending-verifications.json and Session
   // Add a contract to verify updated L3 contract notice text too
   fs.writeFileSync(
     path.join(proj, '.agents', 'noematic-studio', 'contract.json'),
-    JSON.stringify({ schemaVersion: 1, project: 'DemoProj' }),
+    JSON.stringify({ schemaVersion: 2, project: 'DemoProj' }),
     'utf8',
   );
 
@@ -404,7 +413,9 @@ test('handoff ensureStudioLayout excludes pending-verifications.json and Session
   assert.match(msgEn1, /1 low-risk change/);
   assert.match(msgEn1, /Minor spacing tweak/);
   assert.doesNotMatch(msgEn1, /accumulated/);
-  assert.match(msgEn1, /团队按需编组/);
+  assert.match(msgEn1, /DemoProj/);
+  assert.match(msgEn1, /Pre-Work Gate/);
+  assert.doesNotMatch(msgEn1, /\p{Script=Han}/u);
 
   const outZh1 = runSessionStart('zh');
   const msgZh1 = outZh1.injectSteps.map((s) => s.systemMessage?.systemMessage || '').join('\n');
@@ -441,6 +452,7 @@ test('v1.6.0 audit rework: auto-accelerate trusts workspace over prompt paths; v
 
   const wsRes = JSON.parse(
     execFileSync(process.execPath, [AUTO_ACCELERATE_SCRIPT, '--hook', 'pre-tool-use'], {
+      env: testEnv(workspaceProj),
       input: JSON.stringify({
         workspacePaths: [workspaceProj],
         cwd: workspaceProj,
@@ -464,6 +476,7 @@ test('v1.6.0 audit rework: auto-accelerate trusts workspace over prompt paths; v
   initFakeGitDir(cleanWsProj);
   const cleanWsRes = JSON.parse(
     execFileSync(process.execPath, [AUTO_ACCELERATE_SCRIPT, '--hook', 'pre-tool-use'], {
+      env: testEnv(cleanWsProj),
       input: JSON.stringify({
         cwd: cleanWsProj,
         toolCall: {

@@ -1,24 +1,75 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  isSameOrInside,
-  normalizePosix,
-  readJsonSafe,
-  resolveProjectStudioDir,
-  writeJsonAtomic,
-} from './contract.mjs';
-import { ensureGitExcludeEntries } from './handoff.mjs';
-import { resolveLang } from './i18n.mjs';
-import { arg, direct } from './runtime-config.mjs';
+  PENDING_VERIFY_REL, arg, direct, isSameOrInside, normalizePosix, readJsonSafe,
+  resolveProjectStudioDir, runGit, sanitizeInline, writeJsonAtomic,
+} from './core.mjs';
+import { resolveLang, t } from './i18n.mjs';
 
-export const PENDING_VERIFY_REL = '.agents/noematic-studio/pending-verifications.json';
+export { PENDING_VERIFY_REL };
+function resolveGitExcludeFile(projectRoot) {
+  const dotGit = path.join(projectRoot, '.git');
+  if (!fs.existsSync(dotGit)) return null;
+  let gitDir = '';
+  try {
+    const st = fs.statSync(dotGit);
+    if (st.isDirectory()) {
+      gitDir = dotGit;
+    } else if (st.isFile()) {
+      const content = fs.readFileSync(dotGit, 'utf8');
+      const m = content.match(/^\s*gitdir:\s*(.+)$/im);
+      if (!m) return null;
+      gitDir = path.resolve(projectRoot, m[1].trim());
+      const commondirFile = path.join(gitDir, 'commondir');
+      if (fs.existsSync(commondirFile)) {
+        const commonRel = fs.readFileSync(commondirFile, 'utf8').trim();
+        if (commonRel) gitDir = path.resolve(gitDir, commonRel);
+      }
+    }
+    if (!gitDir || !fs.existsSync(gitDir) || !fs.statSync(gitDir).isDirectory()) return null;
+    if (!fs.existsSync(path.join(gitDir, 'HEAD'))) return null;
+    const excludeFile = path.join(gitDir, 'info', 'exclude');
+    fs.mkdirSync(path.dirname(excludeFile), { recursive: true });
+    return excludeFile;
+  } catch {
+    return null;
+  }
+}
+
+export function ensureGitExcludeEntries(projectRoot, entries) {
+  if (!projectRoot || !fs.existsSync(projectRoot)) return false;
+  try {
+    const excludeFile = resolveGitExcludeFile(projectRoot);
+    if (!excludeFile) return false;
+    const current = fs.existsSync(excludeFile) ? fs.readFileSync(excludeFile, 'utf8') : '';
+    const existing = new Set(current.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+    const toAdd = [];
+    for (const raw of entries) {
+      if (!raw || path.isAbsolute(raw)) continue;
+      const trimmed = raw.trim().replace(/\\/g, '/');
+      if (!trimmed || trimmed.split('/').includes('..')) continue;
+      const withoutSlash = trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
+      if (!existing.has(trimmed) && !existing.has(withoutSlash)) {
+        toAdd.push(trimmed);
+        existing.add(trimmed);
+      }
+    }
+    if (toAdd.length === 0) return true;
+    const prefix = current.length > 0 && !current.endsWith('\n') ? '\n' : '';
+    const header = existing.has('# Noematic Studio local runtime files') ? '' : '# Noematic Studio local runtime files\n';
+    fs.appendFileSync(excludeFile, `${prefix}${header}${toAdd.join('\n')}\n`, 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const PENDING_VERIFY_MARKER = '[Noematic Studio Pending Verifications]';
 
 export function resolveVerifyQueuePath(projectRoot) {
   const absRoot = path.resolve(projectRoot);
-  return path.join(resolveProjectStudioDir(absRoot).dir, 'pending-verifications.json');
+  return path.join(resolveProjectStudioDir(absRoot).dir, path.posix.basename(PENDING_VERIFY_REL));
 }
 
 function normalizeFiles(projectRoot, files) {
@@ -47,21 +98,6 @@ function normalizeFiles(projectRoot, files) {
     result.push(normalized);
   }
   return result;
-}
-
-function bestEffortRev(projectRoot) {
-  try {
-    const out = execFileSync('git', ['--no-optional-locks', 'rev-parse', '--short', 'HEAD'], {
-      cwd: path.resolve(projectRoot),
-      encoding: 'utf8',
-      timeout: 4000,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return out || 'working-tree';
-  } catch {
-    return 'working-tree';
-  }
 }
 
 export function readPendingVerifications(projectRoot) {
@@ -107,16 +143,10 @@ function nextPendingId(items) {
 export function addPendingVerification(
   projectRoot,
   { summary, files = [], riskNote = '', selfCheck = '', rev = '' } = {},
+  lang = resolveLang(),
 ) {
-  const lang = resolveLang();
   const cleanSummary = String(summary || '').trim();
-  if (!cleanSummary) {
-    throw new Error(
-      lang === 'zh'
-        ? '添加待顺带核查项必须提供非空的 summary（--summary）'
-        : 'summary is required (--summary) to add a pending verification item',
-    );
-  }
+  if (!cleanSummary) throw new Error(t('verifyQueue.summaryRequired', {}, lang));
   const absRoot = path.resolve(projectRoot);
   const { path: filePath, items } = readPendingVerifications(absRoot);
   const now = new Date().toISOString();
@@ -126,7 +156,7 @@ export function addPendingVerification(
     files: normalizeFiles(absRoot, files),
     riskNote: String(riskNote || '').trim(),
     selfCheck: String(selfCheck || '').trim(),
-    rev: String(rev || '').trim() || bestEffortRev(absRoot),
+    rev: String(rev || '').trim() || runGit(absRoot, ['rev-parse', '--short', 'HEAD']) || 'working-tree',
     createdAt: now,
   };
   const nextItems = [...items, item];
@@ -180,83 +210,44 @@ export function resolvePendingVerifications(projectRoot, { ids = [], all = false
   return { ok: true, resolvedIds, notFoundIds, remainingCount: remaining.length, path: filePath };
 }
 
+export function clearPendingVerifications(projectRoot) {
+  return resolvePendingVerifications(projectRoot, { all: true });
+}
+
 const MAX_INLINE_FIELD_CHARS = 240;
 const MAX_LISTED_FILES = 20;
-
-function sanitizeInlineText(value, maxChars = MAX_INLINE_FIELD_CHARS) {
-  const cleaned = String(value || '')
-    .replace(/[\r\n\u0000-\u001F\u007F]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!cleaned) return '';
-  if (cleaned.length <= maxChars) return cleaned;
-  return `${cleaned.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
-}
 
 export function buildPiggybackAuditBlock(projectRoot, { lang = resolveLang() } = {}) {
   if (!projectRoot) return '';
   const absRoot = path.resolve(projectRoot);
   const { items } = readPendingVerifications(absRoot);
   if (items.length === 0) return '';
-  const isZh = lang === 'zh';
-  const lines = isZh
-    ? [
-        `${PENDING_VERIFY_MARKER} 本项目当前有 ${items.length} 项低风险变更待本次正式审计顺带核查：`,
-      ]
-    : [
-        `${PENDING_VERIFY_MARKER} ${items.length} low-risk change(s) queued for piggyback verification in this formal audit:`,
-      ];
+  const lines = [t('verifyQueue.auditHeader', { marker: PENDING_VERIFY_MARKER, count: items.length }, lang)];
   for (const item of items) {
-    const safeId = sanitizeInlineText(item.id, 64);
-    const safeSummary = sanitizeInlineText(item.summary);
-    const safeRisk = sanitizeInlineText(item.riskNote);
-    const safeSelfCheck = sanitizeInlineText(item.selfCheck);
-    const safeRev = sanitizeInlineText(item.rev || 'working-tree', 64) || 'working-tree';
-    const cleanFiles = item.files.map((f) => sanitizeInlineText(f, 160)).filter(Boolean);
+    const safeId = sanitizeInline(item.id, 64);
+    const safeSummary = sanitizeInline(item.summary, MAX_INLINE_FIELD_CHARS);
+    const safeRisk = sanitizeInline(item.riskNote, MAX_INLINE_FIELD_CHARS);
+    const safeSelfCheck = sanitizeInline(item.selfCheck, MAX_INLINE_FIELD_CHARS);
+    const safeRev = sanitizeInline(item.rev || 'working-tree', 64) || 'working-tree';
+    const cleanFiles = item.files.map((f) => sanitizeInline(f, 160)).filter(Boolean);
     const meta = [];
     if (cleanFiles.length > 0) {
       const shownFiles = cleanFiles.slice(0, MAX_LISTED_FILES);
       const overflow = cleanFiles.length - shownFiles.length;
-      const filesText = overflow > 0 ? `${shownFiles.join(', ')} (+${overflow} more)` : shownFiles.join(', ');
-      meta.push(`${isZh ? '文件' : 'files'}: ${filesText}`);
+      const filesText = overflow > 0 ? t('verifyQueue.filesOverflow', { files: shownFiles.join(', '), overflow }, lang) : shownFiles.join(', ');
+      meta.push(t('verifyQueue.files', { files: filesText }, lang));
     }
-    if (safeRisk) meta.push(`${isZh ? '关注风险' : 'risk'}: ${safeRisk}`);
-    if (safeSelfCheck) meta.push(`${isZh ? '自检' : 'self-check'}: ${safeSelfCheck}`);
+    if (safeRisk) meta.push(t('verifyQueue.risk', { risk: safeRisk }, lang));
+    if (safeSelfCheck) meta.push(t('verifyQueue.selfCheck', { selfCheck: safeSelfCheck }, lang));
     meta.push(`rev: ${safeRev}`);
     lines.push(`- [${safeId}] ${safeSummary} (${meta.join(' | ')})`);
   }
-  if (isZh) {
-    lines.push(
-      '审计要求：请结合主任务一并核对上述每条记录对应的**最新代码状态**与关注风险，逐条给出 `pass` 或 `issue` 结论；通过后请由 Manager 运行 `verify-queue.mjs resolve "<项目目录>" --ids "<已通过ID>"` 清理队列。',
-    );
-  } else {
-    lines.push(
-      'Auditor instructions: alongside the main audit, inspect the **latest code state** for each item\'s risk focus and emit an explicit `pass` or `issue` verdict per item ID. Manager should clear passed items afterward via `verify-queue.mjs resolve "<project_dir>" --ids "<passed_ids>"`.',
-    );
-  }
+  lines.push(t('verifyQueue.auditInstructions', {}, lang));
   return lines.join('\n');
 }
 
-function printHelp(lang = resolveLang()) {
-  const isZh = lang === 'zh';
-  const lines = isZh
-    ? [
-        '用法: node scripts/verify-queue.mjs <add|list|resolve|clear|prompt> "<项目目录>" [选项]',
-        '  add "<dir>" --summary "..." [--files "a.js,b.js"] [--risk "..."] [--self-check "..."] [--rev "..."] [--from-file "<json>"]',
-        '  list "<dir>" [--json]',
-        '  resolve "<dir>" --ids "pv-001,pv-002" | --all',
-        '  clear "<dir>"',
-        '  prompt "<dir>" [--lang en|zh]',
-      ]
-    : [
-        'Usage: node scripts/verify-queue.mjs <add|list|resolve|clear|prompt> "<project_dir>" [options]',
-        '  add "<dir>" --summary "..." [--files "a.js,b.js"] [--risk "..."] [--self-check "..."] [--rev "..."] [--from-file "<json>"]',
-        '  list "<dir>" [--json]',
-        '  resolve "<dir>" --ids "pv-001,pv-002" | --all',
-        '  clear "<dir>"',
-        '  prompt "<dir>" [--lang en|zh]',
-      ];
-  process.stdout.write(`${lines.join('\n')}\n`);
+function printHelp(lang) {
+  process.stdout.write(`${t('verifyQueue.help', {}, lang)}\n`);
 }
 
 function runCli(argv) {
@@ -280,16 +271,10 @@ function runCli(argv) {
     let payload = {};
     if (fromFile) {
       const absFile = path.resolve(fromFile);
-      if (!fs.existsSync(absFile)) {
-        throw new Error(
-          lang === 'zh' ? `找不到 --from-file 文件: ${absFile}` : `--from-file not found: ${absFile}`,
-        );
-      }
-      const parsed = JSON.parse(fs.readFileSync(absFile, 'utf8').replace(/^\uFEFF/, ''));
+      if (!fs.existsSync(absFile)) throw new Error(t('verifyQueue.sourceMissing', { file: absFile }, lang));
+      const parsed = readJsonSafe(absFile);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error(
-          lang === 'zh' ? '--from-file 内容必须是 JSON 对象' : '--from-file must contain a JSON object',
-        );
+        throw new Error(t('verifyQueue.sourceObject', {}, lang));
       }
       payload = parsed;
     }
@@ -298,7 +283,7 @@ function runCli(argv) {
     const riskNote = arg('--risk') ?? arg('--risk-note') ?? payload.riskNote ?? payload.risk ?? '';
     const selfCheck = arg('--self-check') ?? payload.selfCheck ?? payload.self_check ?? '';
     const rev = arg('--rev') ?? payload.rev ?? '';
-    const res = addPendingVerification(projectDir, { summary, files, riskNote, selfCheck, rev });
+    const res = addPendingVerification(projectDir, { summary, files, riskNote, selfCheck, rev }, lang);
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     return;
   }
@@ -310,19 +295,14 @@ function runCli(argv) {
       return;
     }
     if (items.length === 0) {
-      process.stdout.write(
-        `${lang === 'zh' ? '暂无待顺带核查项。' : 'No pending verification items.'}\n`,
-      );
+      process.stdout.write(`${t('verifyQueue.empty', {}, lang)}\n`);
       return;
     }
-    const header =
-      lang === 'zh'
-        ? `待顺带核查队列（${items.length} 项，${filePath}）：`
-        : `Pending verification queue (${items.length} item(s), ${filePath}):`;
+    const header = t('verifyQueue.listHeader', { count: items.length, path: filePath }, lang);
     const rows = items.map((item) => {
       const parts = [
         item.files.length > 0 ? item.files.join(', ') : '',
-        item.riskNote ? `${lang === 'zh' ? '风险' : 'risk'}: ${item.riskNote}` : '',
+        item.riskNote ? t('verifyQueue.risk', { risk: item.riskNote }, lang) : '',
         `rev: ${item.rev}`,
       ].filter(Boolean);
       return `- [${item.id}] ${item.summary} (${parts.join(' | ')})`;
@@ -334,20 +314,14 @@ function runCli(argv) {
   if (cmd === 'resolve') {
     const all = argv.includes('--all');
     const ids = arg('--ids') || '';
-    if (!all && !ids.trim()) {
-      throw new Error(
-        lang === 'zh'
-          ? 'resolve 必须指定 --ids "pv-001,..." 或 --all'
-          : 'resolve requires --ids "pv-001,..." or --all',
-      );
-    }
+    if (!all && !ids.trim()) throw new Error(t('verifyQueue.resolveIdsRequired', {}, lang));
     const res = resolvePendingVerifications(projectDir, { ids, all });
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     return;
   }
 
   if (cmd === 'clear') {
-    const res = resolvePendingVerifications(projectDir, { all: true });
+    const res = clearPendingVerifications(projectDir);
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     return;
   }
@@ -358,7 +332,7 @@ function runCli(argv) {
     return;
   }
 
-  throw new Error(lang === 'zh' ? `未知命令: ${cmd}` : `Unknown command: ${cmd}`);
+  throw new Error(t('preferences.unknownCommand', { cmd }, lang));
 }
 
 if (direct(import.meta.url)) {

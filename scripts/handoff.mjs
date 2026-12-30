@@ -1,24 +1,24 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { isMainSessionForInjection, loadProjectContract, resolveProjectStudioDir } from './contract.mjs';
+import {
+  STUDIO_DIR_REL, PENDING_VERIFY_REL, arg, direct, emitJson, globalDir, isMainSessionForInjection,
+  isSameOrInside, loadGuardConfig, pluginRoot, readStdinJson, readStdinText, resolveProjectStudioDir,
+  runGit, sanitizeInline, writeTextAtomic,
+} from './core.mjs';
+import { loadProjectContract } from './contract.mjs';
+import { withLock } from './lock.mjs';
 import { runStatus as inspectGlobalSyncStatus } from './sync-agents.mjs';
+import { buildPreferencesDigest } from './preferences.mjs';
+import { getAdvisorCacheStatus } from './model-advisor.mjs';
+import { ensureGitExcludeEntries, readPendingVerifications } from './verify-queue.mjs';
+import { resolveLang, t } from './i18n.mjs';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const PLUGIN_ROOT = path.resolve(__dirname, '..');
-import {loadGuardConfig,globalPath} from './runtime-config.mjs';
-import {buildPreferencesDigest} from './preferences.mjs';
-import {getAdvisorCacheStatus} from './model-advisor.mjs';
-import {resolveLang,t} from './i18n.mjs';
-import {PENDING_VERIFY_REL,readPendingVerifications} from './verify-queue.mjs';
+export { ensureGitExcludeEntries };
 
-export const STUDIO_REL_DIR = '.agents/noematic-studio';
-export const DEFAULT_HANDOFF_REL = '.agents/noematic-studio/handoff.md';
-export const DEFAULT_HISTORY_REL = '.agents/noematic-studio/history';
-export const DEFAULT_IMAGES_REL = '.agents/noematic-studio/images';
+export const DEFAULT_HANDOFF_REL = `${STUDIO_DIR_REL}/handoff.md`;
+export const DEFAULT_HISTORY_REL = `${STUDIO_DIR_REL}/history`;
+export const DEFAULT_IMAGES_REL = `${STUDIO_DIR_REL}/images`;
 const MAX_HISTORY_KEEP = 10;
 
 export function loadHandoffSettings() {
@@ -45,72 +45,7 @@ function normalizeGitEntry(relPath, isDir) {
   return isDir ? `${clean}/` : clean;
 }
 
-function sanitizeInline(text, maxLen = 160) {
-  return String(text || '')
-    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLen);
-}
-
-function resolveGitExcludeFile(projectRoot) {
-  const dotGit = path.join(projectRoot, '.git');
-  if (!fs.existsSync(dotGit)) return null;
-  let gitDir = '';
-  try {
-    const st = fs.statSync(dotGit);
-    if (st.isDirectory()) {
-      gitDir = dotGit;
-    } else if (st.isFile()) {
-      const content = fs.readFileSync(dotGit, 'utf8');
-      const m = content.match(/^\s*gitdir:\s*(.+)$/im);
-      if (!m) return null;
-      gitDir = path.resolve(projectRoot, m[1].trim());
-      const commondirFile = path.join(gitDir, 'commondir');
-      if (fs.existsSync(commondirFile)) {
-        const commonRel = fs.readFileSync(commondirFile, 'utf8').trim();
-        if (commonRel) gitDir = path.resolve(gitDir, commonRel);
-      }
-    }
-    if (!gitDir || !fs.existsSync(gitDir) || !fs.statSync(gitDir).isDirectory()) return null;
-    if (!fs.existsSync(path.join(gitDir, 'HEAD'))) return null;
-    const excludeFile = path.join(gitDir, 'info', 'exclude');
-    fs.mkdirSync(path.dirname(excludeFile), { recursive: true });
-    return excludeFile;
-  } catch {
-    return null;
-  }
-}
-
-export function ensureGitExcludeEntries(projectRoot, entries) {
-  if (!projectRoot || !fs.existsSync(projectRoot)) return false;
-  try {
-    const excludeFile = resolveGitExcludeFile(projectRoot);
-    if (!excludeFile) return false;
-    const current = fs.existsSync(excludeFile) ? fs.readFileSync(excludeFile, 'utf8') : '';
-    const existing = new Set(current.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
-    const toAdd = [];
-    for (const raw of entries) {
-      if (!raw || path.isAbsolute(raw)) continue;
-      const trimmed = raw.trim().replace(/\\/g, '/');
-      if (!trimmed || trimmed.split('/').includes('..')) continue;
-      const withoutSlash = trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed;
-      if (!existing.has(trimmed) && !existing.has(withoutSlash)) {
-        toAdd.push(trimmed);
-        existing.add(trimmed);
-      }
-    }
-    if (toAdd.length === 0) return true;
-    const prefix = current.length > 0 && !current.endsWith('\n') ? '\n' : '';
-    const header = existing.has('# Noematic Studio local runtime files') ? '' : '# Noematic Studio local runtime files\n';
-    fs.appendFileSync(excludeFile, `${prefix}${header}${toAdd.join('\n')}\n`, 'utf8');
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export function ensureStudioLayout(projectRoot, settings = loadHandoffSettings(projectRoot)) {
+export function ensureStudioLayout(projectRoot, settings = loadHandoffSettings()) {
   const root = path.resolve(projectRoot);
   if (!fs.existsSync(root)) throw new Error(t('handoffProjectMissing', { root }));
   const studioDir = resolveProjectStudioDir(root).dir;
@@ -131,12 +66,15 @@ export function ensureStudioLayout(projectRoot, settings = loadHandoffSettings(p
 
   if (settings.autoIgnoreInGitExclude) {
     const entries = [
+      PENDING_VERIFY_REL,
+      DEFAULT_HANDOFF_REL,
+      `${DEFAULT_HISTORY_REL}/`,
+      `${DEFAULT_IMAGES_REL}/`,
+      `${STUDIO_DIR_REL}/last-cli-brain.json`,
+      '.codegraph/',
       normalizeGitEntry(settings.imagesRelativeDir, true),
       normalizeGitEntry(settings.relativePath, false),
       normalizeGitEntry(settings.historyRelativeDir, true),
-      resolveProjectStudioDir(root).rel+'/last-cli-brain.json',
-      PENDING_VERIFY_REL,
-      '.codegraph/',
     ].filter(Boolean);
     ensureGitExcludeEntries(root, entries);
   }
@@ -161,20 +99,6 @@ export function parseFrontmatter(markdown) {
   return meta;
 }
 
-function runGit(cwd, args) {
-  try {
-    return execFileSync('git', ['--no-optional-locks', ...args], {
-      cwd,
-      encoding: 'utf8',
-      timeout: 4000,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch {
-    return '';
-  }
-}
-
 export function inspectGitState(projectRoot) {
   const branch = runGit(projectRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
   const head = runGit(projectRoot, ['rev-parse', '--short', 'HEAD']);
@@ -188,7 +112,7 @@ export function inspectGitState(projectRoot) {
   };
 }
 
-export function inspectHandoff(projectRoot, settings = loadHandoffSettings(projectRoot), { light = false } = {}) {
+export function inspectHandoff(projectRoot, settings = loadHandoffSettings(), { light = false } = {}) {
   const root = path.resolve(projectRoot);
   const handoffPath = path.isAbsolute(settings.relativePath)
     ? settings.relativePath
@@ -233,7 +157,7 @@ function formatTimestamp(d = new Date()) {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}-${ms}`;
 }
 
-export function writeHandoffSnapshot(projectRoot, content, settings = loadHandoffSettings(projectRoot)) {
+export function writeHandoffSnapshot(projectRoot, content, settings = loadHandoffSettings()) {
   const layout = ensureStudioLayout(projectRoot, settings);
   let backupPath = null;
   if (fs.existsSync(layout.handoffPath)) {
@@ -259,14 +183,7 @@ export function writeHandoffSnapshot(projectRoot, content, settings = loadHandof
       }
     }
   }
-  const tmp = `${layout.handoffPath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, content, 'utf8');
-    fs.renameSync(tmp, layout.handoffPath);
-  } catch (err) {
-    fs.rmSync(tmp, { force: true });
-    throw err;
-  }
+  writeTextAtomic(layout.handoffPath, content);
   return {
     ok: true,
     handoffPath: layout.handoffPath,
@@ -277,29 +194,11 @@ export function writeHandoffSnapshot(projectRoot, content, settings = loadHandof
   };
 }
 
-function readStdinText() {
-  try {
-    return fs.readFileSync(0, 'utf8');
-  } catch {
-    return '';
-  }
-}
-
-function emitJson(obj) {
-  process.stdout.write(`${JSON.stringify(obj)}\n`);
-}
-
 function handleSessionStartHook() {
   const settings = loadHandoffSettings();
   const guardCfg = loadGuardConfig();
   const lang = resolveLang({ configLanguage: guardCfg.advisor?.display?.language });
-  let payload = {};
-  try {
-    const raw = readStdinText().trim();
-    if (raw) payload = JSON.parse(raw);
-  } catch {
-    payload = {};
-  }
+  const payload = readStdinJson();
   if (!isMainSessionForInjection(payload)) {
     emitJson({});
     return;
@@ -321,26 +220,24 @@ function handleSessionStartHook() {
   for (const root of rootsMap.values()) {
     try {
       if (settings.enabled && settings.sniffOnSessionStart) {
-        const info = inspectHandoff(root, loadHandoffSettings(root), { light: true });
+        const info = inspectHandoff(root, settings, { light: true });
         if (info.exists) {
           const m = info.meta || {};
           const title = sanitizeInline(m.project || path.basename(info.root), 80);
-          const updated = sanitizeInline(m.updated_at || '未知时间', 40);
-          const stage = sanitizeInline(m.stage || '未注明阶段', 80);
-          const status = sanitizeInline(m.status || '待确认', 40);
-          const nextAction = sanitizeInline(m.next_action || '', 160);
-          const next = nextAction ? ` 下一步：${nextAction}` : '';
-          const driftNote = info.drifted
-            ? `（注意：Git HEAD 已从 ${sanitizeInline(m.head || m.git_head, 40)} 变为 ${sanitizeInline(info.git.head, 40)}，恢复时请先核对改动）`
+          const updated = sanitizeInline(m.updated_at || t('advisor.unknownDate', {}, lang), 40);
+          const stage = sanitizeInline(m.stage || t('advisor.unknown', {}, lang), 80);
+          const status = sanitizeInline(m.status || t('advisor.unknown', {}, lang), 40);
+          const nextAction = sanitizeInline(m.next_action, 160);
+          const next = nextAction ? t('handoff.nextAction', { action: nextAction }, lang) : '';
+          const drift = info.drifted
+            ? t('handoff.gitDrift', { previous: sanitizeInline(m.head || m.git_head, 40), current: info.git.head }, lang)
             : '';
-          modelNotices.push(
-            `[Noematic Studio 交接包就绪] 检测到 ${title} 的跨会话交接包（${info.handoffPath}，更新于 ${updated}，阶段：${stage}，状态：${status}）。${next}${driftNote} 当用户请求恢复工程或输入 /noematic-studio 恢复 时，直接用 read_file 读取该文件并核对 Git HEAD 即可接续，无需盲扫代码库。`,
-          );
+          modelNotices.push(t('handoff.ready', { title, path: info.handoffPath, updated, stage, status, next, drift }, lang));
         }
       }
 
-      // L3 contract sniff (auto-surface locked models/lanes or suggest init when .agents/noematic-studio exists)
-      const contract = loadProjectContract(root);
+      // Surface project guard settings or suggest initializing a missing contract.
+      const contract = loadProjectContract(root, lang);
       if (contract) {
         const roleSummary = Object.entries(contract.roles || {})
           .map(([k, v]) => {
@@ -350,24 +247,21 @@ function handleSessionStartHook() {
             return `${rk}=${sanitizeInline(v?.hostModel || 'inherit', 24)}`;
           })
           .join(', ');
-        const forbidden = (contract.boundaries?.forbiddenWriteRoots || []).length;
-        const protectedCnt = (contract.lanes?.protectedPaths || []).length;
-        const maxFiles = contract.lanes?.greenMaxFiles ?? 3;
-        const greenLabel =
-          contract.lanes?.onExceedGreenMaxFiles === 'allow'
-            ? `绿道参考上限 ${maxFiles} 文件（自主判断）`
-            : `绿道上限 ${maxFiles} 文件`;
-        const ar = contract.manager?.adversarialReview;
-        const reviewSummary = ar
-          ? `、Manager对抗审查(返工上限=${ar.maxReworkRounds}轮,标准=${sanitizeInline(ar.passCriteria, 32)},超限=${sanitizeInline(ar.onExceedMaxReworkRounds, 32)},P2=${sanitizeInline(ar.p2Policy, 40)})`
-          : '';
-        const df = contract.manager?.delegationFallback;
-        const fallbackSummary = df
-          ? `、派活异常兜底(Manager自主决策=${Boolean(df.allowManagerDecision)},必须告知用户=${Boolean(df.mustNotifyUser)},保持独立审计=${Boolean(df.preserveAuditIndependence)})`
-          : '';
-        modelNotices.push(
-          `[Noematic Studio L3 项目契约生效] ${sanitizeInline(contract.project, 80)}（${contract.contractPath}）：${greenLabel}、受保护路径 ${protectedCnt} 条、禁写目录 ${forbidden} 个、允许 push=${Boolean(contract.git?.allowPush)}${roleSummary ? `、锁定角色(${roleSummary})` : ''}${reviewSummary}${fallbackSummary}；团队按需编组，边界清晰的小改动由 Manager 直接处理无需派 Executor，锁定角色在派发对应角色时生效。`,
-        );
+        const gate = contract.preWorkGate.enabled
+          ? t('handoff.gateEnabled', { marker: contract.preWorkGate.marker, subagents: contract.preWorkGate.guardSubagents }, lang)
+          : t('handoff.gateDisabled', {}, lang);
+        const { adversarialReview: review, delegationFallback: fallback } = contract.manager;
+        modelNotices.push(t('handoff.contractActive', {
+          project: sanitizeInline(contract.project, 80),
+          path: contract.contractPath,
+          gate,
+          protectedPaths: contract.boundaries.protectedPaths.length,
+          forbiddenRoots: contract.boundaries.forbiddenWriteRoots.length,
+          allowPush: contract.git.allowPush,
+          roles: roleSummary || t('advisor.none', {}, lang),
+          review: t('handoff.reviewPolicy', review, lang),
+          fallback: t('handoff.delegationFallback', fallback, lang),
+        }, lang));
       } else {
         const studioInfo = resolveProjectStudioDir(root);
         const studioDir = studioInfo.dir;
@@ -389,25 +283,15 @@ function handleSessionStartHook() {
         const latest = pendingQueue.items[pendingQueue.items.length - 1];
         const latestSummary = sanitizeInline(latest.summary, 100);
         const projName = sanitizeInline(path.basename(path.resolve(root)), 80);
-        if (lang === 'zh') {
-          const nudge = pendingQueue.items.length >= 5
-            ? `（已积压 ${pendingQueue.items.length} 项，建议尽快安排一次顺带核查并清理）`
-            : '';
-          modelNotices.push(
-            `[Noematic Studio 待顺带核查] ${projName} 有 ${pendingQueue.items.length} 项低风险变更待下次正式审计顺带核查（最新：${latest.id} ${latestSummary}）${nudge}。`,
-          );
-        } else {
-          const nudge = pendingQueue.items.length >= 5
-            ? ` (${pendingQueue.items.length} accumulated — consider running a batch piggyback review soon)`
-            : '';
-          modelNotices.push(
-            `[Noematic Studio Pending Verifications] ${projName} has ${pendingQueue.items.length} low-risk change(s) queued for the next formal audit (latest: ${latest.id} ${latestSummary})${nudge}.`,
-          );
-        }
+        const count = pendingQueue.items.length;
+        const nudge = count >= 5 ? t('handoff.pendingNudge', { count }, lang) : '';
+        modelNotices.push(t('handoff.pendingVerify', {
+          project: projName, count, id: latest.id, summary: latestSummary, nudge,
+        }, lang));
       }
     } catch (error) {
       if (error.code === 'INVALID_PROJECT_CONTRACT') {
-        modelNotices.push(`[Noematic Studio] ${error.message}。请先核对并修复契约。`);
+        modelNotices.push(t('contractGuard.invalidContract', { message: error.message }, lang));
       }
     }
   }
@@ -416,9 +300,9 @@ function handleSessionStartHook() {
   try {
     const syncHealth = inspectGlobalSyncStatus();
     if (syncHealth.needsSync) {
-      const syncScript = path.join(PLUGIN_ROOT, 'scripts', 'sync-agents.mjs');
+      const syncScript = path.join(pluginRoot(), 'scripts', 'sync-agents.mjs');
       userMarkdownNotices.push(
-        t('handoffSyncHint', { reasons: syncHealth.pendingReasons.join(lang === 'zh' ? '；' : '; '), script: syncScript }, lang),
+        t('handoffSyncHint', { reasons: syncHealth.pendingReasons.join(t('advisor.separator', {}, lang)), script: syncScript }, lang),
       );
     }
   } catch {
@@ -427,12 +311,15 @@ function handleSessionStartHook() {
 
   try {
     if (guardCfg.preferences?.enabled !== false && guardCfg.preferences?.injectOnSessionStart !== false) {
-      const digest = buildPreferencesDigest();
-      if (digest) modelNotices.push('PREFERENCES.md\n' + digest);
+      const digest = buildPreferencesDigest({ lang });
+      if (digest) modelNotices.push(`PREFERENCES.md\n${digest}`);
     }
     const status = getAdvisorCacheStatus(guardCfg.advisor);
-    modelNotices.push('Advisor TTL: ' + (status.authority.stale ? 'authority stale' : 'authority fresh') + '; ' + (status.quotas.stale ? 'quotas stale' : 'quotas fresh'));
-    const pitfalls = path.join(globalPath(), 'GLOBAL_PITFALLS.md');
+    const freshness = (stale) => t(stale ? 'handoff.cacheStale' : 'handoff.cacheFresh', {}, lang);
+    modelNotices.push(t('handoff.cacheStatus', {
+      authority: freshness(status.authority.stale), quotas: freshness(status.quotas.stale),
+    }, lang));
+    const pitfalls = path.join(globalDir(), 'GLOBAL_PITFALLS.md');
     if (fs.existsSync(pitfalls)) {
       const body = fs.readFileSync(pitfalls, 'utf8').replace(/<!--[\s\S]*?-->/g, '').trim();
       if (body) modelNotices.push(pitfalls + '\n' + body);
@@ -462,7 +349,39 @@ function handleSessionStartHook() {
   emitJson({ injectSteps });
 }
 
-function runCli(args) {
+async function appendPitfall(projectRoot, fields, lang) {
+  const root = path.resolve(projectRoot);
+  if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
+    throw new Error(t('handoffProjectMissing', { root }, lang));
+  }
+  const { dir } = resolveProjectStudioDir(root);
+  if (!isSameOrInside(dir, root)) throw new Error(t('handoff.pitfallOutsideProject', { path: dir }, lang));
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'PITFALLS.md');
+  const { title, symptom, cause, fix, prevention, files } = fields;
+  const rows = [
+    ['symptom', symptom], ['cause', cause], ['fix', fix], ['prevention', prevention], ['files', files],
+  ].filter(([, value]) => value);
+  const lines = [
+    `## ${title}`,
+    ...rows.map(([key, value]) => `- ${t(`handoff.pitfall.${key}`, { value }, lang)}`),
+  ];
+  await withLock(path.join(dir, '.pitfalls-lock'), {
+    staleMs: 30000,
+    waitMs: 10000,
+    busyMessage: t('handoff.pitfallBusy', {}, lang),
+  }, () => {
+    let previous = t('handoff.pitfallHeading', {}, lang);
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) throw new Error(t('handoff.pitfallNotFile', { path: file }, lang));
+    if (stat) previous = fs.readFileSync(file, 'utf8').trimEnd() || previous;
+    const eol = previous.includes('\r\n') ? '\r\n' : '\n';
+    writeTextAtomic(file, `${previous}${eol}${eol}${lines.join(eol)}${eol}`);
+  });
+  return { ok: true, file, title };
+}
+
+async function runCli(args) {
   if (args.includes('--hook')) {
     const mode = args[args.indexOf('--hook') + 1];
     if (mode === 'session-start') return handleSessionStartHook();
@@ -472,7 +391,22 @@ function runCli(args) {
   const [cmd, projectRoot, ...rest] = args;
   const lang = resolveLang();
   const usage = (command, options = '') => t('handoffUsage', { command, options }, lang);
-  const settings = loadHandoffSettings(projectRoot);
+  if (cmd === 'pitfall') {
+    const options = ' --title "..." --symptom "..." --cause "..." --fix "..." [--prevention "..."] [--files "a.js,b.js"]';
+    const fields = {};
+    for (const field of ['title', 'symptom', 'cause', 'fix', 'prevention', 'files']) {
+      const flag = `--${field}`;
+      const value = arg(flag, rest);
+      fields[field] = value && !value.startsWith('--') ? sanitizeInline(value, Infinity) : '';
+      if ((!fields[field] && rest.includes(flag)) || (!fields[field] && ['title', 'symptom', 'cause', 'fix'].includes(field))) {
+        throw new Error(t('handoff.pitfallRequired', { flag }, lang));
+      }
+    }
+    if (!projectRoot || projectRoot.startsWith('--')) throw new Error(usage('pitfall', options));
+    emitJson(await appendPitfall(projectRoot, fields, lang));
+    return;
+  }
+  const settings = loadHandoffSettings();
   if (cmd === 'init') {
     if (!projectRoot) throw new Error(usage('init'));
     const layout = ensureStudioLayout(projectRoot, settings);
@@ -503,18 +437,16 @@ function runCli(args) {
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     return;
   }
-  throw new Error(usage('<init|status|write>', t('handoffOptions', {}, lang)));
+  throw new Error(usage('<init|status|write|pitfall>', t('handoffOptions', {}, lang)));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
-  try {
-    runCli(process.argv.slice(2));
-  } catch (err) {
+if (direct(import.meta.url)) {
+  runCli(process.argv.slice(2)).catch((error) => {
     if (process.argv.includes('--hook')) {
       emitJson({});
-      process.exit(0);
+    } else {
+      process.stderr.write(`${error.message}\n`);
+      process.exitCode = 1;
     }
-    process.stderr.write(`${err?.message || String(err)}\n`);
-    process.exit(1);
-  }
+  });
 }

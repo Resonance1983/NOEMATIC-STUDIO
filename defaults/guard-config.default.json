@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "advisor": {
     "authorityTtlHours": 72,
     "fxTtlHours": 12,
@@ -70,9 +70,9 @@
     "enabled": true,
     "preset": "B",
     "presets": {
-      "A": { "label": "省钱档", "softWarnTokens": 120000, "hardWarnTokens": 160000 },
-      "B": { "label": "均衡档（默认推荐）", "softWarnTokens": 150000, "hardWarnTokens": 220000 },
-      "C": { "label": "宽松档", "softWarnTokens": 200000, "hardWarnTokens": 280000 }
+      "A": { "softWarnTokens": 120000, "hardWarnTokens": 160000 },
+      "B": { "softWarnTokens": 150000, "hardWarnTokens": 220000 },
+      "C": { "softWarnTokens": 200000, "hardWarnTokens": 280000 }
     },
     "custom": { "softWarnTokens": null, "hardWarnTokens": null },
     "warnOnInlineImage": true
@@ -108,7 +108,8 @@
   },
   "contractGuard": {
     "enabled": true,
-    "laneGuardEnabled": true,
+    "preWorkGateEnabled": true,
+    "protectedPathsEnabled": true,
     "forbiddenRootsEnabled": true,
     "rootArtifactHygieneEnabled": true
   },

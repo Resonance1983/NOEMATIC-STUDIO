@@ -2,12 +2,12 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "noematic-studio",
   "displayName": "Noematic Studio",
-  "version": "1.6.0",
+  "version": "2.0.0",
   "logo": "assets/logo.png",
   "description": "Lightweight multi-agent engineering workflow plugin for Google Antigravity: authority- & quota-aware model planning, cross-project personal preference notebook, project contract guards, external CLI dispatch, independent read-only auditing, and fast cross-session handoff.",
   "suggestedPrompts": [
     "/noematic-studio-init Guided onboarding / fast-init a project (configure providers, API gateways, optional CodeGraph, personal preferences, and project contract)",
-    "/noematic-studio Plan a new task: recommend roles & models using live quotas and authority scores, and wait for my approval before editing",
+    "/noematic-studio Plan a new task: recommend roles and models, then ask for my ▶ confirmation before editing",
     "/noematic-studio-prefs View, add, merge, or edit my cross-project personal preference notebook",
     "/noematic-studio-guard Check guard switches, language/currency, TTLs, full L1/L2/L3 doctor report, and cross-agent sync"
   ]

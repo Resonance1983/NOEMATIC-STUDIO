@@ -1,38 +1,27 @@
 #!/usr/bin/env node
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
-  resolveProjectStudioDir,
-  resolveContractPath,
-  DEFAULT_CONTRACT,
-  inspectProjectContract,
-  readJsonSafe,
-  validateContractObject,
-  writeJsonAtomic,
-} from './contract.mjs';
-import {
-  ensureStudioLayout,
-  inspectGitState,
-  loadHandoffSettings,
-} from './handoff.mjs';
+  resolveProjectStudioDir, readJsonSafe, writeJsonAtomic, ensurePitfalls, globalDir,
+  loadGuardConfig, guardConfigPath, pluginRoot, direct,
+} from './core.mjs';
+import { resolveContractPath, DEFAULT_CONTRACT, inspectProjectContract, validateContractObject } from './contract.mjs';
+import { ensureStudioLayout, inspectGitState, loadHandoffSettings } from './handoff.mjs';
 import { runStatus as inspectGlobalSyncStatus } from './sync-agents.mjs';
-import { hasCodegraphIndex } from './codegraph-index.mjs';
+import { prepareUpstreams, probeGraph, ensureGraph } from './upstreams.mjs';
+import { ensurePreferencesFile } from './preferences.mjs';
+import { resolveProviders } from './model-advisor.mjs';
+import { resolveLang, t } from './i18n.mjs';
 
-import {ensurePreferencesFile} from './preferences.mjs';
-import {ensurePitfalls, globalPath, loadGuardConfig} from './runtime-config.mjs';
-import {resolveProviders} from './model-advisor.mjs';
-import {resolveLang, t} from './i18n.mjs';
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const PLUGIN_ROOT = path.resolve(__dirname, '..');
+const PLUGIN_ROOT = pluginRoot();
+const upstreamsScript = path.join(PLUGIN_ROOT, 'scripts', 'upstreams.mjs');
+const syncScript = path.join(PLUGIN_ROOT, 'scripts', 'sync-agents.mjs');
 
-function printHelp() {
-  process.stdout.write(`${t('init.help', {}, resolveLang())}\n`);
+function printHelp(lang) {
+  process.stdout.write(`${t('init.help', {}, lang)}\n`);
 }
 
-function parseArgs(argv) {
+function parseArgs(argv, lang) {
   const opts = {
     projectDir: '',
     withGraph: false,
@@ -60,13 +49,13 @@ function parseArgs(argv) {
     } else if (a === '--graph-dir') {
       const next = argv[++i];
       if (!next || next.startsWith('--')) {
-        throw new Error('--graph-dir 需要传入一个子目录路径');
+        throw new Error(t('init.help', {}, lang));
       }
       opts.graphDir = next;
     } else if (!a.startsWith('--') && !opts.projectDir) {
       opts.projectDir = a;
     } else {
-      throw new Error(`未知参数: ${a}`);
+      throw new Error(t('config.unknownFlag', { flag: a }, lang));
     }
   }
   return opts;
@@ -76,34 +65,27 @@ function resolveScopedPath(projectRoot, relOrAbs) {
   return path.isAbsolute(relOrAbs) ? path.resolve(relOrAbs) : path.resolve(projectRoot, relOrAbs);
 }
 
-function runJsonChild(scriptName, args, timeoutMs) {
-  const scriptPath = path.join(__dirname, scriptName);
-  const stdout = execFileSync(process.execPath, [scriptPath, ...args], {
-    encoding: 'utf8',
-    timeout: timeoutMs,
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  return JSON.parse(stdout.trim() || '{}');
-}
-
-function main() {
-  const opts = parseArgs(process.argv.slice(2));
+async function main() {
+  const cfg = loadGuardConfig();
+  const advisor = cfg.advisor;
+  const lang = resolveLang({ configLanguage: advisor?.display?.language });
+  const opts = parseArgs(process.argv.slice(2), lang);
   if (opts.help) {
-    printHelp();
+    printHelp(lang);
     return;
   }
 
   const projectRoot = path.resolve(opts.projectDir || process.cwd());
   if (!fs.existsSync(projectRoot) || !fs.statSync(projectRoot).isDirectory()) {
-    throw new Error(`项目目录不存在或不是目录: ${projectRoot}`);
+    throw new Error(t('handoffProjectMissing', { root: projectRoot }, lang));
   }
 
   const pluginVersion = readJsonSafe(path.join(PLUGIN_ROOT, 'plugin.json'), {})?.version || 'unknown';
-  const settings = loadHandoffSettings(projectRoot);
-  const globalConfigured = fs.existsSync(path.join(globalPath(), 'guard-config.json')) || fs.existsSync(path.join(globalPath(), 'PREFERENCES.md'));
-  if (opts.globalOnly && opts.noGlobal) throw new Error('--global-only cannot be combined with --no-global');
-  if(!opts.dryRun&&!opts.noGlobal){ensurePreferencesFile();ensurePitfalls();}
+  const settings = loadHandoffSettings();
+  const globalConfigured = fs.existsSync(guardConfigPath()) || fs.existsSync(path.join(globalDir(), 'PREFERENCES.md'));
+  if (opts.globalOnly && opts.noGlobal) {
+    throw new Error(t('--global-only cannot be combined with --no-global', {}, lang));
+  }
   const git = inspectGitState(projectRoot);
   const studioDir = resolveProjectStudioDir(projectRoot).dir;
   const handoffPath = resolveScopedPath(projectRoot, settings.relativePath);
@@ -112,7 +94,11 @@ function main() {
   const contractPath = resolveContractPath(projectRoot);
   const graphTarget = opts.graphDir ? path.resolve(projectRoot, opts.graphDir) : projectRoot;
   if (!opts.globalOnly && opts.graphDir && (!fs.existsSync(graphTarget) || !fs.statSync(graphTarget).isDirectory())) {
-    throw new Error(`--graph-dir 指定目录不存在: ${graphTarget}`);
+    throw new Error(t('handoffProjectMissing', { root: graphTarget }, lang));
+  }
+  if (!opts.dryRun && !opts.noGlobal) {
+    ensurePreferencesFile({ lang });
+    ensurePitfalls({ lang });
   }
 
   let layoutResult;
@@ -193,27 +179,27 @@ function main() {
     upstreamsResult = { skipped: true, reason: opts.dryRun ? 'dry-run' : 'skip-prepare' };
   } else {
     try {
-      upstreamsResult = runJsonChild('upstreams.mjs', ['prepare', '--project', projectRoot], 30000);
+      upstreamsResult = await prepareUpstreams({ project: projectRoot });
     } catch (err) {
       upstreamsResult = { status: 'warning', error: err?.message || String(err) };
     }
   }
 
-  const alreadyIndexed = hasCodegraphIndex(graphTarget);
   let codegraphResult;
   if (opts.globalOnly) {
     codegraphResult = { skipped: true, reason: 'global-only' };
   } else if (opts.withGraph && !opts.dryRun) {
     try {
-      codegraphResult = runJsonChild('upstreams.mjs', ['graph', 'ensure', graphTarget, '--force'], 120000);
+      codegraphResult = await ensureGraph(graphTarget, ['--force']);
     } catch (err) {
       codegraphResult = { status: 'warning', targetDir: graphTarget, error: err?.message || String(err) };
     }
   } else {
+    const { indexed } = await probeGraph(graphTarget);
     codegraphResult = {
-      status: alreadyIndexed ? 'already-indexed' : opts.withGraph ? 'would-ensure-on-apply' : 'not-initialized',
+      status: indexed ? 'already-indexed' : opts.withGraph ? 'would-ensure-on-apply' : 'not-initialized',
       targetDir: graphTarget,
-      recommendedCommand: `node "${path.join(__dirname, 'upstreams.mjs')}" graph ensure "${graphTarget}" --force`,
+      recommendedCommand: `node "${upstreamsScript}" graph ensure "${graphTarget}" --force`,
     };
   }
 
@@ -225,14 +211,7 @@ function main() {
   }
 
   const nextSteps = [];
-  const cfg = loadGuardConfig();
-  const advisor = cfg.advisor;
-  const lang = resolveLang({ configLanguage: advisor?.display?.language });
-  const activeProviders = resolveProviders({
-    baseProviders: advisor.providers,
-    legacyChannels: advisor.channels,
-    legacyRelays: advisor.relays,
-  }).filter(p => p.enabled);
+  const activeProviders = resolveProviders({ baseProviders: advisor.providers }).filter(p => p.enabled);
   const onboarding = {
     globalConfigured,
     recommendedMode: globalConfigured ? 'fast-project-init' : 'full-onboarding',
@@ -241,7 +220,6 @@ function main() {
       currency: advisor.display.currency,
       budgetMode: advisor.budgetMode,
       enabledProviders: activeProviders.map(p => ({ id: p.id, name: p.name, kind: p.kind })),
-      relayCount: activeProviders.filter(p => p.kind === 'relay').length,
       ttl: { authorityHours: advisor.authorityTtlHours, fxHours: advisor.fxTtlHours, quotaMinutes: advisor.quotaTtlMinutes },
     },
     extras: {
@@ -257,10 +235,10 @@ function main() {
     nextSteps.push(t('init.contractInvalid', { root: projectRoot }, lang));
   }
   if (codegraphResult.status === 'not-initialized' || codegraphResult.status === 'would-ensure-on-apply') {
-    nextSteps.push(t('init.graphHint', { upstreams: path.join(__dirname, 'upstreams.mjs'), target: graphTarget }, lang));
+    nextSteps.push(t('init.graphHint', { upstreams: upstreamsScript, target: graphTarget }, lang));
   }
   if (l1Sync?.needsSync) {
-    nextSteps.push(t('init.l1Pending', { reasons: (l1Sync.pendingReasons || []).join(lang === 'zh' ? '；' : '; '), sync: path.join(__dirname, 'sync-agents.mjs') }, lang));
+    nextSteps.push(t('init.l1Pending', { reasons: (l1Sync.pendingReasons || []).join(t('advisor.separator', {}, lang)), sync: syncScript }, lang));
   }
   if (nextSteps.length === 0) {
     nextSteps.push(t('init.ready', {}, lang));
@@ -288,9 +266,11 @@ function main() {
   );
 }
 
-try {
-  main();
-} catch (err) {
-  process.stderr.write(`[init-project] ${err?.message || String(err)}\n`);
-  process.exit(1);
+if (direct(import.meta.url)) {
+  try {
+    await main();
+  } catch (err) {
+    process.stderr.write(`[init-project] ${err?.message || String(err)}\n`);
+    process.exitCode = 1;
+  }
 }

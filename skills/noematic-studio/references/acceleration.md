@@ -1,29 +1,29 @@
-# Acceleration with agy-fast & Guard Hooks
+# Acceleration & Guard Hooks
 
-`agy-fast` may be loaded as a plugin or standalone MCP server. Check active session tool signatures at startup (`mcp_agy-fast_fast_<tool>` in eager mode; `agy-fast_fast` under `call_mcp_tool` in lazy mode). Always pass a concise `toolSummary` and explicit `cwd` in eager mode.
+Check which tools are mounted in the current session. Use `read_file` and native search for direct source checks. When available, use CodeGraph for call chains and `agy-fast` for batched search, outlines, or small source slices. Run independent checks in parallel only when they share no mutable state.
 
-| Task | Tool |
+| Task | Optional tool |
 | --- | --- |
-| Search multiple text/regex/symbol/glob/git queries at once | `batch_search` |
-| Inspect outlines of large files or read tiny pinpoint slices | `quick_outline` / `read_slices` |
-| Apply approved multi-file or multi-hunk edits owned by current Executor | `apply_edits` |
-| Run independent builds, lints, or tests in parallel | `run_checks` |
+| Batched text, symbol, path, or Git search | `batch_search` |
+| Inspect outlines or targeted slices | `quick_outline`, `read_slices` |
+| Apply approved edits within assigned paths | `apply_edits` |
+| Run independent builds, lints, or tests | `run_checks` |
 
-Use CodeGraph for semantic call chains and impact analysis, and built-in `read_file` for single/small files (`<= 800` lines). Keep pre-planning strictly read-only. Run commands sequentially when they share mutable state.
+## Pre-Work Confirmation Gate
 
-## Subagent & Swarm Acceleration Paths
+Reads, search, model advice, and read-only `research`, `noematic-studio-architect`, and `noematic-studio-auditor` can start immediately. Choose team size to fit the work. Handle bounded work directly as Manager and delegate where that helps. Decide whether to audit immediately or queue eligible low-risk work for [piggyback verification](review.md#deferred-piggyback-verification) after local checks.
 
-- **Built-in subagents (`noematic-studio-*`)**: inherit user plugins/rules (`inheritUser: true`); call mounted `mcp_agy-fast_fast_*` (with `toolSummary` and `cwd`) and parallel `read_file`.
-- **Dynamic `define_subagent` roles**: always set `EnableMCPTools: true` so they inherit `agy-fast_fast` and `noematic-studio_codegraph`.
-- **Swarm workers or subcontexts without MCP**: Antigravity does not mount MCP/rules into Swarm workers; include `agy-fast` CLI commands in briefs: `agy-fast-mcp --cli <search|outline|slice|edit|check>` (or `node "<plugin>/dist/mcp-server.mjs" --cli ...`; read-only roles limited to `search|outline|slice`).
-- **Auditor boundary**: strictly read-only with `commandExecutionPolicy: 'off'`; uses only read-only MCP tools (`batch_search`, `quick_outline`, `read_slices`, `codegraph_explore`) and `read_file`.
+Before editing, launching write-capable subagents, or running `cli-brain exec` in a contract-enabled project, the Manager must give a 3–5 line assessment covering scope, impact and risk, execution approach, and verification. Then call `ask_question` once with a question such as `▶ Confirm starting work with this plan?`, a `▶ Confirm and start` option, and unmarked `Adjust the plan` and `Hold` options. Match the user's language. Never use the marker on pure ideation or clarification cards.
 
-## Built-In Guards, Context Budget & Cross-Session Handoff
+Wait for the marked confirmation. Hold or adjust selections keep writes locked. Approval opens the current user turn with no extra gate-generated Allow/Deny popups. A new `▶` card or user chat message closes the gate again. Unmarked clarification cards leave approval as it stands.
 
-Noematic Studio ships `hooks.json` + `defaults/guard-config.default.json` (personal overrides live in `~/.agents/global/guard-config.json`; toggle any guard via `/noematic-studio-guard`, initialize projects via `/noematic-studio-init`, and inspect L1/L2/L3 health via `config-cli.mjs --doctor "<project_dir>"`):
-- **Live Context Budget Monitor (`PreInvocation` · `context-guard.mjs`)**: main-session only (silent in subagents). Reads the latest `PLANNER_RESPONSE` (`input_tokens + cache_read_tokens`) from `transcript.jsonl` and emits deduplicated `user_markdown` reminders (zero model tokens) at preset thresholds (A `120k/160k`, B default `150k/220k`, C `200k/280k`, or custom), recommending `/compact` or `/noematic-studio handoff` when historical pasted images remain.
-- **Project Image Inbox Guard (`PreInvocation` + `PreToolUse/PostToolUse(read_file)` · `context-guard.mjs`)**: created explicitly via `/noematic-studio-init` or `--init-inbox`. Detects new inbox images incrementally, blocks direct main-session image reads so a lightweight `research` subagent returns text only, and optionally auto-deletes inbox images after a successful read (`autoCleanupInbox`).
-- **SessionStart Handoff, Contract, Preferences & L1 Health Sniff (`SessionStart` · `handoff.mjs`)**: main-session only. Auto-detects `.agents/noematic-studio/handoff.md` (with Git `HEAD` drift check), `contract.json` summary, `~/.agents/global/PREFERENCES.md` digest, read-only advisor cache freshness, `GLOBAL_PITFALLS.md`, and L1 cross-agent sync drift.
-- **Subagent Contract & Ponytail Auto-Injection (`PreToolUse(invoke_subagent)` · `auto-accelerate.mjs`)**: injects locked contract rules, `cli-brain`/`mcp_cli` instructions, CodeGraph hints, and Ponytail minimal-diff rules (`compact` ~180 tokens or `full`, targeting executor/architect/tester and skipping read-only auditor). Supports `[INJECT-PONYTAIL]`, `[NO-PONYTAIL]`, and `[HOST-PREAUDIT-ONLY]`; blocks misrouting external/MCP CLI audits to the shell-disabled auditor subagent.
-- **Contract Lane & Write Protection Guard (`PreToolUse(edit_file/write_file/apply_edits/call_mcp_tool)` · `contract-guard.mjs`)**: blocks `forbiddenWriteRoots` and stray root artifacts across all roles; enforces `protectedPaths` confirmation (`ask` by default, higher priority than `ignorePaths`) on the main session while keeping `greenMaxFiles` advisory (`allow` by default) unless tightened in `contract.json`.
-- **Shell Pitfall & Git Safety Guard (`PreToolUse(run_command / Bash)` · `shell-guard.mjs` + `cli-brain.mjs`)**: works across both Antigravity and Claude Code; blocks PowerShell stdin pipes to `claude`/`codex`, headless `--permission-mode plan`, unauthorized `git push`, and destructive Git resets.
+## Hook Coverage
+
+- **`contract-guard.mjs`** checks Antigravity direct edits and supported MCP edits. It checks forbidden write roots first, then stray root `handoff.md` or `PITFALLS.md` files. For Manager edits it checks the Pre-Work Gate across the batch, then applies the strictest protected-path decision across the batch. The gate ignores `.agents/**` by default, and protected-path rules still apply there.
+- **`auto-accelerate.mjs`** checks write-capable subagent dispatch when `preWorkGate.guardSubagents` is enabled. It can add contract rules, CodeGraph hints, and Ponytail guidance. Approved delegates work within their assigned boundaries. Auditor briefs can include pending verification items.
+- **`shell-guard.mjs`** checks Antigravity `cli-brain exec` dispatch when subagent guarding is enabled. It also checks hazardous Git commands and unsafe headless CLI forms. The standalone Claude Code Bash hook applies shell and Git rules.
+- Gate enforcement uses the host-provided Antigravity transcript. If it is unavailable, the Manager still follows the confirmation protocol and reports the coverage limit. Host permissions and independent contract boundaries still apply.
+
+The context budget hook gives main-session reminders. The optional image inbox routes screenshots to a lightweight reader and can clean up the image after a successful read. Session start surfaces handoff drift, contract, preference, and local sync information. Use `config-cli.mjs --doctor "<project_dir>"` to inspect configuration.
+
+For optional tool setup and external dispatch, see [Integrations](integrations.md).

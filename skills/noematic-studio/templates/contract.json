@@ -1,24 +1,22 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "project": "<project-name>",
   "updatedAt": "<ISO-8601-timestamp>",
-  "lanes": {
+  "preWorkGate": {
     "enabled": true,
-    "greenMaxFiles": 3,
+    "marker": "▶",
+    "ignorePaths": [
+      ".agents/**"
+    ],
+    "guardSubagents": true
+  },
+  "boundaries": {
+    "forbiddenWriteRoots": [],
     "protectedPaths": [
       "**/security/**",
       "**/migrations/**"
     ],
-    "ignorePaths": [
-      ".agents/**",
-      "docs/**",
-      "*.md"
-    ],
-    "onProtectedPath": "ask",
-    "onExceedGreenMaxFiles": "allow"
-  },
-  "boundaries": {
-    "forbiddenWriteRoots": []
+    "onProtectedPath": "ask"
   },
   "git": {
     "allowPush": false,
@@ -49,7 +47,6 @@
       "mode": "external_cli",
       "cli": "claude",
       "model": "<auditor-model-id>",
-      "readOnly": true,
       "hostModel": "inherit"
     }
   }

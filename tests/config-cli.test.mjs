@@ -8,7 +8,40 @@ import { fileURLToPath } from 'node:url';
 
 const scripts = fileURLToPath(new URL('../scripts/', import.meta.url));
 
-test('config CLI direct entry and legacy entry produce equivalent results', (t) => {
+test('--init-inbox excludes the pending verification queue in either auto-ignore mode', async (t) => {
+  for (const autoIgnoreInGitExclude of [true, false]) {
+    await t.test('auto-ignore ' + autoIgnoreInGitExclude, (t) => {
+      const project = fs.mkdtempSync(path.join(os.tmpdir(), 'noematic-inbox-'));
+      t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+      const globalDir = path.join(project, 'global');
+      const gitInfo = path.join(project, '.git', 'info');
+      fs.mkdirSync(globalDir);
+      fs.mkdirSync(gitInfo, { recursive: true });
+      fs.writeFileSync(path.join(project, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+      fs.writeFileSync(path.join(globalDir, 'guard-config.json'), JSON.stringify({
+        handoff: { autoIgnoreInGitExclude },
+      }));
+      const exclude = path.join(gitInfo, 'exclude');
+      fs.writeFileSync(exclude, 'keep-this-pattern\n');
+      const env = { ...process.env, NOEMATIC_HOME_DIR: project, NOEMATIC_GLOBAL_DIR: globalDir };
+      for (let invocation = 0; invocation < 2; invocation++) {
+        const result = spawnSync(process.execPath, [path.join(scripts, 'config-cli.mjs'), '--init-inbox', project], {
+          env, cwd: project, encoding: 'utf8', timeout: 10000,
+        });
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(JSON.parse(result.stdout), {
+          inboxDir: path.join(project, '.agents', 'noematic-studio', 'images'), ok: true,
+        });
+      }
+      const lines = fs.readFileSync(exclude, 'utf8').split(/\r?\n/);
+      assert.ok(lines.includes('keep-this-pattern'));
+      assert.equal(lines.filter(line => line === '.agents/noematic-studio/pending-verifications.json').length, 1);
+    });
+  }
+});
+
+test('config CLI reports v2 state and saves independent guard switches', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'noematic-config-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const globalDir = path.join(dir, 'global');
@@ -17,21 +50,13 @@ test('config CLI direct entry and legacy entry produce equivalent results', (t) 
   const providerPath = path.join(dir, 'provider.json');
   fs.writeFileSync(providerPath, JSON.stringify({ id: 'test-provider', name: 'Test Provider', kind: 'relay' }));
 
-  const run = (script, args) => {
-    const result = spawnSync(process.execPath, [path.join(scripts, script), ...args], {
+  const check = (...args) => {
+    const result = spawnSync(process.execPath, [path.join(scripts, 'config-cli.mjs'), ...args], {
       env, cwd: dir, encoding: 'utf8', timeout: 15000,
     });
     assert.ifError(result.error);
-    return { status: result.status, stdout: result.stdout, stderr: result.stderr };
-  };
-  const check = (...args) => {
-    const direct = run('config-cli.mjs', args);
-    const saved = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null;
-    const legacy = run('context-guard.mjs', args);
-    assert.deepEqual(legacy, direct);
-    assert.equal(fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null, saved);
-    assert.equal(direct.status, 0, direct.stderr);
-    return direct.stdout;
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
   };
 
   const status = JSON.parse(check('--status'));
@@ -53,7 +78,7 @@ test('config CLI direct entry and legacy entry produce equivalent results', (t) 
   const defaults = JSON.parse(fs.readFileSync(path.join(scripts,'..','defaults','guard-config.default.json'),'utf8'));
   assert.equal(defaults.autoAccelerate.codegraphAutoInit,false);
   const help = check('--help');
-  assert.match(help, /^(?:Usage: node scripts\/config-cli\.mjs \[options\] \(legacy entry: context-guard\.mjs\)|用法: node scripts\/config-cli\.mjs \[选项\]（兼容旧入口 context-guard\.mjs）)/);
+  assert.match(help, /^(?:Usage|用法): node scripts\/config-cli\.mjs/);
   assert.match(help, /--set-language auto\|en\|zh/);
   assert.match(help, /--set-currency auto\|CNY\|USD/);
   assert.match(JSON.parse(check('--set-preset', 'A')).contextBudget.activePreset, /^A /);
@@ -63,22 +88,34 @@ test('config CLI direct entry and legacy entry produce equivalent results', (t) 
   assert.equal(JSON.parse(check('--set-currency', 'USD')).advisor.display.currency, 'USD');
   const upsert = JSON.parse(check('--upsert-provider-file', providerPath));
   assert.ok(upsert.advisor.providers.some((p) => p.id === 'test-provider'));
-  assert.ok(JSON.parse(check('--list-relays')).some((p) => p.id === 'test-provider'));
+  assert.ok(JSON.parse(check('--list-providers')).some((p) => p.id === 'test-provider'));
   const doctor = JSON.parse(check('--doctor', dir));
   assert.equal(doctor.projectDir, path.resolve(dir));
   assert.deepEqual(Object.keys(doctor).sort(), ['pluginVersion','projectDir','L1_globalCrossAgent','L2_pluginGuards','L3_projectArtifacts','core','extras'].sort());
   const current = JSON.parse(check('--status'));
   assert.deepEqual(doctor.core,current.core);
-  assert.deepEqual(doctor.extras,current.extras);
-  assert.deepEqual(run('context-guard.mjs', ['--toggle-auto-inbox', 'on']),
-    run('config-cli.mjs', ['--toggle-auto-inbox', 'on']));
-  assert.equal(run('config-cli.mjs', ['--toggle-auto-inbox', 'on']).status, 1);
+  assert.deepEqual(doctor.extras, current.extras);
+
+  for (const flag of ['--toggle-prework-gate', '--toggle-protected-paths']) assert.ok(help.includes(flag));
+  assert.equal(status.contractGuard.preWorkGateEnabled, true);
+  assert.equal(status.contractGuard.protectedPathsEnabled, true);
+  const disabledGate = JSON.parse(check('--toggle-prework-gate', 'off'));
+  assert.equal(disabledGate.contractGuard.preWorkGateEnabled, false);
+  assert.equal(disabledGate.contractGuard.protectedPathsEnabled, true);
+  const swapped = JSON.parse(check('--toggle-protected-paths', 'off', '--toggle-prework-gate', 'on'));
+  assert.equal(swapped.contractGuard.preWorkGateEnabled, true);
+  assert.equal(swapped.contractGuard.protectedPathsEnabled, false);
+  const saved = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  assert.equal(saved.schemaVersion, 2);
+  assert.deepEqual(saved.contractGuard, { preWorkGateEnabled: true, protectedPathsEnabled: false });
+  assert.equal(saved.contextBudget.preset, 'A');
+  assert.equal(saved.imageGuard, undefined);
 });
 
 test('context guard stays within the Stage 1 line limit and uses zero heavy top-level imports', () => {
   const source = fs.readFileSync(path.join(scripts, 'context-guard.mjs'), 'utf8');
   assert.ok(source.trimEnd().split(/\r?\n/).length <= 500);
-  assert.doesNotMatch(source, /^import\s+.*from\s+['"]\.\//m);
+  assert.doesNotMatch(source, /^import\s+.*from\s+['"]\.\/(?:config-cli|model-advisor|authority|upstreams|quotas)\.mjs/m);
 });
 
 test('Stage 2: non-image read_file hook fast-path allows and config-cli --sync-hooks updates hooks.json', (t) => {
@@ -112,7 +149,12 @@ test('Stage 2: non-image read_file hook fast-path allows and config-cli --sync-h
   assert.equal(syncRes.status, 0, syncRes.stderr);
   const synced = JSON.parse(fs.readFileSync(tmpHooks, 'utf8'));
   assert.equal(synced['noematic-studio-image-guard'].enabled, false);
-  assert.equal(synced['noematic-studio-auto-accelerate'].enabled, false);
+  assert.equal(synced['noematic-studio-auto-accelerate'].enabled, true);
+  const gateDisabled = spawnSync(process.execPath, [
+    path.join(scripts, 'config-cli.mjs'), '--toggle-prework-gate', 'off', '--sync-hooks', '--hooks-file', tmpHooks,
+  ], { env, encoding: 'utf8', timeout: 10000 });
+  assert.equal(gateDisabled.status, 0, gateDisabled.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(tmpHooks, 'utf8'))['noematic-studio-auto-accelerate'].enabled, false);
   assert.equal(synced['noematic-studio-contract-guard'].enabled, true);
 
   // Audit P1-3: disabling handoff keeps SessionStart enabled; disabling contextBudget while imageGuard is on keeps PreInvocation enabled

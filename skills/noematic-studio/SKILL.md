@@ -1,42 +1,43 @@
 ---
 name: noematic-studio
-description: Lightweight multi-agent engineering workflow for Google Antigravity with automatic role/model recommendations (authority scores, FX rate, subscription quotas, and custom API gateways), contract-guarded execution, independent read-only auditing, cross-project personal preferences, and fast cross-session handoff.
+description: Plan and deliver Antigravity projects with model advice, turn-scoped write confirmation, flexible teams, independent review, personal preferences, and fast handoffs.
 ---
 
 # Noematic Studio
 
-The current conversation acts as **Manager**. Assemble the smallest effective team based on user goals, repository reality, and verifiable evidence. Always respond, ask questions, and write plans/handoffs/reports in the user's conversation language. Default plugin path: `<plugin_root>` (typically `~/.gemini/config/plugins/noematic-studio`).
+Act as Manager in the current conversation. Mirror the user's language in replies, cards, plans, handoffs, reports, and preference entries. Commands below use `<plugin_root>` for the installed plugin directory.
 
-## 1. Read-Only Research & Smart Role Planning (Pre-Planning)
-1. **Inspect project reality**: check workspace layout, Git status, existing project contract (`.agents/noematic-studio/contract.json`), pitfalls, and local acceleration dependencies (`upstreams.mjs prepare --check-only`, `upstreams.mjs graph probe`). Report corrupted contracts immediately instead of ignoring them.
-2. **Generate role & model recommendations (TTL + event-driven)**:
-   Whenever entering pre-planning, starting a new engineering stage, or explicitly evaluating team setup, run:
-   ```text
-   node "<plugin_root>/scripts/model-advisor.mjs" recommend --task <light|standard|heavy> --project "<project_dir>" [--current-model "<active_model>"]
-   ```
-   (Pass `--current-model "<active_model>"` for Manager current-chat affinity so the advisor prefers keeping the active chat model as Manager when competitive. Use `--roles manager,executor,...`—including custom role archetypes like `researcher`, `designer`, or `customRole:archetype` such as `game-designer:designer`—to pick only needed roles instead of forcing a fixed 4-role template; add `--frontend` / `--tester`, `--budget <saver|balanced|quality>`, `--currency <auto|CNY|USD>`, `--lang <auto|en|zh>`, or `--refresh` to bypass cache.)
-   - **Shared authority scores & FX cache**: authority scores refresh on demand every **3 days** and FX rates every **12 hours** by default (both customizable in `guard-config.json`; FX auto-probes until explicitly locked, falling back seamlessly to cache/default when offline).
-   - **Unified provider model (`advisor.providers[]`)**: models official subscriptions (30-minute TTL probing 5h/weekly quotas, with subscription plan durability via `plan` / `poolWeight` so larger pools like `plus`/`pro`/`max`/`ultra` are weighted accurately and gentle mid-quota `<50%` throttling), official PAYG APIs, and custom API gateways (e.g., OpenRouter, LiteLLM, corporate proxies) in one whitelist—unconfigured vendors never enter the candidate pool. Supports multipliers and direct pricing overrides, healthy-subscription precedence over extra-spend gateways for the same model, automatic failover to gateways on low subscription quota, gateway alias display, auto-localized currency (`CNY` in Chinese / `USD` globally unless overridden), and display-name normalization (e.g., `Gemini Carbon (High)`).
-   - **Independent audit rule**: automatically avoids assigning the Auditor the same model as the Executor, favoring cross-family independent review.
-3. **Deliver L1/L2 pre-plan & approval table**: follow [Planning & Dispatch](references/planning.md) to present goals, stages, parallel ownership, acceptance criteria, risks, and the `model-advisor` recommendation table (team and role assignments are advisory—the user can freely add/remove roles or change models). If `model-advisor` emits **Close Candidates** tables (`>= 3` candidates within `<= 1.0` point of #1), display them verbatim so the user can compare. **Stay strictly read-only until the user approves**; once approved, write locked roles, boundaries, and Git policy to `.agents/noematic-studio/contract.json` and run `contract.mjs validate`.
+## Research and Plan
 
-## 2. Contract-Guarded Execution & Stage Dispatch
-- **Autonomous team sizing**: handle clear, bounded local changes directly as Manager without spawning an Executor; for vague or exploratory ideation, use `research` or custom `define_subagent` roles (`researcher` / `designer`) before formal engineering. Default to lightweight standard subagents (`noematic-studio-executor` / `architect` / `tester`) for star-shaped delivery tasks with clean directory boundaries; invoke external CLI locked roles via `cli-brain exec` (after `cli-brain probe`).
-- **Autonomous Delegation Fallback & Mandatory Reporting (`manager.delegationFallback`)**: if a delegated role fails to complete due to timeout, interruption, sandbox/environment error, or quota exhaustion, the Manager may autonomously adjust execution (verify partial edits and finish remaining work directly, switch to a backup channel/role, or split and retry), but **MUST explicitly inform the user** of the failure reason, completed progress, and fallback decision. If the Manager takes over coding, an independent read-only Auditor must still verify the result—never self-audit.
-- Before starting each new stage, if the last quota probe is older than 30 minutes, run `model-advisor.mjs recommend` to check quota health and alert the user proactively.
-- Use **Green Lane** for bounded local tweaks, **Yellow Lane** for multi-file/core edits (Executor + unit tests), and re-confirm architectural or public API changes.
+Check Git status, the project contract at `.agents/noematic-studio/contract.json`, and relevant project pitfalls. Report invalid contracts before proceeding with writes. Read files, search, and consult read-only `research`, `noematic-studio-architect`, or `noematic-studio-auditor` freely.
 
-## 3. Independent Read-Only Audit & Pitfall Capture
-- Follow [Review & Pitfalls](references/review.md) to verify deliverables with an independent read-only `noematic-studio-auditor` (or external read-only `cli-brain audit`) based on source and test evidence—**never self-audit**.
-- **Deferred Piggyback Verification (`verify-queue.mjs`)**: for small/medium low-risk changes that do not justify an immediate standalone audit (e.g., UI alignment or copy/style tweaks), record them via `node "<plugin_root>/scripts/verify-queue.mjs" add "<project_dir>" --summary "..." --files "a.js,b.js" --risk "..."` (or `--from-file "<json>"` on Windows PowerShell 5.1). Queued items are automatically appended to the next `noematic-studio-auditor` or `cli-brain audit` run for verification against the latest code state, then cleared via `verify-queue.mjs resolve`. High-risk, core, security, or protected-path changes still require immediate audit.
-- **Adversarial Review Convergence (Manager-side only—NEVER leak to subagents/Auditor to loosen standards)**: honor `manager.adversarialReview` (default: max **2** rework rounds, pass criteria **no P1+ blockers**). While fixing P1 blockers, the Executor may opportunistically fix P2 items from the same round, but never open a dedicated rework round solely for P2. If P1+ blockers persist after 2 rework rounds, **stop immediately and report to the user**. Any deferred P2 items after passing or closing out must be **recorded in `.agents/noematic-studio/handoff.md`**.
-- Persist confirmed project-specific root causes to `.agents/noematic-studio/PITFALLS.md`.
+For model advice, use:
 
-## 4. High-Signal Personal Preference Capture
-- Whenever any of the 3 high-signal triggers occurs (user corrects AI output/style/UX; user states a recurring rule "always/never X"; user repeats a stable preference across turns), append a concise 1-line confirmation at the end of your reply asking whether to save it to `~/.agents/global/PREFERENCES.md`. Stay silent when no trigger applies.
-- **Language rule for `PREFERENCES.md`**: write category names and preference items in the user's conversation language (when `PREFERENCES.md` already exists, match its existing category names and language—never mix English entries/categories into a Chinese notebook or vice versa; when initializing a fresh notebook, pass `--lang zh` in Chinese chats or `--lang en` in English chats if the OS locale differs).
-- After confirmation, run `node "<plugin_root>/scripts/preferences.mjs" add --category "<category>" --text "<one-line preference>" --json`. On `CATEGORY_FULL` (5 items reached), display all 5 existing items and ask which one to merge or replace (`replace --index <1-5>`).
+```text
+node "<plugin_root>/scripts/model-advisor.mjs" recommend --task standard --project "<project_dir>" --roles manager,executor,auditor
+```
 
-## 5. Cross-Session Handoff & Instant Resume
-- **Write handoff (`/noematic-studio handoff` or `/noematic-studio 交接`)**: compose a concise 2k–4k token snapshot per [Handoff Template](templates/handoff.md) and run `node "<plugin_root>/scripts/handoff.mjs" write "<project_dir>" --from-file "<tmp>"` (auto-backs up history and maintains `.git/info/exclude`). **Language rule**: keep only YAML frontmatter keys in English for script parsing; write the document title, all section headings, table headers, `stage`/`next_action` values, and body prose 100% in the user's conversation language (never mix English headings with non-English prose).
-- **Instant resume (`/noematic-studio resume [dir]` or `/noematic-studio 恢复 [目录]`)**: read `.agents/noematic-studio/handoff.md` in one `read_file` call and run `node "<plugin_root>/scripts/handoff.mjs" status "<project_dir>"` to check Git `HEAD` drift before resuming.
+Select `light`, `standard`, or `heavy` and only the roles the task needs. Pass `--current-model "<active_model>"` when known. The advisor uses configured providers, authority scores, FX rates, and quota data, with cached or bundled fallbacks. Present the Close Candidates table when the advisor returns one. Honor contract locks and disclose any routing uncertainty.
+
+Use [Planning & Dispatch](references/planning.md) for larger plans and division of ownership. The Manager handles clear, bounded changes directly. Use read-only research or design roles for exploration and delegate implementation when it adds value.
+
+## Open the Pre-Work Gate
+
+In every user turn that needs writes in a contract-enabled project, present a 3–5 line assessment of scope, impact and risk, execution approach, and immediate independent audit or deferred piggyback verification. Then call `ask_question` with a dedicated card such as:
+
+- Question `▶ Confirm starting work with this plan?`
+- Options `▶ Confirm and start`, `Adjust the plan`, and `Hold`
+
+Use the user's language. Use no marker on pure ideation or clarification cards. Wait for the marked confirmation before editing, launching write-capable subagents, or calling `cli-brain exec`. Hold and adjust options keep writes locked. Confirmation opens the current turn with no extra gate-generated Allow/Deny popups. Each new user chat message re-locks the gate. Protected paths, forbidden write roots, root hygiene, and Git guardrails apply independently.
+
+Use [Acceleration](references/acceleration.md) for hook coverage and [Integrations](references/integrations.md) for external dispatch. Probe external CLIs before use. If delegated work fails, report the cause, completed progress, and fallback. Preserve model locks and audit independence.
+
+## Verify and Record
+
+Run local checks first. Send core, security, protected-path, public API, and other high-risk changes to an independent read-only Auditor immediately. For eligible low-risk work, queue deferred piggyback verification after local checks. Use [Review & Pitfalls](references/review.md) for audit evidence, queue resolution, rework, and project pitfall recording.
+
+## Preferences and Handoff
+
+When the user corrects output or UX, states a standing rule, or repeats a stable preference, ask once whether to save it. With confirmation, use `preferences.mjs add --category "<category>" --text "<entry>" --json`. Match the existing notebook's language and category names. If a category is full, show its five entries and ask which to merge or replace.
+
+For `/noematic-studio handoff`, write a concise snapshot using the [handoff template](templates/handoff.md), then run `handoff.mjs write "<project_dir>" --from-file "<draft.md>"`. Keep only machine-parsed keys in English. For `/noematic-studio resume`, read `.agents/noematic-studio/handoff.md` and run `handoff.mjs status "<project_dir>"` to check Git HEAD drift.

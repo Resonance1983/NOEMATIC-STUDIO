@@ -1,6 +1,8 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
-import {readJsonSafe,writeJsonAtomic} from './contract.mjs';
-import {root,globalPath,direct,arg} from './runtime-config.mjs';
+import { readJsonSafe, writeJsonAtomic, pluginRoot, globalDir as resolveGlobalDir, direct, arg } from './core.mjs';
+import { t, resolveLang } from './i18n.mjs';
+import { withLock } from './lock.mjs';
 
 export const DEFAULT_AUTHORITY_TTL_HOURS=72;
 export const DEFAULT_FX_TTL_HOURS=12;
@@ -28,32 +30,59 @@ export function resolveBestAuthority(cacheAuthority,seed){
   }
   return {authority:cacheAuthority,source:'cache'};
 }
-export async function loadAuthorityMatrix({globalDir=globalPath(),cachePath=path.join(globalDir,'advisor-cache.json'),feedUrl='',ttlHours,ttlDays,forceRefresh=false,timeoutMs=5000,fetchImpl=globalThis.fetch,nowMs=Date.now()}={}) {
-  const effectiveTtlHours=Number.isFinite(Number(ttlHours))&&Number(ttlHours)>0
-    ?Number(ttlHours)
-    :Number.isFinite(Number(ttlDays))&&Number(ttlDays)>0
-      ?Number(ttlDays)*24
-      :DEFAULT_AUTHORITY_TTL_HOURS;
+export async function writeAdvisorCache(cachePath, { authority, fx }) {
+  await fs.mkdir(path.dirname(cachePath), { recursive: true });
+  return withLock(`${cachePath}.lock`, {
+    staleMs: 30_000,
+    waitMs: 1500,
+    busyMessage: 'advisor-cache.json is busy',
+  }, () => {
+    const existing = readJsonSafe(cachePath);
+    const cache = {
+      ...(existing && typeof existing === 'object' && !Array.isArray(existing) ? existing : {}),
+      ...(authority === undefined ? {} : { authority }),
+      ...(fx === undefined ? {} : { fx }),
+      schemaVersion: 2,
+    };
+    writeJsonAtomic(cachePath, cache);
+    return cache;
+  });
+}
+
+export async function loadAuthorityMatrix({
+  globalDir = resolveGlobalDir(), cachePath = path.join(globalDir, 'advisor-cache.json'),
+  feedUrl = '', ttlHours = DEFAULT_AUTHORITY_TTL_HOURS, forceRefresh = false, timeoutMs = 5000,
+  fetchImpl = globalThis.fetch, nowMs = Date.now(), writeCache = true, lang,
+} = {}) {
+  const effectiveTtlHours = Number.isFinite(Number(ttlHours)) && Number(ttlHours) > 0
+    ? Number(ttlHours) : DEFAULT_AUTHORITY_TTL_HOURS;
   const cache=readJsonSafe(cachePath,{});
-  const seed=readJsonSafe(path.join(root,'defaults','authority-models.json'));
+  const seed=readJsonSafe(path.join(pluginRoot(),'defaults','authority-models.json'));
   const {authority:current,source}=resolveBestAuthority(cache?.authority,seed);
-  const ageHours=(nowMs-Date.parse(current.fetchedAt||current.updatedAt||0))/3600000;
+  const ageHours=(nowMs-Date.parse(current?.fetchedAt||current?.updatedAt||''))/3600000;
   const ageDays=ageHours/24;
   const stale=!Number.isFinite(ageHours)||ageHours>=effectiveTtlHours;
   const fallback={data:current,refreshed:false,stale,ageHours,ageDays,ttlHours:effectiveTtlHours,source,fallbackReason:null};
   if (!forceRefresh&&!stale) return fallback;
   try {
-    if (!feedUrl||typeof fetchImpl!=='function'||(process.env.NOEMATIC_OFFLINE==='1'&&fetchImpl===globalThis.fetch)) throw new Error('未配置权威数据源');
+    if (!feedUrl||typeof fetchImpl!=='function'||(process.env.NOEMATIC_OFFLINE==='1'&&fetchImpl===globalThis.fetch)) throw new Error();
     const response=await fetchImpl(feedUrl,{signal:AbortSignal.timeout(timeoutMs)});
-    if (response.ok===false) throw new Error('权威数据请求失败');
+    if (response.ok===false) throw new Error();
     const json=await response.json();
-    if (!validModels(json?.models)) throw new Error('权威数据格式无效');
+    if (!validModels(json?.models)) throw new Error();
     const updated={...json,fetchedAt:new Date(nowMs).toISOString()};
-    writeJsonAtomic(cachePath,{...readJsonSafe(cachePath,{}),schemaVersion:2,authority:updated});
-    return {data:updated,refreshed:true,stale:false,ageHours:0,ageDays:0,ttlHours:effectiveTtlHours,source:'feed',fallbackReason:null};
-  } catch { return {...fallback,fallbackReason:'权威数据源不可用，使用本地快照'}; }
+    const cachePatch = { authority: updated };
+    if (writeCache) await writeAdvisorCache(cachePath, cachePatch);
+    return {
+      data: updated, refreshed: true, stale: false, ageHours: 0, ageDays: 0,
+      ttlHours: effectiveTtlHours, source: 'feed', fallbackReason: null,
+      ...(writeCache ? {} : { cachePatch }),
+    };
+  } catch {
+    return { ...fallback, fallbackReason: t('advisor.authorityFallback', {}, resolveLang({ language: lang, globalDir })) };
+  }
 }
-export function getCachedFxStatus({globalDir=globalPath(),cachePath=path.join(globalDir,'advisor-cache.json'),lockedRate=null,ttlHours=DEFAULT_FX_TTL_HOURS,nowMs=Date.now()}={}){
+export function getCachedFxStatus({globalDir=resolveGlobalDir(),cachePath=path.join(globalDir,'advisor-cache.json'),lockedRate=null,ttlHours=DEFAULT_FX_TTL_HOURS,nowMs=Date.now()}={}){
   const effectiveTtlHours=Number.isFinite(Number(ttlHours))&&Number(ttlHours)>0?Number(ttlHours):DEFAULT_FX_TTL_HOURS;
   if(lockedRate!==null&&lockedRate!==undefined&&lockedRate!==''&&validFxRate(lockedRate)){
     const rate=Math.round(Number(lockedRate)*10000)/10000;
@@ -68,24 +97,38 @@ export function getCachedFxStatus({globalDir=globalPath(),cachePath=path.join(gl
   }
   return {pair:'USD/CNY',rate:DEFAULT_FX_RATE,source:'default',fetchedAt:null,ageHours:Infinity,ttlHours:effectiveTtlHours,stale:true};
 }
-export async function loadFxRate({globalDir=globalPath(),cachePath=path.join(globalDir,'advisor-cache.json'),lockedRate=null,feedUrl=DEFAULT_FX_FEED_URL,ttlHours=DEFAULT_FX_TTL_HOURS,forceRefresh=false,timeoutMs=5000,fetchImpl=globalThis.fetch,nowMs=Date.now()}={}){
+export async function loadFxRate({
+  globalDir = resolveGlobalDir(), cachePath = path.join(globalDir, 'advisor-cache.json'), lockedRate = null,
+  feedUrl = DEFAULT_FX_FEED_URL, ttlHours = DEFAULT_FX_TTL_HOURS, forceRefresh = false, timeoutMs = 5000,
+  fetchImpl = globalThis.fetch, nowMs = Date.now(), writeCache = true, lang,
+} = {}) {
   const current=getCachedFxStatus({globalDir,cachePath,lockedRate,ttlHours,nowMs});
   if(current.source==='locked')return {...current,refreshed:false,fallbackReason:null};
   if(!forceRefresh&&!current.stale)return {...current,refreshed:false,fallbackReason:null};
   try{
-    if(!feedUrl||typeof fetchImpl!=='function'||(process.env.NOEMATIC_OFFLINE==='1'&&fetchImpl===globalThis.fetch))throw new Error('汇率源离线');
+    if(!feedUrl||typeof fetchImpl!=='function'||(process.env.NOEMATIC_OFFLINE==='1'&&fetchImpl===globalThis.fetch))throw new Error();
     const response=await fetchImpl(feedUrl,{signal:AbortSignal.timeout(timeoutMs)});
-    if(response.ok===false)throw new Error('汇率请求失败');
+    if(response.ok===false)throw new Error();
     const json=await response.json();
     const rawRate=json?.rates?.CNY??json?.rate??json?.cny;
-    if(!validFxRate(rawRate))throw new Error('汇率数据无效');
+    if(!validFxRate(rawRate))throw new Error();
     const rate=Math.round(Number(rawRate)*10000)/10000;
     const fetchedAt=new Date(nowMs).toISOString();
     const record={pair:'USD/CNY',rate,fetchedAt,feed:feedUrl};
-    writeJsonAtomic(cachePath,{...readJsonSafe(cachePath,{}),schemaVersion:2,fx:record});
-    return {pair:'USD/CNY',rate,source:'feed',fetchedAt,ageHours:0,ttlHours:current.ttlHours,stale:false,refreshed:true,fallbackReason:null};
+    const cachePatch = { fx: record };
+    if (writeCache) await writeAdvisorCache(cachePath, cachePatch);
+    return {
+      pair: 'USD/CNY', rate, source: 'feed', fetchedAt, ageHours: 0, ttlHours: current.ttlHours,
+      stale: false, refreshed: true, fallbackReason: null, ...(writeCache ? {} : { cachePatch }),
+    };
   }catch{
-    return {...current,refreshed:false,fallbackReason:'汇率源不可用，沿用本地汇率'};
+    return { ...current, refreshed: false, fallbackReason: t('advisor.fxFallback', {}, resolveLang({ language: lang, globalDir })) };
   }
 }
-if (direct(import.meta.url)) console.log(JSON.stringify(await loadAuthorityMatrix({feedUrl:arg('--feed')||DEFAULT_AUTHORITY_FEED_URL,forceRefresh:process.argv.includes('--refresh')}),null,2));
+if (direct(import.meta.url)) {
+  console.log(JSON.stringify(await loadAuthorityMatrix({
+    feedUrl: arg('--feed') || DEFAULT_AUTHORITY_FEED_URL,
+    forceRefresh: process.argv.includes('--refresh'),
+    lang: arg('--lang'),
+  }), null, 2));
+}

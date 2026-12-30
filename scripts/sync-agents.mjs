@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { readJsonSafe, writeJsonAtomic } from './contract.mjs';
+import {
+  homeDir as resolveHomeDir, globalDir as resolveGlobalDir, pluginRoot, direct,
+  readJsonSafe, writeTextAtomic, defaultPitfalls, ensurePitfalls,
+} from './core.mjs';
+import { resolveLang, t } from './i18n.mjs';
+import { ensurePreferencesFile, buildPreferencesDigest, parsePreferences } from './preferences.mjs';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const PLUGIN_ROOT = path.resolve(__dirname, '..');
-
-import {home,globalPath,defaultPitfalls} from './runtime-config.mjs';
-import {resolveLang,t} from './i18n.mjs';
-import {ensurePreferencesFile,buildPreferencesDigest,parsePreferences} from './preferences.mjs';
+const PLUGIN_ROOT = pluginRoot();
+const RUNTIME_SCRIPTS = ['core.mjs', 'i18n.mjs', 'contract.mjs', 'verify-queue.mjs', 'cli-brain.mjs', 'shell-guard.mjs'];
+const STALE_RUNTIME = 'runtime-config.mjs';
 const START_MARKER = '<!-- NOEMATIC-GLOBAL-PITFALLS:START -->';
 const END_MARKER = '<!-- NOEMATIC-GLOBAL-PITFALLS:END -->';
 const DEFAULT_GLOBAL_POLICY = {
@@ -38,83 +38,66 @@ function buildPitfallsBlock(file,platform,refreshDefaults=false){
   const managed=extractManagedBlock(raw);
   const otherHeading=defaultPitfalls(platform,lang==='en'?'zh':'en').split('\n')[0];
   if(!refreshDefaults&&managed&&raw.includes(START_MARKER)&&!managed.includes(otherHeading)){
-    const cleaned=managed.split(/\r?\n/).filter(line=>!/费用成倍暴涨|图片零驻留/.test(line)).join('\n').trim();
-    return START_MARKER+'\n'+cleaned+'\n'+END_MARKER+'\n';
+    return START_MARKER+'\n'+managed.trim()+'\n'+END_MARKER+'\n';
   }
   const sourceText=managed!==null?managed:raw;
   const allDefaults=new Set(['en','zh'].flatMap(language=>['win32','linux'].flatMap(p=>defaultPitfalls(p,language).split('\n'))));
-  const custom=sourceText.split(/\r?\n/).filter(line=>line.startsWith('- ')&&!allDefaults.has(line)&&!/费用成倍暴涨|图片零驻留/.test(line));
+  const custom=sourceText.split(/\r?\n/).filter(line=>line.startsWith('- ')&&!allDefaults.has(line));
   return START_MARKER+'\n'+defaults+(custom.length?custom.join('\n')+'\n':'')+END_MARKER+'\n';
 }
-function syncMarkdownFile(targetPath, blockContent, dryRun) {
+function syncMarkdownFile(targetPath, blocks, dryRun) {
   const existed = fs.existsSync(targetPath);
   const prev = existed ? fs.readFileSync(targetPath, 'utf8') : '';
-  const next = ensureManagedBlock(prev, blockContent);
+  const next = blocks.reduce((content, block) => ensureManagedBlock(content, block), prev);
   const changed = prev !== next;
-  if (changed && !dryRun) {
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    const tmp = `${targetPath}.${process.pid}.tmp`;
-    try {
-      fs.writeFileSync(tmp, next, 'utf8');
-      fs.renameSync(tmp, targetPath);
-    } finally {
-      if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true });
-    }
-  }
+  if (changed && !dryRun) writeTextAtomic(targetPath, next);
   return { path: targetPath, existed, changed };
 }
 
-function installGlobalRuntime(dryRun, refreshDefaultPitfalls, {globalDir,homeDir,platform}) {
-  const GLOBAL_AGENTS_DIR=globalDir, GLOBAL_POLICY_PATH=path.join(globalDir,'guard-policy.json'), GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md'), LOCAL_BIN_DIR=path.join(homeDir,'.local','bin');
-  const DEFAULT_GLOBAL_PITFALLS=buildPitfallsBlock(GLOBAL_PITFALLS_PATH,platform,refreshDefaultPitfalls);
+function installGlobalRuntime(dryRun, refreshDefaultPitfalls, pitfallsBlock, {globalDir,homeDir,platform,lang}) {
+  const policyPath = path.join(globalDir, 'guard-policy.json');
+  const pitfallsPath = path.join(globalDir, 'GLOBAL_PITFALLS.md');
+  const localBin = path.join(homeDir, '.local', 'bin');
   const results = [];
-  const scriptsToSync = ['contract.mjs', 'cli-brain.mjs', 'shell-guard.mjs'];
-  if (!dryRun) {
-    fs.mkdirSync(GLOBAL_AGENTS_DIR, { recursive: true });
-  }
-  for (const name of scriptsToSync) {
+  for (const name of RUNTIME_SCRIPTS) {
     const src = path.join(PLUGIN_ROOT, 'scripts', name);
-    const dst = path.join(GLOBAL_AGENTS_DIR, name);
+    const dst = path.join(globalDir, name);
     const srcContent = fs.readFileSync(src, 'utf8');
     const dstContent = fs.existsSync(dst) ? fs.readFileSync(dst, 'utf8') : null;
     const changed = srcContent !== dstContent;
     if (changed && !dryRun) {
-      fs.writeFileSync(dst, srcContent, 'utf8');
+      writeTextAtomic(dst, srcContent);
     }
     results.push({ file: dst, changed });
   }
 
-  // Seed or refresh GLOBAL_PITFALLS.md
-  {
-    const prev = fs.existsSync(GLOBAL_PITFALLS_PATH) ? fs.readFileSync(GLOBAL_PITFALLS_PATH, 'utf8') : '';
-    const next = ensureManagedBlock(prev, DEFAULT_GLOBAL_PITFALLS);
-    const changed = prev !== next;
-    if (changed && !dryRun) {
-      fs.writeFileSync(GLOBAL_PITFALLS_PATH, next, 'utf8');
-    }
-    results.push({ file: GLOBAL_PITFALLS_PATH, changed, seeded: !prev, refreshed: refreshDefaultPitfalls });
+  const staleRuntime = path.join(globalDir, STALE_RUNTIME);
+  if (fs.existsSync(staleRuntime)) {
+    if (!dryRun) fs.rmSync(staleRuntime, { force: true });
+    results.push({ file: staleRuntime, changed: true, removed: !dryRun });
   }
 
-  // Seed guard-policy.json if missing
-  if (!fs.existsSync(GLOBAL_POLICY_PATH)) {
-    if (!dryRun) {
-      writeJsonAtomic(GLOBAL_POLICY_PATH, DEFAULT_GLOBAL_POLICY);
-    }
-    results.push({ file: GLOBAL_POLICY_PATH, changed: true, seeded: true });
-  } else {
-    results.push({ file: GLOBAL_POLICY_PATH, changed: false, seeded: false });
+  const pitfallsExist = fs.existsSync(pitfallsPath);
+  const previousPitfalls = pitfallsExist ? fs.readFileSync(pitfallsPath, 'utf8') : '';
+  const nextPitfalls = ensureManagedBlock(previousPitfalls, pitfallsBlock);
+  const pitfallsChanged = previousPitfalls !== nextPitfalls;
+  if (pitfallsChanged && !dryRun) {
+    const defaultBlock = `${START_MARKER}\n${defaultPitfalls(platform, lang)}${END_MARKER}\n`;
+    if (!pitfallsExist && nextPitfalls === defaultBlock) ensurePitfalls({ globalDir, platform, lang });
+    else writeTextAtomic(pitfallsPath, nextPitfalls);
   }
+  results.push({ file: pitfallsPath, changed: pitfallsChanged, seeded: !pitfallsExist, refreshed: refreshDefaultPitfalls });
 
-  // Install PATH shims into ~/.local/bin (already on PATH alongside claude.exe on Windows/Linux/macOS)
-  const globalCliBrain = path.join(GLOBAL_AGENTS_DIR, 'cli-brain.mjs');
-  const cmdShimPath = path.join(LOCAL_BIN_DIR, 'cli-brain.cmd');
-  const shShimPath = path.join(LOCAL_BIN_DIR, 'cli-brain');
+  const policyExists = fs.existsSync(policyPath);
+  if (!policyExists && !dryRun) writeTextAtomic(policyPath, `${JSON.stringify(DEFAULT_GLOBAL_POLICY, null, 2)}\n`);
+  results.push({ file: policyPath, changed: !policyExists, seeded: !policyExists });
+
+  const globalCliBrain = path.join(globalDir, 'cli-brain.mjs');
+  const cmdShimPath = path.join(localBin, 'cli-brain.cmd');
+  const shShimPath = path.join(localBin, 'cli-brain');
   const cmdContent = `@echo off\r\nnode "${globalCliBrain}" %*\r\n`;
   const shContent = `#!/usr/bin/env sh\nexec node "${globalCliBrain.replace(/\\/g, '/')}" "$@"\n`;
 
-  if (!dryRun) {
-    fs.mkdirSync(LOCAL_BIN_DIR, { recursive: true });
-  }
   for (const [shimPath, content, chmodExec] of [
     [cmdShimPath, cmdContent, false],
     [shShimPath, shContent, true],
@@ -122,7 +105,7 @@ function installGlobalRuntime(dryRun, refreshDefaultPitfalls, {globalDir,homeDir
     const prev = fs.existsSync(shimPath) ? fs.readFileSync(shimPath, 'utf8') : null;
     const changed = prev !== content;
     if (changed && !dryRun) {
-      fs.writeFileSync(shimPath, content, 'utf8');
+      writeTextAtomic(shimPath, content);
       if (chmodExec && platform !== 'win32') {
         try {
           fs.chmodSync(shimPath, 0o755);
@@ -203,10 +186,10 @@ function syncClaudeSettingsHook(dryRun, {globalDir:GLOBAL_AGENTS_DIR,homeDir,lan
     if (fs.existsSync(settingsPath)) {
       const backupPath = `${settingsPath}.noematic-backup`;
       if (!fs.existsSync(backupPath)) {
-        fs.copyFileSync(settingsPath, backupPath);
+        writeTextAtomic(backupPath, fs.readFileSync(settingsPath, 'utf8'));
       }
     }
-    writeJsonAtomic(settingsPath, next);
+    writeTextAtomic(settingsPath, `${nextStr}\n`);
   }
   return { path: settingsPath, changed, hookCommand: desiredCommand };
 }
@@ -258,18 +241,28 @@ function normalizeTargets(targets, lang = resolveLang()) {
   return selected;
 }
 
-export function runSync({dryRun=false,includeGemini=false,targets=null,refreshDefaultPitfalls=false,homeDir=home(),globalDir=globalPath(homeDir),platform=process.platform}={}) {
+export function runSync({
+  dryRun=false, includeGemini=false, targets=null, refreshDefaultPitfalls=false,
+  homeDir=resolveHomeDir(), globalDir=resolveGlobalDir(homeDir), platform=process.platform,
+  pitfallEntry,
+}={}) {
   const lang = resolveLang({ globalDir });
   const selected = normalizeTargets(targets, lang);
   includeGemini = includeGemini || Boolean(selected?.has('gemini-cli'));
-  const GLOBAL_AGENTS_DIR=globalDir, GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md');
-  const options={globalDir,homeDir,platform};
-  if(!dryRun)ensurePreferencesFile(options);
-  const DEFAULT_GLOBAL_PITFALLS=buildPitfallsBlock(GLOBAL_PITFALLS_PATH,platform,refreshDefaultPitfalls);
-  const digest=buildPreferencesDigest(options);
-  const preferenceBlock='<!-- NOEMATIC-GLOBAL-PREFERENCES:START -->\n'+digest+'\n<!-- NOEMATIC-GLOBAL-PREFERENCES:END -->';
-  const runtime = installGlobalRuntime(dryRun, refreshDefaultPitfalls,options);
-  const block = DEFAULT_GLOBAL_PITFALLS;
+  const pitfallsPath = path.join(globalDir, 'GLOBAL_PITFALLS.md');
+  let pitfallsBlock = buildPitfallsBlock(pitfallsPath, platform, refreshDefaultPitfalls);
+  if (pitfallEntry) {
+    if (fs.existsSync(pitfallsPath) && !fs.readFileSync(pitfallsPath, 'utf8').includes(END_MARKER)) {
+      throw new Error(t('sync.pitfallMissingEnd', { file: pitfallsPath, marker: END_MARKER }, lang));
+    }
+    const end = pitfallsBlock.lastIndexOf(END_MARKER);
+    pitfallsBlock = `${pitfallsBlock.slice(0, end)}- ${pitfallEntry}\n${pitfallsBlock.slice(end)}`;
+  }
+  const options = { globalDir, homeDir, platform, lang };
+  if (!dryRun) ensurePreferencesFile(options);
+  const digest = buildPreferencesDigest(options);
+  const preferenceBlock = '<!-- NOEMATIC-GLOBAL-PREFERENCES:START -->\n'+digest+'\n<!-- NOEMATIC-GLOBAL-PREFERENCES:END -->';
+  const runtime = installGlobalRuntime(dryRun, refreshDefaultPitfalls, pitfallsBlock, options);
 
   const markdownSync = [];
   for (const tTarget of getTargets(includeGemini,homeDir)) {
@@ -278,12 +271,11 @@ export function runSync({dryRun=false,includeGemini=false,targets=null,refreshDe
       markdownSync.push({ agent: tTarget.agent, path: tTarget.file, skipped: true, reason: t('sync.dirMissing', { dir: tTarget.dir }, lang) });
       continue;
     }
-    const pitRes = syncMarkdownFile(tTarget.file, block, dryRun);
-    let prefChanged = false;
+    const blocks = [pitfallsBlock];
     if (digest || (fs.existsSync(tTarget.file) && fs.readFileSync(tTarget.file, 'utf8').includes('NOEMATIC-GLOBAL-PREFERENCES:START'))) {
-      prefChanged = syncMarkdownFile(tTarget.file, preferenceBlock, dryRun).changed;
+      blocks.push(preferenceBlock);
     }
-    markdownSync.push({ agent: tTarget.agent, ...pitRes, changed: pitRes.changed || prefChanged });
+    markdownSync.push({ agent: tTarget.agent, ...syncMarkdownFile(tTarget.file, blocks, dryRun) });
   }
 
   const claudeHook = selected && !selected.has('claude-code')
@@ -292,15 +284,16 @@ export function runSync({dryRun=false,includeGemini=false,targets=null,refreshDe
   return {
     ok: true,
     dryRun,
-    globalDir: GLOBAL_AGENTS_DIR,
-    sourcePitfalls: GLOBAL_PITFALLS_PATH,
+    globalDir,
+    sourcePitfalls: pitfallsPath,
+    ...(pitfallEntry ? { pitfallEntry } : {}),
     runtime,
     markdownSync,
     claudeHook,
   };
 }
 
-export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform=process.platform}={}) {
+export function runStatus({homeDir=resolveHomeDir(),globalDir=resolveGlobalDir(homeDir),platform=process.platform}={}) {
   const homePath=homeDir,GLOBAL_AGENTS_DIR=globalDir,GLOBAL_POLICY_PATH=path.join(globalDir,'guard-policy.json'),GLOBAL_PITFALLS_PATH=path.join(globalDir,'GLOBAL_PITFALLS.md'),LOCAL_BIN_DIR=path.join(homeDir,'.local','bin');
   const pref=path.join(globalDir,'PREFERENCES.md'),preferencesExists=fs.existsSync(pref);
   const preferencesCount=preferencesExists?parsePreferences(fs.readFileSync(pref,'utf8')).categories.reduce((n,c)=>n+c.items.length,0):0;
@@ -313,7 +306,7 @@ export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform
       g?.hooks?.some((h) => typeof h?.command === 'string' && h.command.includes('shell-guard.mjs')),
     ),
   );
-  const runtimeInSync = ['contract.mjs', 'cli-brain.mjs', 'shell-guard.mjs'].every((name) => {
+  const runtimeInSync = !fs.existsSync(path.join(globalDir, STALE_RUNTIME)) && RUNTIME_SCRIPTS.every((name) => {
     const src = path.join(PLUGIN_ROOT, 'scripts', name);
     const dst = path.join(GLOBAL_AGENTS_DIR, name);
     try {
@@ -362,25 +355,14 @@ export function runStatus({homeDir=home(),globalDir=globalPath(homeDir),platform
   };
 }
 
-function appendGlobalPitfall(text, { includeGemini = false } = {}) {
-  const GLOBAL_AGENTS_DIR = globalPath();
-  const lang = resolveLang({ globalDir: GLOBAL_AGENTS_DIR });
-  const GLOBAL_PITFALLS_PATH=path.join(GLOBAL_AGENTS_DIR,'GLOBAL_PITFALLS.md');
+function appendGlobalPitfall(text, options) {
+  const lang = resolveLang();
   const cleanText = String(text || '').replace(/[\r\n]+/g, ' ').trim();
   if (!cleanText) throw new Error(t('sync.pitfallRequired', {}, lang));
   if (cleanText.includes(START_MARKER) || cleanText.includes(END_MARKER)) {
     throw new Error(t('sync.pitfallHasMarker', {}, lang));
   }
-  if (!fs.existsSync(GLOBAL_PITFALLS_PATH)) {
-    runSync({ includeGemini });
-  }
-  const raw = fs.readFileSync(GLOBAL_PITFALLS_PATH, 'utf8');
-  const idx = raw.lastIndexOf(END_MARKER);
-  if (idx === -1) throw new Error(t('sync.pitfallMissingEnd', { file: GLOBAL_PITFALLS_PATH, marker: END_MARKER }, lang));
-  const line = `- ${cleanText}\n`;
-  const updated = `${raw.slice(0, idx).trimEnd()}\n${line}${raw.slice(idx)}`;
-  fs.writeFileSync(GLOBAL_PITFALLS_PATH, updated, 'utf8');
-  return runSync({ dryRun: false, includeGemini });
+  return runSync({ ...options, pitfallEntry: cleanText });
 }
 
 function main() {
@@ -416,13 +398,13 @@ function main() {
       if (args[i].startsWith('--')) continue;
       entryParts.push(args[i]);
     }
-    process.stdout.write(`${JSON.stringify(appendGlobalPitfall(entryParts.join(' '), { includeGemini }), null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(appendGlobalPitfall(entryParts.join(' '), { dryRun: args.includes('--dry-run'), includeGemini, targets, refreshDefaultPitfalls }), null, 2)}\n`);
     return;
   }
   process.stdout.write(`${t('sync.help', {}, resolveLang())}\n`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+if (direct(import.meta.url)) {
   try {
     main();
   } catch (err) {

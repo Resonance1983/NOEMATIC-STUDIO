@@ -1,46 +1,46 @@
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, rmdir, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { processIsAlive, withLock } from './lock.mjs';
 import { ensureGitExcludeEntries } from './handoff.mjs';
 import { buildPonytailBlock, loadAutoAccelerateConfig } from './auto-accelerate.mjs';
-import { codegraphDirectory, hasCodegraphIndex } from './codegraph-index.mjs';
+import {
+  globalDir, homeDir, pluginRoot, readJsonSafe, writeJsonAtomic, findAgyBin, hasCodegraphIndex, direct,
+} from './core.mjs';
+import { resolveLang, t } from './i18n.mjs';
 
 const exec = promisify(execFile);
-const config = JSON.parse(await readFile(new URL('../upstreams.json', import.meta.url), 'utf8'));
-const data = resolve(process.env.NOEMATIC_STUDIO_DATA || process.env.PLUGIN_DATA ||
-  process.env.NOEMATIC_GLOBAL_DIR || join(process.env.NOEMATIC_HOME_DIR || homedir(), '.agents', 'global'));
+const config = readJsonSafe(join(pluginRoot(), 'upstreams.json'));
+const dataDir = () => resolve(process.env.NOEMATIC_STUDIO_DATA || process.env.PLUGIN_DATA || globalDir());
 const refreshMs = config.refreshHours * 60 * 60 * 1000;
 const versionPattern = /^\d+\.\d+\.\d+$/;
 const commitPattern = /^[a-f0-9]{40}$/;
 const registry = 'https://registry.npmjs.org/';
 const installName = /^install-[A-Za-z0-9]+$/;
-const graphLock = join(data, '.codegraph-lock');
-const graphLockOptions = { staleMs: 30000, waitMs: 230000, busyMessage: 'CodeGraph 正在由另一个进程更新，请稍后重试' };
-const graphEnv = { ...process.env, CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_DOWNLOAD: '1',
-  CODEGRAPH_INSTALL_DIR: join(data, 'codegraph-artifacts') };
+const msg = (key, vars = {}) => t(key, vars, resolveLang());
+const usage = (syntax) => msg('config.helpUsage').replace(/node .*/, `node scripts/upstreams.mjs ${syntax}`);
+const graphLock = (data) => join(data, '.codegraph-lock');
+const graphLockOptions = () => ({
+  staleMs: 30000,
+  waitMs: 230000,
+  busyMessage: msg('upstreams.graphBusy'),
+});
+const graphEnv = (data) => ({
+  ...process.env, CODEGRAPH_TELEMETRY: '0', CODEGRAPH_NO_DOWNLOAD: '1',
+  CODEGRAPH_INSTALL_DIR: join(data, 'codegraph-artifacts'),
+});
+const graphExclude = '.codegraph/';
 
-async function loadJson(path) {
-  try {
-    return JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
-  } catch (error) {
+async function projectDirectory(parameter) {
+  const root = resolve(parameter);
+  const cwd = await realpath(root).catch((error) => {
     if (error.code !== 'ENOENT') throw error;
-    return null;
-  }
-}
-
-async function saveJson(path, value) {
-  const folder = await mkdtemp(join(dirname(path), '.write-'));
-  try {
-    const candidate = join(folder, 'state.json');
-    await writeFile(candidate, JSON.stringify(value), 'utf8');
-    await rename(candidate, path);
-  } finally {
-    await rm(folder, { recursive: true, force: true });
-  }
+    throw new Error(msg('handoffProjectMissing', { root }));
+  });
+  if (!(await stat(cwd)).isDirectory()) throw new Error(msg('handoffProjectMissing', { root }));
+  return cwd;
 }
 
 async function fetchPublic(url, format) {
@@ -49,14 +49,14 @@ async function fetchPublic(url, format) {
     redirect: 'error',
     signal: AbortSignal.timeout(10000)
   });
-  if (!response.ok) throw new Error(`${new URL(url).hostname} HTTP ${response.status}`);
+  if (!response.ok) throw new Error(msg('upstreams.httpError', { host: new URL(url).hostname, status: response.status }));
   return response[format]();
 }
 
 const checkedRecently = (record, force) => !force && record && Date.now() - record.checkedAt < refreshMs;
 
-async function usableGraph() {
-  const record = await loadJson(join(data, 'codegraph.json'));
+function usableGraph(data) {
+  const record = readJsonSafe(join(data, 'codegraph.json'));
   if (!record || !versionPattern.test(record.version) || !installName.test(record.install)) return null;
   const shim = graphShim(join(data, record.install));
   return existsSync(shim) ? { ...record, shim } : null;
@@ -64,14 +64,14 @@ async function usableGraph() {
 
 const graphShim = (prefix) => join(prefix, 'node_modules', '@colbymchenry', 'codegraph', 'npm-shim.js');
 
-async function installGraph(version, current) {
+async function installGraph(data, version, current) {
   const prefix = await mkdtemp(join(data, 'install-'));
   const npmCli = [process.env.npm_execpath,
     join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     join(dirname(process.execPath), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')]
     .find((path) => path && basename(path) === 'npm-cli.js' && existsSync(path));
   try {
-    if (!npmCli && process.platform === 'win32') throw new Error('找不到随 Node.js 安装的 npm-cli.js');
+    if (!npmCli && process.platform === 'win32') throw new Error(msg('sync.dirMissing', { dir: 'npm-cli.js' }));
     const flags = ['install', '--prefix', prefix, '--no-save', '--ignore-scripts', '--no-audit', '--no-fund',
       '--fetch-retries=0', '--fetch-timeout=60000', '--registry', registry, `${config.codegraph.package}@${version}`];
     await exec(npmCli ? process.execPath : 'npm', npmCli ? [npmCli, ...flags] : flags, {
@@ -79,16 +79,17 @@ async function installGraph(version, current) {
       env: { ...process.env, npm_config_cache: join(data, 'npm-cache') }
     }).catch((err) => {
       const detail = err?.stderr?.trim()?.split(/\r?\n/)?.slice(-2)?.join(' | ');
-      throw new Error(`npm 安装 CodeGraph ${version} 失败${detail ? `（${detail}）` : ''}`);
+      const message = msg('upstreams.graphInstallFailed', { version });
+      throw new Error(detail ? `${message} (${detail})` : message);
     });
     const shim = graphShim(prefix);
     const probe = await exec(process.execPath, [shim, 'version'], {
-      cwd: prefix, timeout: 12000, windowsHide: true, env: graphEnv
-    }).catch(() => { throw new Error(`CodeGraph ${version} 无法启动`); });
-    if (probe.stdout.trim() !== version) throw new Error('CodeGraph 版本探针返回异常');
+      cwd: prefix, timeout: 12000, windowsHide: true, env: graphEnv(data)
+    }).catch(() => { throw new Error(msg('upstreams.graphStartFailed', { version })); });
+    if (probe.stdout.trim() !== version) throw new Error(msg('upstreams.graphVersionMismatch'));
     const record = { version, install: basename(prefix), previous: current?.install, checkedAt: Date.now() };
-    await saveJson(join(data, 'codegraph.json'), record);
-    await pruneGraphInstalls(record).catch(() => {});
+    writeJsonAtomic(join(data, 'codegraph.json'), record);
+    await pruneGraphInstalls(data, record).catch(() => {});
     return { ...record, shim, result: 'updated' };
   } catch (error) {
     await rm(prefix, { recursive: true, force: true });
@@ -96,41 +97,42 @@ async function installGraph(version, current) {
   }
 }
 
-async function refreshGraph(force = false) {
-  const observed = await usableGraph();
+async function refreshGraph(data, force = false) {
+  const observed = usableGraph(data);
   if (checkedRecently(observed, force)) return { ...observed, result: 'cached' };
-  return withLock(graphLock, graphLockOptions, async () => {
-    const current = await usableGraph();
+  await mkdir(data, { recursive: true });
+  return withLock(graphLock(data), graphLockOptions(), async () => {
+    const current = usableGraph(data);
     if (checkedRecently(current, false) &&
         (!force || current.install !== observed?.install || current.checkedAt !== observed?.checkedAt)) {
       return { ...current, result: 'cached' };
     }
-    return updateGraph(current);
+    return updateGraph(data, current);
   });
 }
 
-async function updateGraph(current) {
+async function updateGraph(data, current) {
   let attemptedVersion;
   try {
     const packagePath = config.codegraph.package.replace('/', '%2f');
     const { version } = await fetchPublic(`${registry}${packagePath}/latest`, 'json');
-    if (typeof version !== 'string' || !versionPattern.test(version)) throw new Error('CodeGraph 发布版本格式不受支持');
+    if (typeof version !== 'string' || !versionPattern.test(version)) throw new Error(msg('upstreams.graphVersionUnsupported'));
     if (version !== current?.version) {
       attemptedVersion = version;
-      return await installGraph(version, current);
+      return await installGraph(data, version, current);
     }
     const record = { version, install: current.install, previous: current.previous, checkedAt: Date.now() };
-    await saveJson(join(data, 'codegraph.json'), record);
-    await pruneGraphInstalls(record).catch(() => {});
+    writeJsonAtomic(join(data, 'codegraph.json'), record);
+    await pruneGraphInstalls(data, record).catch(() => {});
     return { ...current, ...record, result: 'current' };
   } catch (error) {
     if (current) return { ...current, result: 'fallback', warning: error.message };
     if (attemptedVersion === config.codegraph.baseline) throw error;
-    return { ...await installGraph(config.codegraph.baseline), result: 'fallback', warning: error.message };
+    return { ...await installGraph(data, config.codegraph.baseline), result: 'fallback', warning: error.message };
   }
 }
 
-async function pruneGraphInstalls({ install, previous }) {
+async function pruneGraphInstalls(data, { install, previous }) {
   const root = await realpath(data);
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!entry.isDirectory() || !installName.test(entry.name) || [install, previous].includes(entry.name)) continue;
@@ -150,9 +152,9 @@ async function pruneGraphInstalls({ install, previous }) {
 async function latestCommit(repository) {
   const { stdout } = await exec('git', ['ls-remote', repository, 'refs/heads/main'], {
     timeout: 12000, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
-  }).catch(() => { throw new Error('GitHub 提交查询失败，请检查 Git 和网络'); });
+  }).catch(() => { throw new Error(msg('upstreams.githubCommitQueryFailed')); });
   const commit = stdout.split(/\s+/)[0];
-  if (!commitPattern.test(commit)) throw new Error('未能解析上游 main 提交');
+  if (!commitPattern.test(commit)) throw new Error(msg('upstreams.mainCommitInvalid'));
   return commit;
 }
 
@@ -162,17 +164,17 @@ async function getDocuments(source, revision) {
     const text = await fetchPublic(`https://raw.githubusercontent.com${slug}/${revision}/${path}`, 'text');
     const name = path.split('/').at(-2);
     if (text.length > 100000 || !text.startsWith('---') || !text.includes(`name: ${name}`)) {
-      throw new Error(`上游文档格式变更：${path}`);
+      throw new Error(msg('upstreams.documentFormatChanged', { path }));
     }
     return [path, text];
   }));
   return Object.fromEntries(docs);
 }
 
-async function refreshPonytail(force = false) {
+async function refreshPonytail(data, force = false) {
   const path = join(data, 'ponytail.json');
   const source = config.ponytail;
-  const stored = await loadJson(path);
+  const stored = readJsonSafe(path);
   const current = stored && commitPattern.test(stored.revision) &&
     source.files.every((path) => typeof stored.docs?.[path] === 'string') ? stored : null;
   if (checkedRecently(current, force)) return { ...current, result: 'cached' };
@@ -189,7 +191,7 @@ async function refreshPonytail(force = false) {
     warning = error.message;
   }
   const record = { revision, docs, checkedAt: warning ? 0 : Date.now() };
-  await saveJson(path, record);
+  writeJsonAtomic(path, record);
   return { ...record, result: warning ? 'fallback' : revision === current?.revision ? 'current' : 'updated', warning };
 }
 
@@ -200,8 +202,7 @@ function summary(record) {
 async function fastStatus(project, { queryCli = true } = {}) {
   const { plugin, server, repository } = config['agy-fast'];
   const info = { repository, plugin, mcpServer: `${plugin}_${server}` };
-  const workspace = await realpath(resolve(project || process.cwd()));
-  if (!(await stat(workspace)).isDirectory()) throw new Error('项目路径必须是目录');
+  const workspace = await projectDirectory(project || process.cwd());
   const [client, top] = await Promise.all([
     queryCli ? listNativePlugins(workspace) : { status: 'not-queried', entries: [] },
     exec('git', ['rev-parse', '--show-toplevel'], { cwd: workspace, timeout: 3000, windowsHide: true })
@@ -219,7 +220,7 @@ async function fastStatus(project, { queryCli = true } = {}) {
     roots.push({ scope: 'workspace', path: join(folder, '.agents') });
     if (!inRepo || samePath(folder, top) || dirname(folder) === folder) break;
   }
-  roots.push({ scope: 'global', path: join(process.env.GEMINI_HOME || join(process.env.NOEMATIC_HOME_DIR || homedir(), '.gemini'), 'config') });
+  roots.push({ scope: 'global', path: join(process.env.GEMINI_HOME || join(homeDir(), '.gemini'), 'config') });
   let invalid;
   for (const { scope, path } of roots) {
     const direct = await findFastMcp(join(path, 'mcp_config.json'), plugin);
@@ -234,22 +235,16 @@ async function fastStatus(project, { queryCli = true } = {}) {
 }
 
 async function listNativePlugins(cwd) {
-  const win = process.platform === 'win32';
-  const program = win ? 'agy.exe' : 'agy';
-  const standard = win && process.env.LOCALAPPDATA
-    ? join(process.env.NOEMATIC_HOME_DIR ? join(process.env.NOEMATIC_HOME_DIR,'AppData','Local') : process.env.LOCALAPPDATA, 'agy', 'bin', program) : join(process.env.NOEMATIC_HOME_DIR || homedir(), '.local', 'bin', program);
-  let status = 'not-found';
-  for (const command of (existsSync(standard) ? [program, standard] : [program])) {
-    try {
-      const { stdout } = await exec(command, ['plugin', 'list', '--json'], { cwd, timeout: 5000, windowsHide: true });
-      const entries = JSON.parse(stdout.replace(/^\uFEFF/, ''));
-      if (Array.isArray(entries)) return { status: 'available', entries };
-      status = 'unavailable';
-    } catch (error) {
-      if (error.code !== 'ENOENT') status = 'unavailable';
-    }
+  const command = findAgyBin();
+  if (!command) return { status: 'not-found', entries: [] };
+  try {
+    const { stdout } = await exec(command, ['plugin', 'list', '--json'], { cwd, timeout: 5000, windowsHide: true });
+    const entries = JSON.parse(stdout.replace(/^\uFEFF/, ''));
+    if (Array.isArray(entries)) return { status: 'available', entries };
+  } catch (error) {
+    if (error.code === 'ENOENT') return { status: 'not-found', entries: [] };
   }
-  return { status, entries: [] };
+  return { status: 'unavailable', entries: [] };
 }
 
 async function findFastPlugin(root, plugin, server) {
@@ -257,7 +252,7 @@ async function findFastPlugin(root, plugin, server) {
   try {
     entries = await readdir(root, { withFileTypes: true });
   } catch (error) {
-    return error.code === 'ENOENT' ? null : { status: 'unavailable', warning: '无法检查插件目录' };
+    return error.code === 'ENOENT' ? null : { status: 'unavailable', warning: msg('upstreams.pluginDirectoryUnavailable', { path: root }) };
   }
   const names = entries.filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
     .map((entry) => entry.name).sort((a, b) => Number(b === plugin) - Number(a === plugin));
@@ -266,18 +261,18 @@ async function findFastPlugin(root, plugin, server) {
     let candidate = name === plugin || name.startsWith(`${plugin}-`);
     try {
       const path = join(root, name);
-      const manifest = await loadJson(join(path, '.antigravity-plugin', 'plugin.json')) ??
-        await loadJson(join(path, 'plugin.json'));
+      const manifest = readJsonSafe(join(path, '.antigravity-plugin', 'plugin.json')) ??
+        readJsonSafe(join(path, 'plugin.json'));
       if (manifest && manifest.name !== plugin) continue;
       if (manifest?.name === plugin) {
         candidate = true;
-        const mcp = await loadJson(join(path, 'mcp_config.json'));
+        const mcp = readJsonSafe(join(path, 'mcp_config.json'));
         if (mcp?.mcpServers?.[server]) return { status: 'installed', version: manifest.version };
       }
     } catch {
       // Keep checking other installations when one hand-installed folder is broken.
     }
-    if (candidate) invalid = { status: 'unavailable', warning: '候选安装目录缺少可读取的 agy-fast 清单或 MCP 定义' };
+    if (candidate) invalid = { status: 'unavailable', warning: msg('upstreams.fastDefinitionMissing') };
   }
   return invalid;
 }
@@ -305,10 +300,11 @@ function samePath(first, second) {
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
 }
 
-async function prepare({ force, project, checkOnly }) {
+export async function prepareUpstreams({ force = false, project, checkOnly = false } = {}) {
+  const data = dataDir();
   const providers = {
-    codegraph: checkOnly ? usableGraph().then(cachedSummary) : refreshGraph(force).then(summary),
-    ponytail: checkOnly ? loadJson(join(data, 'ponytail.json')).then(cachedSummary) : refreshPonytail(force).then(summary),
+    codegraph: checkOnly ? cachedSummary(usableGraph(data)) : refreshGraph(data, force).then(summary),
+    ponytail: checkOnly ? cachedSummary(readJsonSafe(join(data, 'ponytail.json'))) : refreshPonytail(data, force).then(summary),
     'agy-fast': fastStatus(project, { queryCli: !checkOnly })
   };
   const results = await Promise.allSettled(Object.values(providers));
@@ -358,11 +354,11 @@ async function countSourceFiles(root, limit, maxDepth = 8) {
   return count;
 }
 
-async function withGraphLease(fn) {
-  if (!await usableGraph()) await refreshGraph();
-  const { graph, lease } = await withLock(graphLock, graphLockOptions, async () => {
-    const graph = await usableGraph();
-    if (!graph) throw new Error('CodeGraph 缓存不可用，请重新运行 prepare');
+async function withGraphLease(data, fn) {
+  if (!usableGraph(data)) await refreshGraph(data);
+  const { graph, lease } = await withLock(graphLock(data), graphLockOptions(), async () => {
+    const graph = usableGraph(data);
+    if (!graph) throw new Error(msg('upstreams.graphCacheUnavailable'));
     const lease = await mkdtemp(join(data, graph.install, `.lease-${process.pid}-`));
     return { graph, lease };
   });
@@ -374,20 +370,27 @@ async function withGraphLease(fn) {
 }
 
 async function execGraphQuiet(cwd, args) {
-  return withGraphLease(async (graph) => {
+  const data = dataDir();
+  return withGraphLease(data, async (graph) => {
     const { stdout, stderr } = await exec(process.execPath, [graph.shim, ...args], {
-      cwd, timeout: 120000, windowsHide: true, env: graphEnv, maxBuffer: 2 * 1024 * 1024
+      cwd, timeout: 120000, windowsHide: true, env: graphEnv(data), maxBuffer: 2 * 1024 * 1024
     });
     return { stdout: stdout.trim(), stderr: stderr.trim() };
   });
 }
 
-async function ensureGraph(parameter, extraArgs = []) {
+export async function probeGraph(parameter) {
+  if (!parameter || parameter.startsWith('--')) throw new Error(usage('graph probe <project-dir>'));
+  const project = await projectDirectory(parameter);
+  const indexed = hasCodegraphIndex(project);
+  return { project, indexed, status: indexed ? 'index-present' : 'not-initialized' };
+}
+
+export async function ensureGraph(parameter, extraArgs = []) {
   if (!parameter || parameter.startsWith('--')) {
-    throw new Error('用法：upstreams.mjs graph ensure <项目目录> [--min-files N] [--force]');
+    throw new Error(usage('graph ensure <project-dir> [--min-files N] [--force]'));
   }
-  const cwd = await realpath(resolve(parameter));
-  if (!(await stat(cwd)).isDirectory()) throw new Error('项目路径必须是目录');
+  const cwd = await projectDirectory(parameter);
   const aaCfg = loadAutoAccelerateConfig();
   const force = extraArgs.includes('--force');
   const minIdx = extraArgs.indexOf('--min-files');
@@ -402,7 +405,7 @@ async function ensureGraph(parameter, extraArgs = []) {
   }
 
   if (alreadyIndexed) {
-    const gitExcluded = ensureGitExcludeEntries(cwd, [`${codegraphDirectory()}/`]);
+    const gitExcluded = ensureGitExcludeEntries(cwd, [graphExclude]);
     try {
       const res = await execGraphQuiet(cwd, ['sync']);
       return {
@@ -413,7 +416,7 @@ async function ensureGraph(parameter, extraArgs = []) {
         summary: (res.stdout || res.stderr).split(/\r?\n/).slice(-3).join(' | ')
       };
     } catch (error) {
-      return { status: 'unavailable', project: cwd, indexed: false, gitExcluded, warning: error.message };
+      return { status: 'stale_index', project: cwd, indexed: true, gitExcluded, warning: error.message };
     }
   }
 
@@ -431,8 +434,8 @@ async function ensureGraph(parameter, extraArgs = []) {
 
   try {
     const res = await execGraphQuiet(cwd, ['init', '--yes', '--local-only']);
-    if (!hasCodegraphIndex(cwd)) throw new Error('CodeGraph 未生成可识别的 SQLite 索引');
-    const gitExcluded = ensureGitExcludeEntries(cwd, [`${codegraphDirectory()}/`]);
+    if (!hasCodegraphIndex(cwd)) throw new Error(msg('upstreams.graphIndexMissing'));
+    const gitExcluded = ensureGitExcludeEntries(cwd, [graphExclude]);
     return {
       status: 'initialized',
       project: cwd,
@@ -447,6 +450,17 @@ async function ensureGraph(parameter, extraArgs = []) {
   }
 }
 
+function validateGraphQuery(query) {
+  if (!query?.trim() || query.startsWith('-')) throw new Error(usage('graph explore <project-dir> <query>'));
+}
+
+export async function exploreGraph(parameter, query) {
+  if (!parameter || parameter.startsWith('--')) throw new Error(usage('graph explore <project-dir> <query>'));
+  validateGraphQuery(query);
+  const project = await projectDirectory(parameter);
+  return { project, ...await execGraphQuiet(project, ['explore', '--', query]) };
+}
+
 async function runGraph(action, parameter, ...rest) {
   if (action === 'ensure') {
     console.log(JSON.stringify(await ensureGraph(parameter, rest), null, 2));
@@ -459,18 +473,19 @@ async function runGraph(action, parameter, ...rest) {
     args = ['serve', '--mcp', '--no-telemetry'];
   } else {
     if (!['init', 'status', 'sync', 'index', 'explore'].includes(action) || !parameter) {
-      throw new Error('用法：upstreams.mjs graph <ensure|init|status|sync|index|explore> <项目目录> [查询]');
+      throw new Error(usage('graph <ensure|init|status|sync|index|explore> <project-dir> [query]'));
     }
-    cwd = await realpath(resolve(parameter));
-    if (!(await stat(cwd)).isDirectory()) throw new Error('项目路径必须是目录');
-    if (action === 'explore' && (!query?.trim() || query.startsWith('-'))) throw new Error('请提供有效的图谱查询');
+    cwd = await projectDirectory(parameter);
+    if (action === 'explore') validateGraphQuery(query);
     args = [action, ...(action === 'init' ? ['--yes', '--local-only'] : []),
       ...(action === 'explore' ? ['--', query] : [])];
   }
-  await withGraphLease(async (graph) => {
+  const data = dataDir();
+  const env = graphEnv(data);
+  await withGraphLease(data, async (graph) => {
     const child = spawn(process.execPath, [graph.shim, ...args], {
       cwd, stdio: 'inherit', windowsHide: true,
-      env: action === 'serve' ? { ...graphEnv, CODEGRAPH_HOST_PPID: String(process.ppid) } : graphEnv
+      env: action === 'serve' ? { ...env, CODEGRAPH_HOST_PPID: String(process.ppid) } : env
     });
     await new Promise((done, reject) => {
       child.once('error', reject);
@@ -481,21 +496,21 @@ async function runGraph(action, parameter, ...rest) {
     });
   });
   if (action === 'init' && cwd && (!process.exitCode || process.exitCode === 0)) {
-    ensureGitExcludeEntries(cwd, [`${codegraphDirectory()}/`]);
+    ensureGitExcludeEntries(cwd, [graphExclude]);
   }
 }
 
 async function findExamples(terms, language) {
   if (!terms || terms.length > 100 || !/^[\p{L}\p{N} ._+#/-]+$/u.test(terms) ||
       !language || language.length > 25 || !/^[\p{L}\p{N} +#-]+$/u.test(language)) {
-    throw new Error('用法：upstreams.mjs examples "<公开技术关键词>" "<语言>"');
+    throw new Error(usage('examples "<public technical keywords>" "<language>"'));
   }
   const activeSince = new Date(Date.now() - 425 * 86400000).toISOString().slice(0, 10);
   const query = `${terms} language:"${language}" archived:false fork:false stars:>=50 pushed:>=${activeSince}`;
   const url = new URL('https://api.github.com/search/repositories');
   url.search = new URLSearchParams({ q: query, sort: 'stars', per_page: '30' });
   const data = await fetchPublic(url, 'json');
-  if (!Array.isArray(data.items)) throw new Error('GitHub 搜索响应缺少候选项目');
+  if (!Array.isArray(data.items)) throw new Error(msg('upstreams.githubSearchMissingProjects'));
   const noise = /\b(awesome|tutorial|demo|boilerplate|course|starter|example|homework|practice)\b/i;
   return data.items.filter((repo) => !repo.fork && !repo.archived && !repo.disabled && repo.license?.spdx_id &&
     repo.license.spdx_id !== 'NOASSERTION' && repo.size >= 80 && !noise.test(`${repo.name} ${repo.description || ''}`))
@@ -522,25 +537,20 @@ async function main() {
     return;
   }
   if (command === 'graph' && args[0] === 'probe') {
-    if (!args[1]) throw new Error('用法：upstreams.mjs graph probe <项目目录>');
-    const project = await realpath(resolve(args[1]));
-    if (!(await stat(project)).isDirectory()) throw new Error('项目路径必须是目录');
-    const indexed = hasCodegraphIndex(project);
-    console.log(JSON.stringify({ project, indexed, status: indexed ? 'index-present' : 'not-initialized' }, null, 2));
+    console.log(JSON.stringify(await probeGraph(args[1]), null, 2));
     return;
   }
   const checkOnly = command === 'prepare' && args.includes('--check-only');
-  if (!checkOnly) await mkdir(data, { recursive: true });
   if (command === 'prepare') {
     const index = args.indexOf('--project');
     const project = index === -1 ? undefined : args[index + 1];
-    if (index !== -1 && (!project || project.startsWith('--'))) throw new Error('--project 需要一个项目目录');
-    const report = await prepare({ force: args.includes('--refresh'), project, checkOnly });
+    if (index !== -1 && (!project || project.startsWith('--'))) throw new Error(usage('prepare [--project <project-dir>] [--refresh|--check-only]'));
+    const report = await prepareUpstreams({ force: args.includes('--refresh'), project, checkOnly });
     console.log(JSON.stringify(checkOnly ? { checkOnly, ...report } : report, null, 2));
   }
   else if (command === 'graph') await runGraph(...args);
   else if (command === 'ponytail-digest') {
-    await refreshPonytail().catch(() => {});
+    await refreshPonytail(dataDir()).catch(() => {});
     const modeIdx = args.indexOf('--mode');
     const modeArg = modeIdx !== -1 ? args[modeIdx + 1] : args[0];
     const mode = modeArg === 'full' || modeArg === 'compact' ? modeArg : loadAutoAccelerateConfig().ponytailInjectMode;
@@ -549,15 +559,17 @@ async function main() {
   else if (command === 'read') {
     const [name, path] = args;
     if (name !== 'ponytail' || !config.ponytail.files.includes(path)) {
-      throw new Error('用法：upstreams.mjs read ponytail skills/ponytail/SKILL.md');
+      throw new Error(usage('read ponytail skills/ponytail/SKILL.md'));
     }
-    const record = await refreshPonytail();
-    console.error(`${config.ponytail.repository}/blob/${record.revision}/${path}${record.warning ? '（缓存：' + record.warning + '）' : ''}`);
+    const record = await refreshPonytail(dataDir());
+    console.error(`${config.ponytail.repository}/blob/${record.revision}/${path}${record.warning ? ` (${record.warning})` : ''}`);
     process.stdout.write(record.docs[path]);
-  } else throw new Error('用法：upstreams.mjs <prepare|fast|read|ponytail-digest|graph|examples>');
+  } else throw new Error(usage('<prepare|fast|read|ponytail-digest|graph|examples>'));
 }
 
-await main().catch((error) => {
-  console.error(`Noematic-Studio: ${error.message}`);
-  process.exitCode = 1;
-});
+if (direct(import.meta.url)) {
+  await main().catch((error) => {
+    console.error(`Noematic-Studio: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

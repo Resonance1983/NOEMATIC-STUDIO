@@ -1,7 +1,10 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {root,home,globalPath,direct,arg} from './runtime-config.mjs';
+import {homeDir,globalDir,loadGuardConfig,pluginRoot,direct,arg} from './core.mjs';
+import {syncInstalledHooks} from './config-cli.mjs';
+import {resolveLang,t} from './i18n.mjs';
 const allowed=['plugin.json','hooks.json','mcp_config.json','upstreams.json','README.md','LICENSE','assets','defaults','rules','agents','skills','scripts','docs'];
 const exclude=/^(?:\.git|\.agents|tests)$|\.bak/i;
 const forbidden=/^(?:\.env(?:\..*)?|PREFERENCES\.md|GLOBAL_PITFALLS\.md|advisor-cache\.json|guard-config\.json|guard-policy\.json|auth\.json|credentials.*|oauth.*|.*\.(?:pem|key|p12))$/i;
@@ -54,11 +57,15 @@ function pruneBackups(backupDir, prefix, keep = 3){
     }
   }catch{}
 }
-export function installLocal({target=path.join(home(),'.gemini','config','plugins','noematic-studio'),backupDir=path.join(globalPath(),'backups'),dryRun=false,force=false,noBackup=false,source=root}={}){
+export function installLocal({
+  target=path.join(homeDir(),'.gemini','config','plugins','noematic-studio'),
+  backupDir=path.join(globalDir(),'backups'), dryRun=false, force=false, noBackup=false,
+  source=pluginRoot(), applyHookSettings=true, lang=resolveLang(),
+}={}){
   target=path.resolve(target);source=path.resolve(source);
   const cmp=p=>process.platform==='win32'?p.toLowerCase():p;
   const cmpTarget=cmp(target),cmpSource=cmp(source);
-  if(cmpTarget===cmpSource||cmpSource.startsWith(cmpTarget+path.sep)||cmpTarget.startsWith(cmpSource+path.sep))throw new Error('安装目标与源码重叠');
+  if(cmpTarget===cmpSource||cmpSource.startsWith(cmpTarget+path.sep)||cmpTarget.startsWith(cmpSource+path.sep))throw new Error(t('The installation target overlaps the source directory',{},lang));
   const files=[];
   function walk(rel){
     const name=path.basename(rel);
@@ -66,14 +73,14 @@ export function installLocal({target=path.join(home(),'.gemini','config','plugin
     const src=path.join(source,rel);
     let st;
     try{st=fs.lstatSync(src);}catch(e){if(e.code==='ENOENT')return;throw e;}
-    if(forbidden.test(name))throw new Error('Forbidden personal/secret file: '+rel);
-    if(st.isSymbolicLink())throw new Error('Symbolic link: '+rel);
+    if(forbidden.test(name))throw new Error(t('Forbidden personal or secret file: {file}',{file:rel},lang));
+    if(st.isSymbolicLink())throw new Error(t('Symbolic link in plugin source: {file}',{file:rel},lang));
     if(st.isDirectory())for(const entry of fs.readdirSync(src))walk(path.join(rel,entry));
     else if(st.isFile())files.push(rel);
   }
   for(const name of allowed)walk(name);
   const exists=fs.existsSync(target);
-  if(exists&&!force&&!dryRun)throw new Error('Target exists; use --force');
+  if(exists&&!force&&!dryRun)throw new Error(t('Target exists. Use --force to update the installation.',{},lang));
   const backupPrefix=path.basename(target)+'.bak-';
   const backup=exists&&!noBackup?path.join(path.resolve(backupDir),backupPrefix+new Date().toISOString().replace(/[:.]/g,'-')):null;
   if(dryRun)return {target,backup,files,dryRun};
@@ -81,6 +88,11 @@ export function installLocal({target=path.join(home(),'.gemini','config','plugin
   let tempOld=null;
   try{
     for(const rel of files){const dest=path.join(stage,rel);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(source,rel),dest);}
+    const stagedHooks=path.join(stage,'hooks.json');
+    if(applyHookSettings&&fs.existsSync(stagedHooks)){
+      // Publish the hooks with the user's switches already applied.
+      syncInstalledHooks(loadGuardConfig(),stagedHooks);
+    }
     if(exists){
       const old=backup||path.join(os.tmpdir(),'noematic-studio-old-'+crypto.randomUUID());
       if(!backup)tempOld=old;
@@ -103,5 +115,5 @@ export function installLocal({target=path.join(home(),'.gemini','config','plugin
   }
   return {target,backup,files,dryRun};
 }
-if(direct(import.meta.url)){try{console.log(JSON.stringify(installLocal({target:arg('--target'),dryRun:process.argv.includes('--dry-run'),force:process.argv.includes('--force'),noBackup:process.argv.includes('--no-backup')}),null,2));}catch(e){console.error(e.message);process.exitCode=1;}}
+if(direct(import.meta.url)){try{console.log(JSON.stringify(installLocal({target:arg('--target'),dryRun:process.argv.includes('--dry-run'),force:process.argv.includes('--force'),noBackup:process.argv.includes('--no-backup'),lang:resolveLang({language:arg('--lang')})}),null,2));}catch(e){console.error(e.message);process.exitCode=1;}}
 

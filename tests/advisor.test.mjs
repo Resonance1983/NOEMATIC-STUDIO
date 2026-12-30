@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {loadAuthorityMatrix,loadFxRate,DEFAULT_FX_RATE} from '../scripts/authority.mjs';
-import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown,normalizeModelId,resolveProviders,sanitizeProvider,PLAN_POOL_WEIGHTS,HOST_PLAN_SCALE} from '../scripts/model-advisor.mjs';
+import {recommendPlan,getAdvisorCacheStatus,formatPlanMarkdown,normalizeModelId,DEFAULT_PROVIDERS,resolveProviders,sanitizeProvider,PLAN_POOL_WEIGHTS,HOST_PLAN_SCALE} from '../scripts/model-advisor.mjs';
 import {readCodexLocalQuota,parseAgyUsageJson,readAntigravityCliQuota} from '../scripts/quotas.mjs';
 import {installLocal} from '../scripts/install-local.mjs';
 import {execFileSync} from 'node:child_process';
@@ -12,7 +12,106 @@ import {fileURLToPath} from 'node:url';
 
 const REPO_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const temp=t=>{const d=fs.mkdtempSync(path.join(os.tmpdir(),'noematic-test-'));t.after(()=>fs.rmSync(d,{recursive:true,force:true}));return d;};
+process.env.NOEMATIC_OFFLINE = '1';
+const paygProviders = DEFAULT_PROVIDERS
+  .filter(provider => provider.id !== 'antigravity-claude')
+  .map(provider => ({ ...provider, kind: 'payg', enabled: true }));
+const withProviderSettings = (providers, settings) => providers.map(provider => ({
+  ...provider, ...settings[provider.id],
+}));
+const paygWithoutClaude = withProviderSettings(paygProviders, { claude: { enabled: false } });
 const offlineFx=async()=>{throw Error('offline-test');};
+
+test('force-refresh keeps authority and FX fetched concurrently in the same advisor cache', { timeout: 5000 }, async (t) => {
+  const globalDir = temp(t);
+  const fetchedAt = '2027-01-01T00:00:00.000Z';
+  const models = [{ id: 'fixture-model', scores: { code: 99 } }];
+  const fetches = new Set();
+  const bothStarted = Promise.withResolvers();
+  const fetchFeed = (url, body) => async (requestedUrl) => {
+    assert.equal(requestedUrl, url);
+    fetches.add(url);
+    if (fetches.size === 2) bothStarted.resolve();
+    await bothStarted.promise;
+    return { ok: true, json: async () => body };
+  };
+  const feedUrl = 'https://example.invalid/authority';
+  const fxFeedUrl = 'https://example.invalid/fx';
+  const plan = await recommendPlan({
+    globalDir, providers: [], nowMs: Date.parse(fetchedAt), forceRefresh: true, feedUrl, fxFeedUrl,
+    fetchAuthorityImpl: fetchFeed(feedUrl, { models }),
+    fetchFxImpl: fetchFeed(fxFeedUrl, { rates: { CNY: 7.18 } }),
+  });
+  assert.deepEqual(fetches, new Set([feedUrl, fxFeedUrl]));
+  assert.equal(plan.authorityMeta.source, 'feed');
+  assert.equal(plan.display.fxSource, 'feed');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(globalDir, 'advisor-cache.json'), 'utf8')), {
+    schemaVersion: 2,
+    authority: { models, fetchedAt },
+    fx: { pair: 'USD/CNY', rate: 7.18, fetchedAt, feed: fxFeedUrl },
+  });
+});
+
+test('removing every provider persists an empty array and keeps pro and flash host locks', async (t) => {
+  const globalDir = temp(t);
+  const projectRoot = temp(t);
+  const env = { ...process.env, NOEMATIC_HOME_DIR: globalDir, NOEMATIC_GLOBAL_DIR: globalDir };
+  const config = (...args) => JSON.parse(execFileSync(process.execPath, [
+    path.join(REPO_ROOT, 'scripts', 'config-cli.mjs'), ...args,
+  ], { cwd: projectRoot, env, encoding: 'utf8' }));
+  const initial = config('--list-providers');
+  assert.ok(initial.length > 0);
+  assert.deepEqual(config(...initial.flatMap(({ id }) => ['--remove-provider', id]), '--list-providers'), []);
+  assert.deepEqual(config('--list-providers'), []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(globalDir, 'guard-config.json'), 'utf8')).advisor.providers, []);
+  assert.deepEqual(resolveProviders({ overrideProviders: [], baseProviders: initial }), []);
+
+  const studio = path.join(projectRoot, '.agents', 'noematic-studio');
+  fs.mkdirSync(studio, { recursive: true });
+  fs.writeFileSync(path.join(studio, 'contract.json'), JSON.stringify({
+    schemaVersion: 2,
+    roles: { manager: { mode: 'host', hostModel: 'pro' }, executor: { mode: 'subagent', hostModel: 'flash' } },
+  }));
+  for (const lang of ['en', 'zh']) {
+    const plan = await recommendPlan({
+      globalDir, projectRoot, lang, roles: ['manager', 'executor', 'auditor'],
+      nowMs: Date.parse('2026-12-23T06:00:00Z'), fxRate: 7,
+    });
+    assert.deepEqual(plan.providers, []);
+    assert.equal(plan.quotaMeta.skipped, true);
+    for (const [role, hostModel] of [['manager', 'pro'], ['executor', 'flash']]) {
+      const rec = plan.recommendations[role];
+      assert.equal(rec.id, 'host/' + hostModel);
+      assert.equal(rec.hostModel, hostModel);
+      assert.equal(rec.host, 'host');
+      assert.equal(rec.locked, true);
+    }
+    assert.equal(plan.recommendations.auditor, null);
+    const missingProvider = /No provider configured|未配置供给/;
+    assert.doesNotMatch(JSON.stringify(plan.warnings), missingProvider);
+    assert.doesNotMatch(formatPlanMarkdown(plan, { lang }), missingProvider);
+  }
+});
+
+test('quotas CLI reads Codex usage from NOEMATIC_HOME_DIR', (t) => {
+  const homeDir = temp(t);
+  const sessions = path.join(homeDir, '.codex', 'sessions', '2026', '12', '30');
+  fs.mkdirSync(sessions, { recursive: true });
+  const timestamp = '2026-12-30T00:00:00Z';
+  fs.writeFileSync(path.join(sessions, 'fixture.jsonl'), JSON.stringify({
+    timestamp, payload: { rate_limits: { primary: { used_percent: 31.5 }, plan_type: 'edu' } },
+  }) + '\n');
+  const env = { ...process.env, NOEMATIC_HOME_DIR: homeDir, NOEMATIC_GLOBAL_DIR: path.join(homeDir, 'global') };
+  const result = JSON.parse(execFileSync(process.execPath, [path.join(REPO_ROOT, 'scripts', 'quotas.mjs')], {
+    cwd: homeDir, env, encoding: 'utf8',
+  }));
+  assert.equal(result.available, true);
+  assert.equal(result.agyCliInstalled, false);
+  assert.deepEqual(result.hosts.codex, {
+    host: 'codex', label: 'Codex Edu', plan: 'edu', left5h: 68.5, reset5h: null,
+    leftWeek: null, resetWeek: null, fetchedAt: '2026-12-30T00:00:00.000Z',
+  });
+});
 
 test('authority refresh (3d / 72h default TTL) and offline cache',async t=>{
  const globalDir=temp(t),nowMs=Date.parse('2027-01-01T00:00:00.000Z');
@@ -79,7 +178,7 @@ test('contract preserves locked executor and blocks identical auditor',async t=>
  const globalDir=temp(t),projectRoot=temp(t);
  const studio=path.join(projectRoot,'.agents','noematic-studio');fs.mkdirSync(studio,{recursive:true});
  const lock={mode:'external_cli',cli:'codex',model:'gpt-6.2-sol'};
- fs.writeFileSync(path.join(studio,'contract.json'),JSON.stringify({schemaVersion:1,project:'fixture',roles:{executor:lock,auditor:lock}}));
+ fs.writeFileSync(path.join(studio,'contract.json'),JSON.stringify({schemaVersion:2,project:'fixture',roles:{executor:lock,auditor:lock}}));
  const plan=await recommendPlan({globalDir,projectRoot,fxRate:7,nowMs:Date.parse('2026-12-23T06:00:00.000Z'),probeQuotasImpl:()=>({hosts:{},available:false})});
  assert.equal(plan.recommendations.executor.id,lock.model);
  assert.equal(plan.recommendations.executor.locked,true);
@@ -92,7 +191,7 @@ test('PAYG providers skip subscription probe, filter disabled hosts, honor budge
  const probeQuotasImpl=()=>{probeCalls++;return {hosts:{},available:false,warnings:['codex 配额未探测','claude 配额未探测']};};
  const paygPlan=await recommendPlan({
   globalDir,nowMs,fxRate:7,currency:'CNY',lang:'zh',task:'standard',budgetMode:'saver',
-  channels:{antigravity:'payg',codex:'payg',claude:'disabled',deepseek:'payg'},
+  providers:paygWithoutClaude,
   probeQuotasImpl,
  });
  assert.equal(probeCalls,0);
@@ -105,7 +204,7 @@ test('PAYG providers skip subscription probe, filter disabled hosts, honor budge
  assert.notEqual(paygPlan.recommendations.executor.costTier,'flagship');
  const usdPlan=await recommendPlan({
   globalDir,nowMs,fxRate:7,currency:'USD',lang:'zh',task:'standard',budgetMode:'quality',
-  channels:{antigravity:'payg',codex:'payg',claude:'disabled',deepseek:'payg'},
+  providers:paygWithoutClaude,
   probeQuotasImpl,
  });
  assert.equal(usdPlan.recommendations.executor.costTier,'flagship');
@@ -116,19 +215,13 @@ test('PAYG providers skip subscription probe, filter disabled hosts, honor budge
 
  const mixedPlan=await recommendPlan({
   globalDir,nowMs,fxRate:7,task:'standard',forceRefreshQuotas:true,
-  channels:{antigravity:'payg',codex:'subscription',claude:'disabled',deepseek:'payg'},
+  providers:withProviderSettings(paygWithoutClaude, { codex: { kind: 'subscription' } }),
   probeQuotasImpl:()=>{probeCalls++;return {hosts:{codex:{left5h:80,leftWeek:90}},available:true,warnings:['antigravity 配额未探测','claude 配额未探测']};},
  });
  assert.equal(probeCalls,1);
  assert.equal(mixedPlan.warnings.length,0);
 
- // CLI --set-channel writes cleanly into unified advisor.providers[]
- const env={...process.env,NOEMATIC_GLOBAL_DIR:globalDir,NOEMATIC_OFFLINE:'1'};
- execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--set-budget','saver','--set-channel','antigravity=payg','--set-channel','claude','disabled'],{env,encoding:'utf8'});
- const saved=JSON.parse(fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8'));
- assert.equal(saved.advisor.budgetMode,'saver');
- assert.equal(saved.advisor.providers.find(p=>p.id==='antigravity').kind,'payg');
- assert.equal(saved.advisor.providers.find(p=>p.id==='claude').enabled,false);
+
 });
 
 test('display-name alias mapping, multi-relay comparison, same-model sub precedence, low-quota failover, and secret stripping',async t=>{
@@ -146,7 +239,7 @@ test('display-name alias mapping, multi-relay comparison, same-model sub precede
  // Contract locks Antigravity display name -> maps to gemini-4-carbon quota pool & blocks same-model auditor
  fs.mkdirSync(path.join(projectRoot,'.agents','noematic-studio'),{recursive:true});
  fs.writeFileSync(path.join(projectRoot,'.agents','noematic-studio','contract.json'),JSON.stringify({
-  schemaVersion:1,project:'Demo6Like',
+  schemaVersion:2,project:'Demo6Like',
   roles:{executor:{mode:'subagent',model:'Gemini Carbon (High)'},auditor:{mode:'subagent',model:'gemini-4-carbon'}},
  }));
  const mappedPlan=await recommendPlan({
@@ -197,10 +290,10 @@ test('display-name alias mapping, multi-relay comparison, same-model sub precede
  });
  assert.equal(failoverPlan.recommendations.executor.relayId,'backup-gw');
 
- // CLI --upsert-provider & --upsert-relay strip any accidental secrets/URLs
- const env={...process.env,NOEMATIC_GLOBAL_DIR:globalDir,NOEMATIC_OFFLINE:'1'};
- const relayJson=JSON.stringify({id:'corp-gw',name:'公司网关',allowModels:['claude-sonnet-5-5'],multipliers:{claude:0.5},aliases:{'claude-sonnet-5-5':'corp/sonnet'},apiKey:'sk-secret-must-strip',baseUrl:'https://internal.corp/v1'});
- execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--upsert-relay',relayJson],{env,encoding:'utf8'});
+ // Provider updates strip any accidental secrets/URLs
+ const env={...process.env,NOEMATIC_HOME_DIR:globalDir,NOEMATIC_GLOBAL_DIR:globalDir,NOEMATIC_OFFLINE:'1'};
+ const relayJson=JSON.stringify({id:'corp-gw',name:'公司网关',kind:'relay',allowModels:['claude-sonnet-5-5'],multipliers:{claude:0.5},aliases:{'claude-sonnet-5-5':'corp/sonnet'},apiKey:'sk-secret-must-strip',baseUrl:'https://internal.corp/v1'});
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','config-cli.mjs'),'--upsert-provider',relayJson],{env,encoding:'utf8'});
  const guardRaw=fs.readFileSync(path.join(globalDir,'guard-config.json'),'utf8');
  assert.doesNotMatch(guardRaw,/sk-secret-must-strip|internal\.corp/);
  const savedProviders=JSON.parse(guardRaw).advisor.providers;
@@ -208,7 +301,7 @@ test('display-name alias mapping, multi-relay comparison, same-model sub precede
  assert.ok(corp);assert.equal(corp.kind,'relay');assert.equal(corp.multipliers.claude,0.5);
 });
 
-test('v2 unified providers: discount relay breakthrough, direct custom pricing, dynamic group keys, legacy channels+relays read compat, custom TTL & FX CLI',async t=>{
+test('v2 unified providers: discount relay breakthrough, direct custom pricing, dynamic group keys, custom TTL & FX CLI',async t=>{
  const globalDir=temp(t),projectRoot=temp(t),nowMs=Date.parse('2026-12-23T06:00:00.000Z');
  const noProbe=()=>({hosts:{},available:false,warnings:[]});
  const seedModels=JSON.parse(fs.readFileSync(path.join(REPO_ROOT,'defaults','authority-models.json'),'utf8')).models;
@@ -265,21 +358,7 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
   assert.equal(rec.relayId,'corp');
  }
 
- // 5. Legacy guard-config.json (channels + relays without providers) still resolves seamlessly
- const legacyDir=temp(t);
- fs.writeFileSync(path.join(legacyDir,'guard-config.json'),JSON.stringify({
-  schemaVersion:1,
-  advisor:{
-   budgetMode:'saver',
-   channels:{antigravity:'disabled',codex:'disabled',claude:'disabled',deepseek:'disabled'},
-   relays:[{id:'old-gw',name:'老网关',enabled:true,allowModels:['gpt-6.2-sol'],multipliers:{default:0.8}}],
-  },
- }));
- const legacyPlan=await recommendPlan({globalDir:legacyDir,nowMs,fxRate:7,task:'standard',probeQuotasImpl:noProbe});
- assert.equal(legacyPlan.recommendations.executor.id,'gpt-6.2-sol');
- assert.equal(legacyPlan.recommendations.executor.relayId,'old-gw');
-
- // 6. Subscription Plan A: >=50% gentle throttle (0.35x) vs 20-50% mid-quota early braking (0.65x + label) + leverage protection
+ // 5. Subscription Plan A: >=50% gentle throttle (0.35x) vs 20-50% mid-quota early braking (0.65x + label) + leverage protection
  const subHealthy=await recommendPlan({
   globalDir,nowMs,fxRate:7,task:'standard',roles:['manager','architect','executor','auditor'],budgetMode:'balanced',forceRefreshQuotas:true,
   providers:[{id:'codex',name:'Codex',kind:'subscription',enabled:true,quotaHost:'codex',allowModels:['openai']}],
@@ -295,10 +374,10 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
  assert.match(subMid.recommendations.architect.quotaLabel,/35\/80%(?:（中水位节流）| \(mid-quota throttle\))/);
  assert.ok(subMid.recommendations.architect.costAdj<subHealthy.recommendations.architect.costAdj);
 
- // 7. closeCandidates triggers when >=3 within <=1.0 and is suppressed on locked roles
+ // 6. closeCandidates triggers when >=3 within <=1.0 and is suppressed on locked roles
  const paygStd=await recommendPlan({
   globalDir,nowMs,fxRate:7,task:'standard',roles:['manager','architect','executor','auditor'],budgetMode:'balanced',includeFrontend:true,includeTester:true,
-  channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
+  providers:paygProviders,
   probeQuotasImpl:noProbe,
  });
  assert.equal(paygStd.recommendations.architect.costTier,'flagship');
@@ -309,16 +388,16 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
  assert.match(formatPlanMarkdown(paygStd),/候选实测算分表|Close Candidates/);
  fs.mkdirSync(path.join(projectRoot,'.agents','noematic-studio'),{recursive:true});
  fs.writeFileSync(path.join(projectRoot,'.agents','noematic-studio','contract.json'),JSON.stringify({
-  schemaVersion:1,project:'LockCloseCheck',roles:{architect:{mode:'subagent',model:'gpt-6.3-astra'}},
+  schemaVersion:2,project:'LockCloseCheck',roles:{architect:{mode:'subagent',model:'gpt-6.3-astra'}},
  }));
  const lockedArch=await recommendPlan({
   globalDir,projectRoot,nowMs,fxRate:7,task:'standard',roles:['manager','architect','executor','auditor'],budgetMode:'balanced',
-  channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
+  providers:paygProviders,
   probeQuotasImpl:noProbe,
  });
  assert.equal(lockedArch.closeCandidates.architect,undefined);
 
- // 8. Seed auto-upgrade over stale older cached authority snapshot
+ // 7. Seed auto-upgrade over stale older cached authority snapshot
  const upgradeDir=temp(t);
  fs.writeFileSync(path.join(upgradeDir,'advisor-cache.json'),JSON.stringify({
   schemaVersion:1,
@@ -328,21 +407,21 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
  assert.equal(upgraded.source,'seed');
  assert.equal(upgraded.data.models.length,25);
 
- // 9. Flexible --roles subset + CLI --set-ttl / --set-currency / --set-fx-rate / --upsert-provider-file / unknown flag rejection
+ // 8. Flexible --roles subset + CLI --set-ttl / --set-currency / --set-fx-rate / --upsert-provider-file / unknown flag rejection
  const leanPlan=await recommendPlan({
   globalDir,nowMs,fxRate:7,task:'light',roles:['manager','executor','bogusRole'],
-  channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
+  providers:paygProviders,
   probeQuotasImpl:noProbe,
  });
  assert.deepEqual(Object.keys(leanPlan.recommendations).sort(),['executor','manager']);
  assert.ok(leanPlan.warnings.some(w=>w.includes('bogusrole')));
 
  const cliDir=temp(t);
- const cliEnv={...process.env,NOEMATIC_GLOBAL_DIR:cliDir,NOEMATIC_OFFLINE:'1'};
+ const cliEnv={...process.env,NOEMATIC_HOME_DIR:cliDir,NOEMATIC_GLOBAL_DIR:cliDir,NOEMATIC_OFFLINE:'1'};
  const provFile=path.join(cliDir,'prov.json');
  fs.writeFileSync(provFile,JSON.stringify({id:'r1',name:'网关1',kind:'relay',allowModels:['gpt-6.2-sol'],multiplier:0.8,apiKey:'sk-drop-me'}));
  const listOut=JSON.parse(execFileSync(process.execPath,[
-  path.join(REPO_ROOT,'scripts','context-guard.mjs'),
+  path.join(REPO_ROOT,'scripts','config-cli.mjs'),
   '--upsert-provider-file',provFile,
   '--set-budget','saver',
   '--set-currency','USD',
@@ -362,13 +441,13 @@ test('v2 unified providers: discount relay breakthrough, direct custom pricing, 
  assert.equal(persisted.advisor.authorityTtlHours,24);
  assert.equal(persisted.advisor.fxTtlHours,6);
  assert.equal(persisted.advisor.quotaTtlMinutes,15);
- execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--set-fx-rate','auto','--toggle-provider','r1','off','--status'],{env:cliEnv,encoding:'utf8'});
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','config-cli.mjs'),'--set-fx-rate','auto','--toggle-provider','r1','off','--status'],{env:cliEnv,encoding:'utf8'});
  const afterToggle=JSON.parse(fs.readFileSync(path.join(cliDir,'guard-config.json'),'utf8'));
  assert.equal(afterToggle.advisor.display.fxRate,null);
  assert.equal(afterToggle.advisor.providers.find(p=>p.id==='r1').enabled,false);
- execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--remove-provider','r1','--status'],{env:cliEnv,encoding:'utf8'});
+ execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','config-cli.mjs'),'--remove-provider','r1','--status'],{env:cliEnv,encoding:'utf8'});
  assert.equal(JSON.parse(fs.readFileSync(path.join(cliDir,'guard-config.json'),'utf8')).advisor.providers.some(p=>p.id==='r1'),false);
- assert.throws(()=>execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','context-guard.mjs'),'--unknown-flag-xyz'],{env:cliEnv,stdio:'pipe'}));
+ assert.throws(()=>execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','config-cli.mjs'),'--unknown-flag-xyz'],{env:cliEnv,stdio:'pipe'}));
  const cliJson=JSON.parse(execFileSync(process.execPath,[path.join(REPO_ROOT,'scripts','model-advisor.mjs'),'recommend','--task','light','--roles','manager,executor','--json'],{env:cliEnv,encoding:'utf8'}));
  assert.deepEqual(Object.keys(cliJson.recommendations).sort(),['executor','manager']);
 });
@@ -430,16 +509,7 @@ test('Stage 2: agy usage JSON parser skips disabled 5h bucket, penalizes 0% week
  assert.ok(stalePlan.warnings.some(w=>w.includes('defaults/authority-models.json')));
  assert.match(formatPlanMarkdown(stalePlan),/需 agy CLI|Needs agy CLI/);
 
- // Audit P1-2 regressions: legacy applyChannels syncs antigravity-claude cleanly in all directions
- const disAgy=resolveProviders({overrideChannels:{antigravity:'disabled',codex:'payg'}});
- assert.equal(disAgy.find(p=>p.id==='antigravity').enabled,false);
- assert.equal(disAgy.find(p=>p.id==='antigravity-claude').enabled,false);
- const paygAgy=resolveProviders({overrideChannels:{antigravity:'payg'}});
- assert.equal(paygAgy.find(p=>p.id==='antigravity').kind,'payg');
- assert.equal(paygAgy.find(p=>p.id==='antigravity-claude').enabled,false);
- const subClaude=resolveProviders({overrideChannels:{claude:'subscription'}});
- assert.equal(subClaude.find(p=>p.id==='claude').enabled,true);
- assert.equal(subClaude.find(p=>p.id==='antigravity-claude').enabled,true);
+
 });
 
 test('v1.6.0: subscription plan durability, low-quota safety rails, and sanitizeProvider plan/poolWeight',async t=>{
@@ -613,7 +683,7 @@ test('v1.6.0: Manager host-model affinity keeps close rivals, yields on heavy ga
  const switchStronger=await recommendPlan({
   globalDir,nowMs,fxRate:7,task:'heavy',roles:['manager'],budgetMode:'balanced',
   currentModel:'claude-sonnet-5-5',
-  channels:{antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'},
+  providers:paygProviders,
   probeQuotasImpl:noProbe,
  });
  assert.equal(switchStronger.currentModel,'claude-sonnet-5-5');
@@ -637,7 +707,7 @@ test('v1.6.0: Manager host-model affinity keeps close rivals, yields on heavy ga
  assert.equal(lowQuotaAffinity.recommendations.manager.hostAffinityBonus,0);
 
  // 4. CLI --current-model works end-to-end
- const cliEnv={...process.env,NOEMATIC_GLOBAL_DIR:globalDir,NOEMATIC_OFFLINE:'1'};
+ const cliEnv={...process.env,NOEMATIC_HOME_DIR:globalDir,NOEMATIC_GLOBAL_DIR:globalDir,NOEMATIC_OFFLINE:'1'};
  const cliOut=JSON.parse(execFileSync(process.execPath,[
   path.join(REPO_ROOT,'scripts','model-advisor.mjs'),
   'recommend','--task','light','--current-model','Gemini Neon (High)','--json',
@@ -649,25 +719,24 @@ test('v1.6.0: Manager host-model affinity keeps close rivals, yields on heavy ga
 test('v1.6.0: dynamic role archetypes, customRole:archetype syntax, task-aware defaults, and P2-1/P2-3 regressions',async t=>{
  const globalDir=temp(t),nowMs=Date.parse('2026-12-23T06:00:00.000Z');
  const noProbe=()=>({hosts:{},available:false,warnings:[]});
- const paygChannels={antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'};
 
  // 1. Task-aware defaults when roles is omitted
- const lightDefault=await recommendPlan({globalDir,nowMs,fxRate:7,task:'light',channels:paygChannels,probeQuotasImpl:noProbe});
+ const lightDefault=await recommendPlan({globalDir,nowMs,fxRate:7,task:'light',providers:paygProviders,probeQuotasImpl:noProbe});
  assert.deepEqual(Object.keys(lightDefault.recommendations),['manager']);
- assert.match(formatPlanMarkdown(lightDefault,{lang:'en'}),/handled directly by Manager in Green Lane/);
- assert.match(formatPlanMarkdown(lightDefault,{lang:'zh'}),/由主会话 Manager 在绿道直接处理/);
+ assert.match(formatPlanMarkdown(lightDefault,{lang:'en'}),/light, bounded changes directly after the applicable project checks/);
+ assert.match(formatPlanMarkdown(lightDefault,{lang:'zh'}),/轻量且范围明确的改动通过适用的项目检查后/);
 
- const stdDefault=await recommendPlan({globalDir,nowMs,fxRate:7,task:'standard',channels:paygChannels,probeQuotasImpl:noProbe});
+ const stdDefault=await recommendPlan({globalDir,nowMs,fxRate:7,task:'standard',providers:paygProviders,probeQuotasImpl:noProbe});
  assert.deepEqual(Object.keys(stdDefault.recommendations),['manager','executor','auditor']);
 
- const heavyDefault=await recommendPlan({globalDir,nowMs,fxRate:7,task:'heavy',channels:paygChannels,probeQuotasImpl:noProbe});
+ const heavyDefault=await recommendPlan({globalDir,nowMs,fxRate:7,task:'heavy',providers:paygProviders,probeQuotasImpl:noProbe});
  assert.deepEqual(Object.keys(heavyDefault.recommendations),['manager','architect','executor','auditor']);
 
  // 2. Non-coding archetypes & customRole:archetype syntax (ASCII & CJK) + auditor archetype independence
  const customPlan=await recommendPlan({
   globalDir,nowMs,fxRate:7,task:'standard',
   roles:['researcher','designer','gameplay-researcher:researcher','玩法调研员:researcher','sec-auditor:auditor','bad:nope'],
-  channels:paygChannels,probeQuotasImpl:noProbe,
+  providers:paygProviders,probeQuotasImpl:noProbe,
  });
  assert.deepEqual(
   Object.keys(customPlan.recommendations),
@@ -680,7 +749,7 @@ test('v1.6.0: dynamic role archetypes, customRole:archetype syntax, task-aware d
  assert.ok(customPlan.warnings.some(w=>w.includes('bad:nope')));
 
  // CLI supports customRole:archetype tokens
- const cliEnv={...process.env,NOEMATIC_GLOBAL_DIR:globalDir,NOEMATIC_OFFLINE:'1'};
+ const cliEnv={...process.env,NOEMATIC_HOME_DIR:globalDir,NOEMATIC_GLOBAL_DIR:globalDir,NOEMATIC_OFFLINE:'1'};
  const cliCustom=JSON.parse(execFileSync(process.execPath,[
   path.join(REPO_ROOT,'scripts','model-advisor.mjs'),
   'recommend','--task','standard','--roles','gameplay-researcher:researcher,玩法调研员:researcher','--json',
@@ -709,13 +778,12 @@ test('v1.6.0: dynamic role archetypes, customRole:archetype syntax, task-aware d
 test('v1.6.0 audit rework: block built-in role override, provider/model prefix, codex edu/unknown plan, legacy unknown plan neutrality',async t=>{
  const globalDir=temp(t),nowMs=Date.parse('2026-12-23T06:00:00.000Z');
  const noProbe=()=>({hosts:{},available:false,warnings:[]});
- const paygChannels={antigravity:'payg',codex:'payg',claude:'payg',deepseek:'payg'};
 
  // 1. P1-2: built-in role archetype override (e.g. auditor:executor) is rejected into warnings
  const overridePlan=await recommendPlan({
   globalDir,nowMs,fxRate:7,task:'standard',
   roles:['executor','auditor:executor','auditor:auditor','sec-auditor:auditor'],
-  channels:paygChannels,probeQuotasImpl:noProbe,
+  providers:paygProviders,probeQuotasImpl:noProbe,
  });
  assert.equal('auditor:executor' in overridePlan.recommendations,false);
  assert.ok(overridePlan.warnings.some(w=>w.includes('auditor:executor')));
